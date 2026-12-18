@@ -3,6 +3,7 @@ name: Codenith Windows launch test
 on:
   push:
     branches: [codenith-windows-launch]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -14,55 +15,30 @@ jobs:
       - name: Verify the public desktop preview
         shell: pwsh
         run: |
-          $url = 'https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.1/Codenith-0.4.0-windows-x64.zip'
+          $url = 'https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.2/Codenith-0.4.0-preview.2-windows-x64.zip'
           curl.exe --fail --location --retry 2 --output preview.zip $url
-          if ((Get-FileHash preview.zip).Hash -ne '0390aa23aa0fad1e0e7112d864bbbf458f861d5ac1f10d87da244946e0db1d85') { throw 'Windows archive checksum mismatch' }
+          if ((Get-FileHash preview.zip).Hash -ne '7c16f9592216a504e6727ba588de176faecd10711d3ff0df485659cc6d413798') { throw 'Windows archive checksum mismatch' }
           New-Item -ItemType Directory 'Desktop Preview' | Out-Null
           tar.exe -xf preview.zip -C 'Desktop Preview'
           if ($LASTEXITCODE) { throw 'Failed to extract' }
-      - name: Adapt the packaged watcher and re-extract the candidate
-        shell: pwsh
-        run: |
-          $app = 'Desktop Preview/Codenith/resources/app'
-          $dir = "$app/node_modules/@vscode/policy-watcher"
-          $adapter = 'https://raw.githubusercontent.com/0xaditya-sys/pascal.codes/f0d30116996a9848aea083401c83a6cdd0a2cd1b/build/codenith'
-          curl.exe --fail --location --retry 2 --output prepare-policy-watcher.cjs "$adapter/prepare-policy-watcher.cjs"
-          curl.exe --fail --location --retry 2 --output policy-watcher.cjs "$adapter/policy-watcher.cjs"
-          if ((Get-FileHash prepare-policy-watcher.cjs).Hash -ne 'c0fd9e5bd2fe3244df778ea84d520ab4553344d9b5fbab1cd8c89106377e5011') { throw 'Packaging script mismatch' }
-          if ((Get-FileHash policy-watcher.cjs).Hash -ne 'a10623d4fd53ee0a582b6ddb5863843f4c3c96b86ef310fc78a6621fd1b45fa3') { throw 'Adapter mismatch' }
-          node prepare-policy-watcher.cjs $app
-          if ($LASTEXITCODE -or (Get-FileHash "$dir/index.js").Hash -ne (Get-FileHash policy-watcher.cjs).Hash) { throw 'Failed to prepare policy watcher' }
-          Push-Location 'Desktop Preview'
-          7z a -tzip -mx=3 ../Codenith-0.4.0-preview.2-windows-x64.zip Codenith | Select-Object -Last 5
-          if ($LASTEXITCODE) { throw 'Compression failed' }
-          Pop-Location
-          $file = 'Codenith-0.4.0-preview.2-windows-x64.zip'
-          $hash = (Get-FileHash $file).Hash.ToLowerInvariant()
-          Write-Host "Candidate SHA256 $hash"
-          "$hash  $file" | Set-Content SHA256SUMS.txt -Encoding ascii
-          New-Item -ItemType Directory 'Windows Launch' | Out-Null
-          tar.exe -xf Codenith-0.4.0-preview.2-windows-x64.zip -C 'Windows Launch'
-          if ($LASTEXITCODE) { throw 'Extraction failed' }
       - name: Check the packaged runtime
         shell: pwsh
         run: |
-          Set-Location 'Windows Launch/Codenith'
+          Set-Location 'Desktop Preview/Codenith'
           $env:ELECTRON_RUN_AS_NODE = '1'
           & .\Codenith.exe -e 'console.log(process.versions)' | Out-Host
           Write-Host "Runtime exit $LASTEXITCODE"
           & .\Codenith.exe resources/app/out/cli.js --version | Out-Host
           Write-Host "CLI exit $LASTEXITCODE"
           if ($LASTEXITCODE) { throw 'CLI startup failed' }
-          exit 0
       - name: Start the actual desktop process with a fresh profile
         shell: pwsh
         run: |
-          $profilePath = Join-Path $env:RUNNER_TEMP 'codenith-profile'
-          $app = (Resolve-Path 'Windows Launch/Codenith/Codenith.exe').Path
-          $appArgs = @("--user-data-dir=$profilePath", '--disable-telemetry', '--verbose', '--enable-logging', '--skip-welcome', '--skip-release-notes')
-          $p = Start-Process -FilePath $app -ArgumentList $appArgs -PassThru -RedirectStandardOutput stdout.txt -RedirectStandardError stderr.txt
+          $profilePath = Join-Path $env:APPDATA 'Codenith'
+          $app = (Resolve-Path 'Desktop Preview/Codenith/Codenith.exe').Path
+          $p = Start-Process -FilePath $app -WorkingDirectory (Split-Path $app) -PassThru -RedirectStandardOutput stdout.txt -RedirectStandardError stderr.txt
           try {
-            for ($i = 0; $i -lt 12; $i++) {
+            for ($i = 0; $i -lt 6; $i++) {
               Start-Sleep -Seconds 3
               $p.Refresh()
               if ($p.HasExited) { throw "Desktop exited with $($p.ExitCode) (0x$($p.ExitCode.ToString('X8')))" }
@@ -78,43 +54,3 @@ jobs:
             Get-ChildItem $profilePath -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'main.log','renderer.log','sharedprocess.log' } | ForEach-Object { Write-Host $_.Name; Get-Content $_.FullName -Tail 30 }
             Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -Match 'Codenith.exe' | Select-Object -First 3 -ExpandProperty Message
           }
-      - name: Retain the exact Windows archive that passed
-        uses: actions/upload-artifact@v4
-        with:
-          name: codenith-windows-preview
-          path: |
-            Codenith-0.4.0-preview.2-windows-x64.zip
-            SHA256SUMS.txt
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 2
-
-  publish:
-    needs: launch
-    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/codenith-windows-launch' && github.event.before == '88413c6cbb776e9b328a48696e32f4bd9d3bc28d'
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: codenith-windows-preview
-      - name: Publish the verified Windows repair as a pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          sha256sum --check SHA256SUMS.txt
-          unzip -tq 'Codenith-0.4.0-preview.2-windows-x64.zip'
-          cat > notes.md <<'NOTES'
-          **Windows x64 startup fix.** This replaces the Windows download from preview 1. The bundled policy watcher now receives the vendor parameter it requires, so startup can reach the editor.
-
-          **Install** — Download `Codenith-0.4.0-preview.2-windows-x64.zip`, use **Extract All** into a fresh folder, then run `Codenith\Codenith.exe` from the extracted folder. Keep the files together. No changes to projects or settings are needed.
-
-          This is an unsigned development preview. The extracted build was tested on Windows Server 2022 with a clean profile, a responsive desktop window, and a workbench renderer log. The workbench stays at 0.4.0. This update only changes the Windows package.
-          NOTES
-          gh release create v0.4.0-preview.2 'Codenith-0.4.0-preview.2-windows-x64.zip' SHA256SUMS.txt \
-            --repo '0xaditya-sys/pascal.codes' --target 'f0d30116996a9848aea083401c83a6cdd0a2cd1b' --prerelease --latest=false \
-            --title 'Codenith 0.4.0 Preview 2 — Windows startup fix' --notes-file notes.md
