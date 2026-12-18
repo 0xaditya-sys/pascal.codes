@@ -1,0 +1,302 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+(() => {
+	'use strict';
+	const vscode = acquireVsCodeApi();
+	const $ = id => document.getElementById(id);
+	const send = (type, fields = {}) => vscode.postMessage({ type, ...fields });
+	const label = id => $('labels').dataset[id];
+	const prompt = $('prompt');
+	const iframe = document.querySelector('iframe');
+	const address = $('address');
+	const history = [];
+	const folded = new Set();
+	const drafts = new Map();
+	let pointer = -1;
+	let state;
+	let plan = false;
+	let timer;
+	let split = false;
+	let submitting = false;
+
+	function node(tag, cls, text) {
+		const el = document.createElement(tag);
+		if (cls) { el.className = cls; }
+		if (text) { el.textContent = text; }
+		return el;
+	}
+
+	function icon(name, cls) {
+		const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		const use = document.createElementNS(el.namespaceURI, 'use');
+		use.setAttribute('href', '#' + name);
+		el.setAttribute('aria-hidden', 'true');
+		if (cls) { el.setAttribute('class', cls); }
+		el.append(use);
+		return el;
+	}
+
+	function button(title, cls, fn, glyph) {
+		const el = node('button', cls);
+		el.title = title;
+		el.setAttribute('aria-label', title);
+		if (glyph) { el.append(icon(glyph)); }
+		el.addEventListener('click', fn);
+		return el;
+	}
+
+	function toast(message) {
+		$('toast').textContent = message;
+		$('toast').hidden = false;
+		clearTimeout(timer);
+		timer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+	}
+
+	function since(time) {
+		const mins = Math.max(0, Math.floor((Date.now() - time) / 60000));
+		if (mins < 1) { return label('now'); }
+		return mins < 60 ? mins + 'm' : mins < 1440 ? Math.floor(mins / 60) + 'h' : Math.floor(mins / 1440) + 'd';
+	}
+
+	function showThread(thread) {
+		const item = node('div', 'thread' + (thread.id === state.id ? ' active' : ''));
+		const open = button(thread.title, 'row', () => {
+			send('thread', { id: thread.id });
+			if (narrow()) { document.body.classList.add('collapsed'); }
+		});
+		const dot = split ? icon('done') : node('span', 'flag');
+		dot.classList.toggle('pending', thread.pending || thread.busy);
+		dot.classList.toggle('busy', thread.busy);
+		const info = node('div', 'info');
+		info.append(node('span', '', thread.title), node('small', '', thread.busy ? label('working') : thread.last));
+		open.append(dot, info, node('time', '', since(thread.when)));
+		item.append(open);
+		if (!thread.busy) {
+			item.append(button(label('delete'), 'delete', () => send('delete', { id: thread.id }), 'close'));
+		}
+		$('threads').append(item);
+	}
+
+	function renderThreads() {
+		if (!state) { return; }
+		const query = $('filter').value.toLowerCase().trim();
+		const match = thread => !query || [thread.title, thread.last].join(' ').toLowerCase().includes(query);
+		const threads = state.folders.flatMap(folder => folder.threads).filter(match);
+		const pending = threads.filter(thread => thread.pending).length;
+		$('section').textContent = split && pending ? label('review') + ' ' + pending : label('threads');
+		$('threads').replaceChildren();
+		$('open').hidden = !!query;
+		if (split) {
+			threads.sort((a, b) => Number(b.pending) - Number(a.pending) || b.when - a.when).forEach(showThread);
+		} else {
+			for (const [index, folder] of state.folders.entries()) {
+				const collapsed = folded.has(index);
+				const group = button(folder.name, 'folder' + (collapsed ? ' folded' : ''), () => {
+					if (collapsed) { folded.delete(index); } else { folded.add(index); }
+					renderThreads();
+				}, 'folder');
+				group.append(node('span', '', folder.name), icon('down', 'tiny'));
+				group.setAttribute('aria-expanded', String(!collapsed));
+				$('threads').append(group);
+				if (!collapsed || query) { folder.threads.filter(match).forEach(showThread); }
+			}
+		}
+		if (query && !threads.length) { $('threads').append(node('div', 'quiet', label('noMatches'))); }
+	}
+
+	function renderChange(edit, index) {
+		const action = name => send(name, { id: state.id, index, path: edit.path });
+		const row = node('div', 'change');
+		const review = button(label('reviewFile') + ' ' + edit.path, 'file-name', () => action('review'), 'file');
+		review.append(node('span', '', edit.path), node('span', 'plus', '+' + edit.added), node('span', 'minus', '−' + edit.removed));
+		row.append(review);
+		if (edit.state === 'pending') {
+			row.append(button(label('apply'), 'accept', () => action('apply'), 'check'), button(label('reject'), 'reject', () => action('reject'), 'close'));
+		} else { row.append(node('small', '', label(edit.state))); }
+		return row;
+	}
+
+	function render(next) {
+		const changed = next.id !== state?.id || next.root !== state?.root;
+		if (changed && state && !submitting) {
+			drafts.set(state.id || state.root, prompt.value);
+			prompt.value = drafts.get(next.id || next.root) || '';
+		}
+		state = next;
+		const active = Boolean(state.id);
+		const project = state.root || label('open');
+		$('title').textContent = state.title || label('new');
+		$('title').title = $('title').textContent;
+		$('empty').hidden = active;
+		$('messages').hidden = !active;
+		$('projectName').textContent = project;
+		$('folderName').textContent = project;
+		$('trust').hidden = state.trusted;
+		$('provider').firstElementChild.textContent = state.model;
+		$('provider').title = state.model;
+		$('previewToggle').disabled = !state.trusted;
+		$('files').replaceChildren();
+		for (const path of state.files) {
+			const item = button(label('remove') + ' ' + path, '', () => send('remove', { path }));
+			item.append(icon('file'), node('span', '', path + (state.selection ? ' · ' + label('selection') : '')), icon('close', 'tiny'));
+			$('files').append(item);
+		}
+		renderThreads();
+		const messages = $('messages');
+		const atEnd = changed || messages.scrollTop + messages.clientHeight > messages.scrollHeight - 50;
+		$('conversation').replaceChildren();
+		for (const [index, turn] of (state.turns || []).entries()) {
+			const section = node('div', 'turn');
+			section.append(node('div', 'question', turn.prompt));
+			for (const step of turn.steps) { section.append(node('div', 'step', step)); }
+			if (turn.answer) { section.append(node('div', 'answer', turn.answer)); }
+			if (turn.edits.length) { section.append(...turn.edits.map(edit => renderChange(edit, index))); }
+			$('conversation').append(section);
+		}
+		if (state.busy && state.running === state.id) { $('conversation').append(node('p', 'step busy', label('working'))); }
+		if (atEnd) { messages.scrollTop = messages.scrollHeight; }
+		prompt.placeholder = active ? label('prompt') : label('ask');
+		$('submit').firstElementChild.firstElementChild.setAttribute('href', state.busy ? '#stop' : '#send');
+		$('submit').setAttribute('aria-label', state.busy ? label('stop') : label('send'));
+		if (submitting && (state.busy || next.turns?.at(-1)?.prompt === prompt.value.trim())) {
+			prompt.value = '';
+			submitting = false;
+		}
+		resize();
+	}
+
+	function resize() {
+		prompt.style.height = 'auto';
+		prompt.style.height = prompt.scrollHeight + 'px';
+		$('submit').disabled = !state || (!state.busy && !prompt.value.trim());
+	}
+
+	function submit() {
+		if (!state) { return; }
+		if (state.busy) { send('cancel'); return; }
+		if (!state.root) { send('openFolder'); return; }
+		if (!state.trusted) { send('trust'); return; }
+		if (!prompt.value.trim() || submitting) { return; }
+		submitting = true;
+		send('send', { prompt: prompt.value, plan });
+	}
+
+	function narrow() { return window.innerWidth <= (split ? 905 : 680); }
+	function switchPreview(show) {
+		if (show && !state?.trusted) { return; }
+		split = show;
+		$('preview').hidden = !show;
+		document.body.classList.toggle('split', show);
+		document.body.classList.toggle('collapsed', narrow());
+		renderThreads();
+		if (show) { address.focus(); address.select(); }
+		else { prompt.focus(); }
+	}
+
+	function navigate(value, remember) {
+		try {
+			if (!state?.trusted) { throw Error(); }
+			const url = new URL(value.includes('://') ? value : 'http://' + value);
+			if (!['localhost', '127.0.0.1'].includes(url.hostname) || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+				throw Error();
+			}
+			if (remember && history[pointer] !== url.href) {
+				history.splice(++pointer);
+				history.push(url.href);
+			}
+			address.value = url.href;
+			iframe.src = url.href;
+			iframe.hidden = false;
+			$('blank').hidden = true;
+			updateNav();
+		} catch {
+			address.value = history[pointer] || '';
+			toast(label('localOnly'));
+		}
+	}
+
+	function updateNav() {
+		$('back').disabled = pointer < 1;
+		$('forward').disabled = pointer >= history.length - 1;
+		$('refresh').disabled = pointer < 0;
+	}
+	$('previewToggle').onclick = () => switchPreview(!split);
+	$('closePreview').onclick = () => switchPreview(false);
+	address.onkeydown = event => {
+		if (event.key === 'Enter') { navigate(address.value.trim() || address.placeholder, true); }
+	};
+	$('back').onclick = () => navigate(history[--pointer], false);
+	$('forward').onclick = () => navigate(history[++pointer], false);
+	$('refresh').onclick = () => navigate(history[pointer], false);
+	$('collapse').onclick = () => document.body.classList.toggle('collapsed');
+	$('find').onclick = () => {
+		$('filter').hidden = !$('filter').hidden;
+		$('filter').value = '';
+		if (!$('filter').hidden) { $('filter').focus(); }
+		renderThreads();
+	};
+	$('filter').oninput = renderThreads;
+	$('skillsButton').onclick = () => {
+		$('skills').hidden = !$('skills').hidden;
+		if (narrow()) { document.body.classList.add('collapsed'); }
+	};
+	for (const el of document.querySelectorAll('[data-task]')) {
+		el.onclick = () => {
+			$('skills').hidden = true;
+			prompt.value = el.dataset.task;
+			resize();
+			prompt.focus();
+		};
+	}
+	for (const el of document.querySelectorAll('[data-action]')) {
+		el.onclick = () => {
+			if (el.dataset.action === 'new') {
+				if (narrow()) { document.body.classList.add('collapsed'); }
+				drafts.delete(state?.root);
+				if (split) { switchPreview(false); }
+				prompt.value = '';
+				prompt.focus();
+			}
+			send(el.dataset.action);
+		};
+	}
+	$('mode').onclick = () => {
+		plan = !plan;
+		$('mode').setAttribute('aria-pressed', String(plan));
+		$('mode').querySelector('span').textContent = plan ? label('plan') : label('agent');
+	};
+	prompt.oninput = resize;
+	prompt.onkeydown = event => {
+		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+			event.preventDefault();
+			if (!state?.busy) { submit(); }
+		}
+	};
+	$('submit').onclick = submit;
+	document.addEventListener('keydown', event => {
+		if (event.key === 'Escape') {
+			if (narrow() && !document.body.classList.contains('collapsed')) { document.body.classList.add('collapsed'); }
+			else if (!$('skills').hidden) { $('skills').hidden = true; }
+			else if (!$('filter').hidden) { $('find').click(); }
+			else if (split) { switchPreview(false); }
+			else { send('editor'); }
+		}
+	});
+	window.addEventListener('resize', () => {
+		if (narrow()) { document.body.classList.add('collapsed'); }
+		resize();
+	});
+	window.addEventListener('message', event => {
+		if (event.origin !== window.origin || event.source === iframe.contentWindow) { return; }
+		if (event.data?.type === 'state') { render(event.data); }
+		if (event.data?.type === 'warning') { submitting = false; toast(event.data.message); }
+	});
+	document.body.classList.toggle('collapsed', narrow());
+	updateNav();
+	resize();
+	prompt.focus();
+	send('ready');
+})();

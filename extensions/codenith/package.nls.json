@@ -1,0 +1,9 @@
+{
+	"toggle": "Switch Between Agent and Editor",
+	"newThread": "New Thread",
+	"ask": "Ask Codenith About Selection",
+	"configure": "Configure AI Provider",
+	"complete": "Request Inline Completion",
+	"startup": "Open Agent when starting the Codenith desktop app without a specific editor.",
+	"restricted": "Trust a local folder before using models, project tools, or a preview."
+}

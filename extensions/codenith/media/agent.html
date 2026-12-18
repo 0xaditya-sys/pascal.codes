@@ -1,0 +1,98 @@
+<!-- Copyright (c) Microsoft Corporation. Licensed under the MIT License. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{nonce}}'; style-src {{csp}}; img-src {{csp}} data:; frame-src http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*; form-action 'none'; base-uri 'none'">
+	<link href="{{style}}" rel="stylesheet">
+	<title>Codenith</title>
+</head>
+<body>
+	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
+		data-working="[[Working…]]" data-delete="[[Delete Thread]]" data-no-matches="[[No matching threads]]" data-open="[[Open Folder]]"
+		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-apply="[[Apply Edit]]" data-reject="[[Reject Edit]]"
+		data-applied="[[Applied]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
+		data-ask="[[Ask anything]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
+	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+		<symbol id="new" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l1-4 8-8 3 3-8 8z"/></symbol>
+		<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+		<symbol id="skills" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></symbol>
+		<symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
+		<symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+		<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+		<symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+		<symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/></symbol>
+		<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+		<symbol id="arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+		<symbol id="reload" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7m1-13v6h-6"/></symbol>
+		<symbol id="panel" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+		<symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+		<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+		<symbol id="done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+		<symbol id="file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5"/></symbol>
+		<symbol id="model" viewBox="0 0 24 24"><path d="M12 12C7 4 2 7 2 12s5 8 10 0 10-5 10 0-5 8-10 0Z"/></symbol>
+		<symbol id="local" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M9 21h6m-3-4v4"/></symbol>
+		<symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+	</svg>
+	<aside id="sidebar">
+		<nav>
+			<button data-action="new"><svg><use href="#new"/></svg>[[New thread]]</button>
+			<button id="find"><svg><use href="#search"/></svg>[[Search threads]]</button>
+			<button id="skillsButton"><svg><use href="#skills"/></svg>[[Skills]]</button>
+		</nav>
+		<input id="filter" placeholder="[[Filter threads…]]" aria-label="[[Filter threads]]" hidden>
+		<div id="heading"><span id="section">[[Threads]]</span><button data-action="openFolder" title="[[Open Folder]]" aria-label="[[Open Folder]]"><svg><use href="#plus"/></svg></button></div>
+		<div id="threads"></div>
+		<button id="open" data-action="openFolder"><svg><use href="#folder"/></svg>[[Open Folder]]</button>
+		<div class="spacer"></div>
+		<button id="settings" data-action="configure"><svg><use href="#settings"/></svg>[[Model Settings]]</button>
+	</aside>
+	<main>
+		<header>
+			<button id="collapse" title="[[Toggle Threads]]" aria-label="[[Toggle Threads]]"><svg class="reverse"><use href="#panel"/></svg></button>
+			<strong id="title">[[New thread]]</strong>
+			<button id="previewToggle" title="[[Toggle Preview]]" aria-label="[[Toggle Preview]]"><svg><use href="#panel"/></svg></button>
+			<button data-action="editor" title="[[Return to Editor]]"><svg><use href="#code"/></svg>[[Editor]]</button>
+		</header>
+		<section id="empty">
+			<svg class="emblem" viewBox="0 0 48 48"><path d="M11 37c-4-4-5-8-5-14C6 13 14 6 24 6s18 7 18 17-8 18-18 18c-3 0-6-1-8-2l-8 2z"/><path d="m16 18 5 5-5 5m9 0h7"/></svg>
+			<h1>[[Let’s build]]</h1>
+			<button id="project" data-action="choose"><svg><use href="#folder"/></svg><span id="projectName">[[Open Folder]]</span><svg class="tiny"><use href="#down"/></svg></button>
+		</section>
+		<section id="messages" hidden><div id="conversation" aria-live="polite"></div></section>
+		<div id="lower">
+			<div id="toast" role="status" hidden></div>
+			<div id="skills" hidden>
+				<button data-task="Explore project">[[Explore project]]</button>
+				<button data-task="Find TODOs">[[Find TODOs]]</button>
+				<button data-task='replace "before" with "after"'>[[Replace text in attachments]]</button>
+			</div>
+			<div id="composer">
+				<div id="files"></div>
+				<textarea id="prompt" rows="1" placeholder="[[Ask anything]]" aria-label="[[Message Codenith]]"></textarea>
+				<div id="bar">
+					<button id="attach" data-action="attach" title="[[Attach Files]]" aria-label="[[Attach Files]]"><svg><use href="#plus"/></svg></button>
+					<button id="mode" aria-pressed="false"><svg><use href="#model"/></svg><span>[[Agent]]</span><svg class="tiny"><use href="#down"/></svg></button>
+					<button id="provider" data-action="configure"><span>[[Local Tools]]</span><svg class="tiny"><use href="#down"/></svg></button>
+					<div class="spacer"></div>
+					<button id="submit" aria-label="[[Send]]"><svg><use href="#send"/></svg></button>
+				</div>
+			</div>
+			<footer><span><svg><use href="#local"/></svg>[[Local]]</span><button id="trust" data-action="trust" hidden>[[Manage Trust]]</button><button id="folderName" data-action="choose"></button></footer>
+		</div>
+	</main>
+	<section id="preview" hidden>
+		<div id="toolbar">
+			<button id="back" aria-label="[[Back]]" title="[[Back]]"><svg><use href="#arrow"/></svg></button>
+			<button id="forward" aria-label="[[Forward]]" title="[[Forward]]"><svg class="reverse"><use href="#arrow"/></svg></button>
+			<button id="refresh" aria-label="[[Reload]]" title="[[Reload]]"><svg><use href="#reload"/></svg></button>
+			<input id="address" type="url" placeholder="http://localhost:3000" aria-label="[[Local Preview URL]]" spellcheck="false">
+			<button id="closePreview" title="[[Close Preview]]" aria-label="[[Close Preview]]"><svg><use href="#panel"/></svg></button>
+		</div>
+		<div id="blank"><svg><use href="#local"/></svg><h2>[[Local preview]]</h2><p>[[Start your development server in the editor. Enter its localhost URL above and press Enter.]]</p></div>
+		<iframe title="[[Local Development Preview]]" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" hidden></iframe>
+	</section>
+	<script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>

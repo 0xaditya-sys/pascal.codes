@@ -1,0 +1,45 @@
+{
+	"name": "agent",
+	"displayName": "Codenith Agent",
+	"description": "A multi-thread coding workspace with change review and a local browser preview.",
+	"version": "0.2.0",
+	"publisher": "codenith",
+	"license": "MIT",
+	"repository": { "type": "git", "url": "https://github.com/0xaditya-sys/pascal.codes.git", "directory": "extensions/codenith" },
+	"engines": { "vscode": "^1.108.0" },
+	"categories": ["Machine Learning", "Other"],
+	"main": "./out/extension.js",
+	"icon": "media/icon.png",
+	"activationEvents": ["onStartupFinished"],
+	"extensionKind": ["ui"],
+	"capabilities": {
+		"untrustedWorkspaces": { "supported": "limited", "description": "%restricted%" },
+		"virtualWorkspaces": { "supported": false }
+	},
+	"contributes": {
+		"commands": [
+			{ "command": "codenith.toggle", "title": "%toggle%", "category": "Codenith", "icon": "$(hubot)" },
+			{ "command": "codenith.newThread", "title": "%newThread%", "category": "Codenith" },
+			{ "command": "codenith.ask", "title": "%ask%", "category": "Codenith" },
+			{ "command": "codenith.configure", "title": "%configure%", "category": "Codenith" },
+			{ "command": "codenith.complete", "title": "%complete%", "category": "Codenith" }
+		],
+		"menus": {
+			"editor/context": [{ "command": "codenith.ask", "when": "editorHasSelection", "group": "navigation@3" }],
+			"editor/title": [{ "command": "codenith.toggle", "when": "resourceScheme == file", "group": "navigation@1" }]
+		},
+		"keybindings": [
+			{ "command": "codenith.toggle", "key": "ctrl+alt+a", "mac": "cmd+alt+a" },
+			{ "command": "codenith.ask", "key": "ctrl+alt+k", "mac": "cmd+alt+k", "when": "editorTextFocus" },
+			{ "command": "codenith.complete", "key": "alt+\\", "when": "editorTextFocus && !editorReadonly" }
+		],
+		"configuration": {
+			"title": "Codenith",
+			"properties": {
+				"codenith.openOnStartup": {
+					"type": "boolean", "default": true, "scope": "application", "description": "%startup%"
+				}
+			}
+		}
+	}
+}

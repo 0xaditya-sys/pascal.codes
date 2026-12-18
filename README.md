@@ -1,3 +1,32 @@
+# Codenith
+
+A desktop coding workspace built on the Code - OSS fork in [pascal.codes](https://github.com/0xaditya-sys/pascal.codes/tree/codenith). Switch between Agent and the full editor with **⌘ ⌥ A** on Mac or **Ctrl+Alt+A** on Windows and Linux.
+
+- **Agent** opens with a project picker and saved threads. Toggle Preview for a three-column workspace with the thread list, proposed file changes and a local development site.
+- **Editor** keeps the native editor, terminal, source control and debugger. Ask about selected code or request an inline suggestion.
+- **Models** start in offline Local Tools mode. Connect Ollama or OpenAI from Model Settings to enable AI coding.
+
+See the [Codenith guide](extensions/codenith/README.md) for shortcuts, privacy, usage and tests.
+
+## Run the desktop fork
+
+Use the Node version in `.nvmrc` and install the [Code - OSS development prerequisites](https://github.com/microsoft/vscode/wiki/How-to-Contribute#prerequisites).
+
+```sh
+git clone --single-branch --branch codenith https://github.com/0xaditya-sys/pascal.codes.git
+cd pascal.codes
+npm ci
+npm run watch
+```
+
+Once both watch tasks report zero errors, use a second terminal in the repository to run `./scripts/code.sh` on macOS or Linux, or `scripts\code.bat` on Windows.
+
+For native packaging, run the gulp task matching the host, such as `npm run gulp vscode-darwin-arm64`, `npm run gulp vscode-darwin-x64`, `npm run gulp vscode-win32-x64` or `npm run gulp vscode-linux-x64`. Output goes to a sibling directory named `VSCode-<platform>-<arch>`. These developer builds are unsigned.
+
+---
+
+The upstream README follows.
+
 # Visual Studio Code - Open Source ("Code - OSS")
 [![Feature Requests](https://img.shields.io/github/issues/microsoft/vscode/feature-request.svg)](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
 [![Bugs](https://img.shields.io/github/issues/microsoft/vscode/bug.svg)](https://github.com/microsoft/vscode/issues?utf8=✓&q=is%3Aissue+is%3Aopen+label%3Abug)

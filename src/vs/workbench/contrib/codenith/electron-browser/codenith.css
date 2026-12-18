@@ -1,0 +1,31 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* Override the inline bounds of this one overlay while its editor is active. */
+.monaco-workbench > .codenith-agent-workspace {
+	inset: var(--codenith-top) 0 0 !important;
+	width: auto !important;
+	height: auto !important;
+	clip-path: none !important;
+	z-index: 25;
+}
+
+/* Keep the OS menu and window controls accessible while focusing on a thread. */
+.monaco-workbench:has(> .codenith-agent-workspace) .part.titlebar > .titlebar-container {
+	background: #181818;
+	color: #c7c7c7;
+}
+
+.monaco-workbench:has(> .codenith-agent-workspace) .part.titlebar > .titlebar-container > .titlebar-center > .window-title {
+	display: none;
+}
+
+.monaco-workbench:has(> .codenith-agent-workspace) .part.titlebar > .titlebar-container.has-center > .titlebar-center::before {
+	content: 'Codenith';
+	margin: auto;
+	font-size: 12px;
+	font-weight: 500;
+	pointer-events: none;
+}
