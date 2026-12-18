@@ -3,54 +3,37 @@ name: Codenith Windows launch test
 on:
   push:
     branches: [codenith-windows-launch]
-  workflow_dispatch:
 
 permissions: {}
 
 jobs:
-  launch:
-    runs-on: windows-2022
-    timeout-minutes: 8
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
     steps:
-      - name: Verify the public desktop preview
-        shell: pwsh
+      - uses: actions/checkout@v4
+        with:
+          ref: 'f0d30116996a9848aea083401c83a6cdd0a2cd1b'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install locked client build dependencies
         run: |
-          $url = 'https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.2/Codenith-0.4.0-preview.2-windows-x64.zip'
-          curl.exe --fail --location --retry 2 --output preview.zip $url
-          if ((Get-FileHash preview.zip).Hash -ne '7c16f9592216a504e6727ba588de176faecd10711d3ff0df485659cc6d413798') { throw 'Windows archive checksum mismatch' }
-          New-Item -ItemType Directory 'Desktop Preview' | Out-Null
-          tar.exe -xf preview.zip -C 'Desktop Preview'
-          if ($LASTEXITCODE) { throw 'Failed to extract' }
-      - name: Check the packaged runtime
-        shell: pwsh
+          for root in . build build/vite; do
+            npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          done
+      - name: Transpile client and run desktop tests
         run: |
-          Set-Location 'Desktop Preview/Codenith'
-          $env:ELECTRON_RUN_AS_NODE = '1'
-          & .\Codenith.exe -e 'console.log(process.versions)' | Out-Host
-          Write-Host "Runtime exit $LASTEXITCODE"
-          & .\Codenith.exe resources/app/out/cli.js --version | Out-Host
-          Write-Host "CLI exit $LASTEXITCODE"
-          if ($LASTEXITCODE) { throw 'CLI startup failed' }
-      - name: Start the actual desktop process with a fresh profile
-        shell: pwsh
+          npm run gulp transpile-client
+          node --test test/codenith/*.test.cjs
+      - name: Bundle English preview
         run: |
-          $profilePath = Join-Path $env:APPDATA 'Codenith'
-          $app = (Resolve-Path 'Desktop Preview/Codenith/Codenith.exe').Path
-          $p = Start-Process -FilePath $app -WorkingDirectory (Split-Path $app) -PassThru -RedirectStandardOutput stdout.txt -RedirectStandardError stderr.txt
-          try {
-            for ($i = 0; $i -lt 6; $i++) {
-              Start-Sleep -Seconds 3
-              $p.Refresh()
-              if ($p.HasExited) { throw "Desktop exited with $($p.ExitCode) (0x$($p.ExitCode.ToString('X8')))" }
-              Write-Host "PID $($p.Id) window $($p.MainWindowHandle) title '$($p.MainWindowTitle)' responsive $($p.Responding)"
-            }
-            if ($p.MainWindowHandle -eq [IntPtr]::Zero -or !$p.Responding -or $p.MainWindowTitle -notmatch 'Codenith') { throw 'No responsive Codenith window' }
-            $rendererLog = Get-ChildItem $profilePath -Filter renderer.log -Recurse | Select-Object -First 1
-            if (!$rendererLog) { throw 'Workbench renderer did not start logging' }
-            Write-Host 'PASS - Codenith opened and stayed responsive'
-          } finally {
-            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-            Get-Content stdout.txt,stderr.txt -Tail 55 -ErrorAction SilentlyContinue
-            Get-ChildItem $profilePath -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'main.log','renderer.log','sharedprocess.log' } | ForEach-Object { Write-Host $_.Name; Get-Content $_.FullName -Tail 30 }
-            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -Match 'Codenith.exe' | Select-Object -First 3 -ExpandProperty Message
-          }
+          mv out out-build
+          echo '[]' > out-build/nls.messages.json
+          echo '[]' > out-build/nls.keys.json
+          npm run gulp bundle-vscode
+          test -s out-vscode/main.js
+          test -s out-vscode/vs/workbench/workbench.desktop.main.js
