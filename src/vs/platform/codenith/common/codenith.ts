@@ -23,7 +23,28 @@ export interface CheckResult {
 	output: string;
 }
 
+export interface Reference { path: string; line: number }
+export interface ContextItem {
+	kind: 'folder' | 'docs' | 'git' | 'problems' | 'image' | 'thread';
+	name: string;
+	path?: string;
+	text?: string;
+	problems?: (Reference & { message: string })[];
+}
+export interface IndexHealth {
+	files: number;
+	symbols: number;
+	refreshed: number;
+	skipped: number;
+	limited: boolean;
+	dense: boolean;
+}
 export interface Turn {
+	sources?: Reference[];
+	context?: string[];
+	contextSize?: number;
+	index?: IndexHealth;
+	draft?: string;
 	mode?: AgentMode;
 	check?: CheckResult;
 	recommendation?: CheckCommand;
@@ -43,6 +64,7 @@ export interface Session {
 
 export const codenithChannel = 'codenith';
 export interface AgentRequest {
+	context?: ContextItem[];
 	root: string;
 	requestId: string;
 	prompt: string;
@@ -59,6 +81,7 @@ export interface AgentRequest {
 export interface AgentProgress {
 	requestId: string;
 	step: string;
+	draft?: string;
 }
 
 export interface InlineRequest {

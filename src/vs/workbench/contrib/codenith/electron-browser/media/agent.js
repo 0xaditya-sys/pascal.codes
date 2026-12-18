@@ -214,7 +214,13 @@
 		$('provider').firstElementChild.textContent = state.model;
 		$('provider').title = state.model;
 		$('previewToggle').disabled = !state.trusted;
+		$('contextBudget').hidden = !state.files.length && !state.extra?.length;
 		$('files').replaceChildren();
+		for (const path of state.extra || []) {
+			const item = button(label('remove') + ' ' + path, '', () => send('removeExtra', { path }));
+			item.append(icon('file'), node('span', '', path), icon('close', 'tiny'));
+			$('files').append(item);
+		}
 		for (const path of state.files) {
 			const item = button(label('remove') + ' ' + path, '', () => send('remove', { path }));
 			item.append(icon('file'), node('span', '', path + (state.selection === path ? ' · ' + label('selection') : '')), icon('close', 'tiny'));
@@ -230,6 +236,26 @@
 			section.append(node('div', 'question', turn.prompt));
 			if (turn.mode && turn.mode !== 'agent') { section.append(node('div', 'mode-caption', label(modes[turn.mode]))); }
 			for (const step of turn.steps) { section.append(node('div', 'step', step)); }
+			if (turn.draft) { section.append(node('pre', 'draft', turn.draft)); }
+			if (turn.index) {
+				const i = turn.index;
+				const stats = [label('health') + ' · ' + label(i.dense ? 'dense' : 'offline'), i.files + ' ' + label('fileCount'), i.symbols + ' ' + label('symbols'), i.refreshed + ' ' + label('updated'), i.skipped + ' ' + label('skipped')];
+				if (i.limited) { stats.push(label('limited')); }
+				section.append(node('div', 'index-health', stats.join(' · ')));
+			}
+			if (turn.context?.length) {
+				section.append(node('div', 'index-health', label('budget') + ' · ' + turn.contextSize + '/16000 · ' + turn.context.join(', ')));
+			}
+			if (turn.sources?.length) {
+				const refs = node('details', 'sources');
+				refs.append(node('summary', '', label('sources') + ' · ' + turn.sources.length));
+				for (const [hunk, ref] of turn.sources.entries()) {
+					const link = button(ref.path, 'source', () => send('source', { index, hunk, id: state.id }), 'file');
+					link.append(node('span', '', ref.path + ':' + ref.line));
+					refs.append(link);
+				}
+				section.append(refs);
+			}
 			if (turn.answer) { section.append(node('div', 'answer', turn.answer)); }
 			if (turn.edits.length) { section.append(...turn.edits.map(edit => renderChange(edit, index))); }
 			renderCheck(turn, index, section);
@@ -409,10 +435,25 @@
 			}
 			return;
 		}
-		const matches = paths.filter(path => !state.files.includes(path) && path.toLowerCase().includes(mention[1].toLowerCase())).slice(0, 60);
-		choices('files', label(matches.length ? 'files' : 'noFiles'), matches.map(path => ({
-			name: path, icon: 'file', choose: () => {
-				send('mention', { path });
+		const entries = ['git', 'problems', 'docs'].map(kind => ({ name: label(kind), kind }));
+		for (const thread of state.earlier || []) {
+			entries.push({ name: label('thread') + ' · ' + thread.title, kind: 'thread', id: thread.id });
+		}
+		const folders = new Set();
+		for (const path of paths) {
+			const parts = path.split('/');
+			for (let i = 1; i < parts.length; i++) { folders.add(parts.slice(0, i).join('/')); }
+			if (!state.files.includes(path) && !state.extra?.includes(path)) {
+				const image = /\.(png|jpe?g|webp)$/i.test(path);
+				entries.push({ name: image ? label('image') + ' · ' + path : path, kind: image ? 'image' : 'file', path });
+			}
+		}
+		for (const path of folders) { entries.push({ name: label('folder') + ' · ' + path + '/', kind: 'folder', path }); }
+		const term = mention[1].toLowerCase();
+		const matches = entries.filter(entry => entry.name.toLowerCase().includes(term) || entry.kind.startsWith(term)).slice(0, 60);
+		choices('files', label(matches.length ? 'files' : 'noFiles'), matches.map(({ name, kind, id, path }) => ({
+			name, icon: kind === 'folder' ? 'folder' : 'file', choose: () => {
+				send(kind === 'file' ? 'mention' : 'extra', { path, kind, id });
 				prompt.setRangeText('', pos - mention[1].length - 1, pos, 'end');
 				resize();
 			}
@@ -481,6 +522,18 @@
 			showFiles();
 		}
 		if (event.data?.type === 'focus') { prompt.focus(); }
+		if (event.data?.type === 'draft' && state?.id === event.data.id && state.busy) {
+			const section = $('conversation').lastElementChild;
+			if (section) {
+				const draft = section.querySelector('.draft') || node('pre', 'draft');
+				const scroll = $('messages');
+				const follow = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 64;
+				draft.textContent = event.data.text;
+				if (!draft.isConnected) { section.append(draft); }
+				draft.scrollTop = draft.scrollHeight;
+				if (follow) { scroll.scrollTop = scroll.scrollHeight; }
+			}
+		}
 		if (event.data?.type === 'state') { render(event.data); }
 		if (event.data?.type === 'warning') { submitting = false; toast(event.data.message); }
 	});

@@ -11,13 +11,15 @@
 <body class="{{surface}}">
 	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
 		data-working="[[Working…]]" data-delete="[[Delete Thread]]" data-no-matches="[[No matching threads]]" data-open="[[Open Folder]]"
-		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-apply="[[Apply Edit]]" data-apply-selected="[[Apply selected changes and discard unchecked changes]]"
+		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-git="[[Git Changes]]" data-docs="[[Project Docs]]" data-problems="[[Problems]]" data-folder="[[Folder]]" data-thread="[[Thread]]" data-image="[[Image]]"
+		data-health="[[Index]]" data-file-count="[[files]]" data-symbols="[[symbols]]" data-skipped="[[skipped]]" data-limited="[[limited]]" data-updated="[[refreshed]]" data-sources="[[Sources]]" data-budget="[[Extra context]]" data-dense="[[Ollama embeddings]]" data-offline="[[Local]]"
+		data-apply="[[Apply Edit]]" data-apply-selected="[[Apply selected changes and discard unchecked changes]]"
 		data-selected="[[selected]]" data-line="[[Line]]" data-hunks="[[Select changes]]" data-reject="[[Reject Edit]]"
 		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
 		data-test="[[Run Check]]" data-passed="[[Passed]]" data-failed="[[Failed]]" data-retry="[[Run Again]]" data-diagnose="[[Diagnose]]"
 		data-no-files="[[No matching files]]" data-loading="[[Finding files…]]" data-files="[[Project Files]]" data-local-log="[[Output is local]]"
 		data-agent-hint="[[Edit files and run approved checks]]" data-plan-hint="[[Plan a change without editing]]" data-read-hint="[[Explore the code in read-only mode]]"
-		data-mode-title="[[Choose Mode]]" data-mention-hint="[[Type @ to attach a file]]" data-check-hint="[[Switch to Agent to run checks.]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
+		data-mode-title="[[Choose Mode]]" data-mention-hint="[[Type @ for files, folders, Git, problems, images or threads]]" data-check-hint="[[Switch to Agent to run checks.]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
 		data-ask="[[Ask anything]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
 	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 		<symbol id="new" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l1-4 8-8 3 3-8 8z"/></symbol>
@@ -80,6 +82,8 @@
 		<div id="lower">
 			<div id="toast" role="status" hidden></div>
 			<div id="skills" hidden>
+				<button data-task="/search ">[[Search by Meaning]]</button>
+				<button data-task="/embed " title="[[Send up to 512 code excerpts to local Ollama for semantic search]]">[[Search with Ollama Embeddings]]</button>
 				<button data-task="Explore project">[[Explore project]]</button>
 				<button data-task="Find TODOs">[[Find TODOs]]</button>
 				<button data-task='replace "before" with "after"'>[[Replace text in attachments]]</button>
@@ -88,7 +92,8 @@
 				<div id="choices" role="listbox" hidden></div>
 				<button class="only-dock" id="context" data-action="context" hidden><svg><use href="#plus"/></svg><span></span></button>
 				<div id="files"></div>
-				<textarea id="prompt" rows="1" aria-controls="choices" aria-autocomplete="list" title="[[Type @ to attach a file]]" placeholder="[[Ask anything]]" aria-label="[[Message Codenith]]"></textarea>
+				<div id="contextBudget" hidden>[[8 files · 4,000 characters each · 16,000 extra context characters · 2 images]]</div>
+				<textarea id="prompt" rows="1" aria-controls="choices" aria-autocomplete="list" title="[[Type @ for files, folders, Git, problems, images or threads]]" placeholder="[[Ask anything]]" aria-label="[[Message Codenith]]"></textarea>
 				<div id="bar">
 					<button id="attach" data-action="attach" title="[[Attach Files]]" aria-label="[[Attach Files]]"><svg><use href="#plus"/></svg></button>
 					<button id="mode" aria-haspopup="listbox" aria-expanded="false" aria-controls="choices" title="[[Choose Mode]]"><svg><use href="#model"/></svg><span>[[Agent]]</span><svg class="tiny"><use href="#down"/></svg></button>

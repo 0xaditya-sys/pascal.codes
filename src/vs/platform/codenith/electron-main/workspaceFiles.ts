@@ -1,0 +1,108 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { lstat, readdir, realpath, readFile } from 'node:fs/promises';
+import { isUtf8 } from 'node:buffer';
+import { join, posix, relative, sep } from 'node:path';
+import { ProjectRules } from './projectRules.js';
+import { allowed, Translate } from '../common/codenith.js';
+
+export const maxBytes = 256 * 1024;
+
+/** Reject paths redirected outside the selected project, including directory symlinks. */
+export async function resolveFile(root: string, path: string, t: Translate, rules = new ProjectRules(root), image = false): Promise<string> {
+	if (!(image ? allowedImage(path) : allowed(path))) {
+		throw Error(t("Invalid or excluded project path."));
+	}
+	const canonical = await realpath(root);
+	let current = canonical;
+	const parts = path.split('/');
+	for (const [index, part] of parts.entries()) {
+		current = join(current, part);
+		const info = await lstat(current).catch((err: NodeJS.ErrnoException) => {
+			if (err.code !== 'ENOENT') { throw err; }
+			return undefined;
+		});
+		if (info?.isSymbolicLink() || (info && !info.isDirectory() && !info.isFile())) {
+			throw Error(t("Links and special files are excluded."));
+		}
+		if (await rules.excludes(parts.slice(0, index + 1).join('/'), index < parts.length - 1 || !!info?.isDirectory())) {
+			throw Error(t("Invalid or excluded project path."));
+		}
+	}
+	return join(root, ...relative(canonical, current).split(sep));
+}
+
+export async function source(root: string, path: string, t: Translate, rules?: ProjectRules): Promise<string | null> {
+	const file = await resolveFile(root, path, t, rules);
+	try {
+		const info = await lstat(file);
+		if (!info.isFile() || info.size > maxBytes) { throw Error(t("Select a text file up to 256 KiB.")); }
+		const content = await readFile(file);
+		if (content.includes(0) || !isUtf8(content)) { throw Error(t("Select a UTF-8 file.")); }
+		return content.toString('utf8');
+	} catch (error) {
+		if (error.code === 'ENOENT') { return null; }
+		throw error;
+	}
+}
+
+/** Bound traversal even in workspaces with very large generated trees. */
+export async function listFiles(root: string, signal: AbortSignal, images = false): Promise<string[]> {
+	const result: string[] = [];
+	const rules = new ProjectRules(root);
+	const queue = [''];
+	let visited = 0;
+	while (queue.length && result.length < 6000 && visited++ < 1800) {
+		signal.throwIfAborted();
+		const prefix = queue.shift()!;
+		const files = await readdir(join(root, prefix), { withFileTypes: true }).catch(() => []);
+		for (const entry of files) {
+			const path = prefix + entry.name;
+			if ((!allowed(path) && !(images && entry.isFile() && allowedImage(path))) || entry.isSymbolicLink() || await rules.excludes(path, entry.isDirectory())) { continue; }
+			if (entry.isDirectory() && queue.length < 1800) { queue.push(path + '/'); }
+			if (entry.isFile()) { result.push(path); }
+			if (result.length >= 6000) { break; }
+		}
+	}
+	return result.sort();
+}
+
+
+/** Image opt-in never broadens the text reader or indexer. */
+export function allowedImage(path: string): boolean {
+	return /\.(png|jpe?g|webp)$/i.test(path) && allowed(path + '.image');
+}
+
+export async function readImage(root: string, path: string, t: Translate): Promise<string> {
+	const file = await resolveFile(root, path, t, new ProjectRules(root), true);
+	const info = await lstat(file);
+	if (!info.isFile() || info.size > 2 * 1024 * 1024) { throw Error(t("Choose a PNG, JPEG or WebP image up to 2 MiB.")); }
+	const data = await readFile(file);
+	const format = data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'png'
+		: data.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'jpeg'
+			: data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP' ? 'webp' : undefined;
+	if (!format || data.length > 2 * 1024 * 1024) { throw Error(t("Choose a PNG, JPEG or WebP image up to 2 MiB.")); }
+	return 'data:image/' + format + ';base64,' + data.toString('base64');
+}
+
+/** Limit Tab imports to named exports verified in an eligible local JS/TS module. */
+export async function namedImport(root: string, file: string, insert: string, name: unknown, from: unknown, signal: AbortSignal, t: Translate): Promise<string | undefined> {
+	if (!/\.[cm]?[jt]sx?$/i.test(file) || typeof name !== 'string' || typeof from !== 'string' ||
+		!/^[$a-zA-Z_][\w$]{0,80}$/.test(name) || !/^\.\.?\/[\w./-]{1,240}$/.test(from) ||
+		!insert.split(/[^\w$]+/).includes(name)) { return; }
+	const base = posix.normalize(posix.join(posix.dirname(file), from));
+	if (!allowed(base)) { return; }
+	const matcher = new RegExp('\\bexport\\s+(?:async\\s+)?(?:class|function|const|let|var|enum)\\s+' + name.replaceAll('$', '\\$') + '(?![\\w$])');
+	for (const suffix of ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.js']) {
+		signal.throwIfAborted();
+		const path = base + suffix;
+		if (path === file) { return; }
+		const content = await source(root, path, t).catch(() => null);
+		if (content === null) { continue; }
+		return matcher.test(content) ? "import { " + name + " } from '" + from + "';" : undefined;
+	}
+	return undefined;
+}

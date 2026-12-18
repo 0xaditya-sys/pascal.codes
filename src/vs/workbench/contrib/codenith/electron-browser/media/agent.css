@@ -90,6 +90,7 @@ h1 { font-size: 1.84rem; letter-spacing: -.045em; margin: 14px 0 12px; font-weig
 #composer:focus-within { border-color: #ffffff35; }
 #prompt { resize: none; width: 100%; display: block; line-height: 1.55; min-height: 45px; max-height: 23vh; padding: 1px 4px; font-size: 1.06rem; overflow: auto; }
 textarea::placeholder,input::placeholder { color: var(--muted); }
+#contextBudget { color: var(--muted); font-size: .8rem; margin-bottom: 6px; }
 #files { display: flex; flex-wrap: wrap; gap: 5px; max-height: 12vh; overflow: auto; }
 #files button { margin-bottom: 6px; color: var(--soft); background: var(--hover); max-width: 100%; font-size: .85rem; }
 #files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -233,3 +234,11 @@ body.dock footer { font-size: 11px; }
 	#bar #mode { flex-shrink: 0; }
 	.change small { font-size: .75rem; margin-right: 0; }
 }
+
+.index-health, .sources { color: var(--muted); font-size: .86rem; margin: 7px 3px; overflow-wrap: anywhere; }
+.sources summary { cursor: pointer; }
+.sources summary:hover { color: var(--ink); }
+.sources .source { color: var(--soft); width: 100%; justify-content: flex-start; font-size: inherit; }
+.source span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 230px; overflow: auto; padding: 10px 12px; border-left: 2px solid #70b990; background: var(--surface); border-radius: 5px; color: var(--ink); font-size: .91rem; }
+.draft::after { content: '▏'; color: #9cd6b8; }

@@ -26,7 +26,7 @@ import { ITextModelService } from '../../../../editor/common/services/resolverSe
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
-import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, CheckResult, checks, codenithChannel, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
@@ -36,6 +36,7 @@ import { IFileService } from '../../../../platform/files/common/files.js';
 import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { IMarkerService, MarkerSeverity } from '../../../../platform/markers/common/markers.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
@@ -74,6 +75,7 @@ interface Request {
 	mode?: AgentMode;
 	command?: string;
 	path?: string;
+	kind?: ContextItem['kind'];
 	index?: number;
 	hunk?: number;
 	chosen?: boolean;
@@ -125,6 +127,7 @@ for (const [name, label, keybinding, editor] of [
 class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly channel: IChannel;
 	private readonly surfaces = new Set<IWebviewElement>();
+	private readonly extra = new Map<string, ContextItem>();
 	private readonly proposals = new WeakMap<Edit, EditReview>();
 	private lastReviewed: Edit | undefined;
 	private readonly reviews = new Map<string, string>();
@@ -164,6 +167,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@ISecretStorageService private readonly secrets: ISecretStorageService,
 		@IQuickInputService private readonly quick: IQuickInputService,
 		@IDialogService private readonly dialogs: IDialogService,
+		@IMarkerService private readonly markers: IMarkerService,
 		@INotificationService private readonly notifications: INotificationService,
 		@ICommandService private readonly commands: ICommandService,
 		@ILanguageFeaturesService languages: ILanguageFeaturesService
@@ -195,7 +199,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (!trusted) { this.controller?.cancel(); this.completion?.cancel(); }
 			this.publish();
 		}));
-		this._register(this.editors.onDidActiveEditorChange(() => this.publish()));
+		this._register(this.editors.onDidActiveEditorChange(() => { this.completion?.cancel(); this.publish(); }));
 		this._register(languages.inlineCompletionsProvider.register({ scheme: 'file' }, {
 			displayName: 'Codenith', debounceDelayMs: 350,
 			provideInlineCompletions: async (doc, position, _context, token) => {
@@ -206,6 +210,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (token.isCancellationRequested || doc.getValueLength() > 262144 || doc !== getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) { return; }
 				this.completion?.cancel();
 				const source = this.completion = new CancellationTokenSource(token);
+				const changes = doc.onDidChangeContent(() => source.cancel());
 				const version = doc.getVersionId();
 				const model = this.model;
 				const offset = doc.getOffsetAt(position);
@@ -213,7 +218,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				try {
 					const credentials = await this.credentials();
 					if (source.token.isCancellationRequested || model !== this.model || !this.trust.isWorkspaceTrusted() || version !== doc.getVersionId()) { return; }
-					const suggestion = await this.channel.call<string | { insert: string; replace: string }>('inline', {
+					const suggestion = await this.channel.call<string | { insert: string; replace: string; statement?: string; importName?: string }>('inline', {
 						model: credentials, root: folder.uri.fsPath, path,
 						before: text.slice(Math.max(0, offset - 4500), offset), after: text.slice(offset, offset + 1600)
 					}, source.token);
@@ -224,13 +229,19 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 						}
 						const range = Range.fromPositions(position, doc.getPositionAt(offset + suggestion.replace.length));
 						if (doc.getValueInRange(range) === suggestion.replace) {
-							return { items: [{ insertText: suggestion.insert, range, isInlineEdit: true }] };
+							let line = 1;
+							while (line <= doc.getLineCount() && /^(?:#!|['"]use (?:strict|client|server)['"];?)/.test(doc.getLineContent(line))) { line++; }
+							const additionalTextEdits = suggestion.statement && suggestion.importName && !text.split(/[^\w$]+/).includes(suggestion.importName)
+								&& line <= position.lineNumber && (line < position.lineNumber || position.column > 1)
+								? [{ range: new Range(line, 1, line, 1), text: suggestion.statement + doc.getEOL() }] : undefined;
+							return { items: [{ insertText: suggestion.insert, range, isInlineEdit: !!suggestion.replace, additionalTextEdits }] };
 						}
 					}
 				} catch (error) {
 					if (!source.token.isCancellationRequested) { this.warn(error.message); }
 				} finally {
 					if (this.completion === source) { this.completion = undefined; }
+					changes.dispose();
 					source.dispose();
 				}
 				return undefined;
@@ -275,6 +286,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.overlay.hidden = !agent;
 		this.layout.mainContainer.classList.toggle('codenith-in-agent', agent);
 		if (agent) {
+			this.completion?.cancel();
 			if (!this.agent) { this._register(this.mount(this.overlay, false)); }
 			this.agent?.focus();
 		} else {
@@ -344,6 +356,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.current = thread;
 		if (thread) { this.root = thread.root; }
 		this.files.clear();
+		this.extra.clear();
 		this.selection = undefined;
 		this.publish();
 	}
@@ -358,7 +371,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				busy: thread === this.running
 			})) }));
 		const turns = this.current?.turns.map(turn => ({
-			prompt: turn.prompt, steps: turn.steps, answer: turn.answer, mode: turn.mode, check: turn.check, recommendation: turn.recommendation,
+			prompt: turn.prompt, steps: turn.steps, answer: turn.answer, draft: turn.draft, index: turn.index,
+			sources: turn.sources, context: turn.context, contextSize: turn.contextSize, mode: turn.mode, check: turn.check, recommendation: turn.recommendation,
 			edits: turn.edits.map(edit => {
 				const review = edit.state === 'pending' ? this.proposal(edit) : undefined;
 				return {
@@ -370,7 +384,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const state = {
 			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.running, running: this.running?.id,
-			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], selection: this.selection?.path ?? '',
+			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], extra: [...this.extra.keys()], earlier: this.threads.filter(item => item.root === this.root && item !== this.current).slice(0, 30).map(item => ({ id: item.id, title: item.title })), selection: this.selection?.path ?? '',
 			activeFile: this.activeFile()?.path, automatic: this.automatic && this.model.provider !== 'local'
 		};
 		this.surfaces.forEach(panel => void panel.postMessage(state));
@@ -440,12 +454,51 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		switch (request.type) {
 			case 'mentions': {
 				const root = this.root;
-				const choices = await this.channel.call<string[]>('list', { root });
+				const choices = await this.channel.call<string[]>('mentions', { root });
 				if (root === this.root && this.trust.isWorkspaceTrusted()) {
 					this.surfaces.forEach(view => void view.postMessage({ type: 'mentions', choices, id: request.id }));
 				}
 				break;
 			}
+			case 'source': {
+				const session = this.current;
+				const ref = session?.turns[request.index ?? -1]?.sources?.[request.hunk ?? -1];
+				if (!ref || session?.id !== request.id) { return; }
+				const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root: this.root, path: ref.path });
+				if (text === null || session !== this.current || !this.trust.isWorkspaceTrusted()) { return; }
+				this.switchMode(false);
+				await this.editors.openEditor({ resource: URI.file(path), options: { selection: { startLineNumber: ref.line, startColumn: 1 } } });
+				return;
+			}
+			case 'extra': {
+				if (this.extra.size >= 8) { this.warn(t("Choose up to eight files")); return; }
+				const kind = request.kind;
+				const path = request.path;
+				let item: ContextItem | undefined;
+				if (kind === 'thread') {
+					const thread = this.threads.find(thread => thread.id === request.id && thread.root === this.root);
+					if (thread) {
+						item = { kind, name: t("Thread · {0}", thread.title), text: thread.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) };
+					}
+				} else if (kind === 'problems') {
+					item = { kind, name: t("Problems") };
+				} else if (kind === 'git') {
+					item = { kind, name: t("Git Changes") };
+				} else if (kind === 'docs') {
+					item = { kind, name: t("Project Docs") };
+				} else if (kind === 'image' && path) {
+					item = { kind, name: path, path };
+				} else if (kind === 'folder' && path && allowed(path)) {
+					item = { kind, name: path + '/', path };
+				}
+				if (item) { this.extra.set(item.name, item); }
+				this.publish();
+				return;
+			}
+			case 'removeExtra':
+				if (request.path) { this.extra.delete(request.path); }
+				this.publish();
+				return;
 			case 'mention': {
 				if (!request.path || !allowed(request.path)) { return; }
 				if (this.files.size >= 8) { this.warn(t("Choose up to eight files")); return; }
@@ -533,7 +586,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		else {
 			const name = (await this.quick.input({
 				title: t("Model ID"), value: provider === this.model.provider ? this.model.name : provider === 'openai' ? 'gpt-5-mini' : 'qwen2.5-coder:7b',
-				prompt: provider === 'openai' ? t("Prompts, file names and requested code go to OpenAI. API charges may apply.") : t("Enter a JSON-capable, installed Ollama model.")
+				prompt: provider === 'openai' ? t("OpenAI receives prompts, file names, relevant code excerpts and attachments. API charges may apply.") : t("Enter a JSON-capable, installed Ollama model.")
 			}))?.trim();
 			if (!name) { return; }
 			if (provider === 'openai') {
@@ -572,25 +625,41 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const snapshot = this.selection;
 		const selection = snapshot?.text ?? '';
 		const attachments = snapshot ? [snapshot.path, ...[...this.files].filter(path => path !== snapshot.path)] : [...this.files];
+		const context = [...this.extra.values()];
+		const problems = context.find(item => item.kind === 'problems');
+		const folder = this.roots.find(folder => folder.uri.fsPath === session.root);
+		if (problems && folder) {
+			problems.problems = this.markers.read({ severities: MarkerSeverity.Error | MarkerSeverity.Warning }).flatMap(marker => {
+				const path = relativePath(folder.uri, marker.resource);
+				return path && allowed(path) ? [{ path, line: marker.startLineNumber, message: marker.message.slice(0, 500) }] : [];
+			}).slice(0, 40);
+		}
 		const requestId = generateUuid();
 		this.selection = undefined;
 		this.files.clear();
+		this.extra.clear();
 		const controller = this.begin(session, turn);
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
-			turn.steps.push(update.step);
-			this.publish();
+			if (controller.token.isCancellationRequested) { return; }
+			turn.draft = update.draft;
+			if (update.step) { turn.steps.push(update.step); }
+			if (update.draft !== undefined) {
+				this.surfaces.forEach(surface => void surface.postMessage({ type: 'draft', id: session.id, text: update.draft }));
+			} else { this.publish(); }
 		});
 		try {
 			const model = await this.credentials();
 			if (snapshot && (snapshot.document.isDisposed() || snapshot.document.getVersionId() !== snapshot.version)) {
 				throw Error(t("The selected code changed. Select it again before sending."));
 			}
-			const payload: AgentRequest = { requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', model, check };
+			const payload: AgentRequest = { context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
-			Object.assign(turn, result);
+			if (!controller.token.isCancellationRequested) { Object.assign(turn, result); }
+			else { turn.answer = t("Stopped. No edits applied."); }
 		} catch (error) {
 			turn.answer = controller.token.isCancellationRequested ? t("Stopped. No edits applied.") : t("Request failed. {0}", error.message);
 		} finally {
+			turn.draft = undefined;
 			progress.dispose();
 			this.finish(controller);
 		}
