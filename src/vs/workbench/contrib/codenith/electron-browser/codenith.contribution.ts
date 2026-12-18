@@ -1,0 +1,620 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import './codenith.css';
+import { mainWindow } from '../../../../base/browser/window.js';
+import * as dom from '../../../../base/browser/dom.js';
+import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
+import { Codicon } from '../../../../base/common/codicons.js';
+import { VSBuffer } from '../../../../base/common/buffer.js';
+import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
+import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { FileAccess } from '../../../../base/common/network.js';
+import { basename, relativePath } from '../../../../base/common/resources.js';
+import { URI } from '../../../../base/common/uri.js';
+import { generateUuid } from '../../../../base/common/uuid.js';
+import { IChannel } from '../../../../base/parts/ipc/common/ipc.js';
+import { getCodeEditor } from '../../../../editor/browser/editorBrowser.js';
+import { IBulkEditService, ResourceFileEdit, ResourceTextEdit } from '../../../../editor/browser/services/bulkEditService.js';
+import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
+import { Range } from '../../../../editor/common/core/range.js';
+import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
+import { ITextModelService } from '../../../../editor/common/services/resolverService.js';
+import { IModelService } from '../../../../editor/common/services/model.js';
+import { localize2 } from '../../../../nls.js';
+import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
+import { AgentProgress, AgentRequest, allowed, codenithChannel, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { t } from '../../../../platform/codenith/common/labels.js';
+import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
+import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
+import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
+import { IFileService } from '../../../../platform/files/common/files.js';
+import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
+import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
+import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { INotificationService } from '../../../../platform/notification/common/notification.js';
+import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
+import { Registry } from '../../../../platform/registry/common/platform.js';
+import { ISecretStorageService } from '../../../../platform/secrets/common/secrets.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+import { ViewPane } from '../../../browser/parts/views/viewPane.js';
+import { ViewPaneContainer } from '../../../browser/parts/views/viewPaneContainer.js';
+import { getWorkbenchContribution, IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
+import { Extensions, IViewContainersRegistry, IViewsRegistry, ViewContainerLocation } from '../../../common/views.js';
+import { IEditorService } from '../../../services/editor/common/editorService.js';
+import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
+import { ITextFileService } from '../../../services/textfile/common/textfiles.js';
+import { IViewsService } from '../../../services/views/common/viewsService.js';
+import { IWebviewElement, IWebviewService } from '../../webview/browser/webview.js';
+
+// Codenith supplies the desktop AI surface. Users can still opt into upstream chat in settings.
+Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerDefaultConfigurations([{
+	overrides: { 'chat.disableAIFeatures': true, 'chat.commandCenter.enabled': false, 'workbench.startupEditor': 'none' }
+}]);
+
+const assistantId = 'workbench.view.codenith';
+const agentId = 'workbench.contrib.codenith';
+const modeKey = 'codenith.lastMode';
+const scheme = 'codenith-review';
+const keyId = 'codenith.openai';
+const threadKey = 'codenith.threads.v2';
+const autoKey = 'codenith.inlineAutomatic';
+const modelKey = 'codenith.model';
+const local = (): Model => ({ provider: 'local', name: t("Local Tools") });
+interface Request {
+	type: string;
+	id?: string;
+	prompt?: string;
+	plan?: boolean;
+	path?: string;
+	index?: number;
+}
+
+/** A movable workbench view with its own dimensions and the same thread as Agent. */
+class AssistantPane extends ViewPane {
+	protected override renderBody(parent: HTMLElement): void {
+		super.renderBody(parent);
+		parent.classList.add('codenith-assistant');
+		this._register(getWorkbenchContribution<CodenithWorkbench>(agentId).mount(parent, true));
+	}
+}
+
+const viewTitle = localize2('codenith.ai', "Codenith AI");
+const container = Registry.as<IViewContainersRegistry>(Extensions.ViewContainersRegistry).registerViewContainer({
+	id: assistantId, title: viewTitle, icon: Codicon.sparkle, order: 0,
+	ctorDescriptor: new SyncDescriptor(ViewPaneContainer, [assistantId, { mergeViewWithContainerWhenSingleView: true }]),
+	storageId: assistantId, hideIfEmpty: true
+}, ViewContainerLocation.AuxiliaryBar);
+Registry.as<IViewsRegistry>(Extensions.ViewsRegistry).registerViews([{
+	id: assistantId + '.chat', name: viewTitle, canMoveView: true, canToggleVisibility: false,
+	ctorDescriptor: new SyncDescriptor(AssistantPane)
+}], container);
+
+for (const [name, label, keybinding, editor] of [
+	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
+	['newThread', t("New Thread"), 0, false],
+	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
+	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
+	['configure', t("Configure AI Provider"), 0, false],
+	['complete', t("Request Inline Completion"), KeyMod.Alt | KeyCode.Backslash, true]
+] as const) {
+	const id = 'codenith.' + name;
+	CommandsRegistry.registerCommand(id, () => getWorkbenchContribution<CodenithWorkbench>(agentId).run(name));
+	const command = { id, title: label, category: 'Codenith' };
+	MenuRegistry.appendMenuItem(MenuId.CommandPalette, { command });
+	if (editor && name !== 'complete') {
+		MenuRegistry.appendMenuItem(MenuId.EditorContext, { command, group: '1_modification', order: 1 });
+	}
+	if (keybinding) {
+		KeybindingsRegistry.registerKeybindingRule({ id, primary: keybinding, weight: KeybindingWeight.WorkbenchContrib + 20, when: editor ? EditorContextKeys.editorTextFocus : undefined });
+	}
+}
+
+/** Desktop-owned controller. Lives for the window lifetime, independently of the extension host. */
+class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
+	private readonly channel: IChannel;
+	private readonly surfaces = new Set<IWebviewElement>();
+	private readonly reviews = new Map<string, string>();
+	private readonly overlay = dom.$('.codenith-agent-workspace');
+	private readonly switcher = dom.$('.codenith-modes');
+	private readonly files = new Set<string>();
+	private readonly threads: Session[];
+	private current?: Session;
+	private running?: Session;
+	private controller?: CancellationTokenSource;
+	private model: Model;
+	private root: string;
+	private selection = '';
+	private applying = false;
+	private agent?: IWebviewElement;
+	private sidebar?: IWebviewElement;
+	private inlineRequested = false;
+	private automatic = false;
+	private template?: Promise<string>;
+
+	constructor(
+		@IMainProcessService main: IMainProcessService,
+		@IWorkbenchLayoutService private readonly layout: IWorkbenchLayoutService,
+		@IWorkspaceContextService private readonly workspace: IWorkspaceContextService,
+		@IWorkspaceTrustManagementService private readonly trust: IWorkspaceTrustManagementService,
+		@IEditorService private readonly editors: IEditorService,
+		@IViewsService private readonly views: IViewsService,
+		@IWebviewService private readonly webviews: IWebviewService,
+		@IFileService private readonly fileService: IFileService,
+		@ITextFileService private readonly textFiles: ITextFileService,
+		@ITextModelService private readonly textModels: ITextModelService,
+		@IModelService private readonly models: IModelService,
+		@IBulkEditService private readonly bulkEdits: IBulkEditService,
+		@IStorageService private readonly storage: IStorageService,
+		@ISecretStorageService private readonly secrets: ISecretStorageService,
+		@IQuickInputService private readonly quick: IQuickInputService,
+		@IDialogService private readonly dialogs: IDialogService,
+		@INotificationService private readonly notifications: INotificationService,
+		@ICommandService private readonly commands: ICommandService,
+		@ILanguageFeaturesService languages: ILanguageFeaturesService
+	) {
+		super();
+		this.channel = main.getChannel(codenithChannel);
+		this.root = this.roots[0]?.uri.fsPath ?? '';
+		this.threads = storage.getObject<Session[]>(threadKey, StorageScope.WORKSPACE, []);
+		this.model = storage.getObject<Model>(modelKey, StorageScope.PROFILE, local());
+		this.automatic = storage.get(autoKey, StorageScope.WORKSPACE) === JSON.stringify(this.model);
+		this._register(this.textModels.registerTextModelContentProvider(scheme, {
+			provideTextContent: async uri => {
+				const text = this.reviews.get(uri.toString());
+				if (text === undefined) { return null; }
+				const model = this.models.createModel(text, null, uri);
+				model.onWillDispose(() => this.reviews.delete(uri.toString()));
+				return model;
+			}
+		}));
+		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
+			if (!this.roots.some(folder => folder.uri.fsPath === this.root)) {
+				this.controller?.cancel();
+				this.root = this.roots[0]?.uri.fsPath ?? '';
+				this.select();
+			}
+			this.publish();
+		}));
+		this._register(this.trust.onDidChangeTrust(trusted => {
+			if (!trusted) { this.controller?.cancel(); }
+			this.publish();
+		}));
+		this._register(this.editors.onDidActiveEditorChange(() => this.publish()));
+		this._register(languages.inlineCompletionsProvider.register({ scheme: 'file' }, {
+			displayName: 'Codenith', debounceDelayMs: 350,
+			provideInlineCompletions: async (doc, position, _context, token) => {
+				if ((!this.inlineRequested && !this.automatic) || !this.overlay.hidden || !this.trust.isWorkspaceTrusted() || this.model.provider === 'local') { return; }
+				const folder = this.workspace.getWorkspaceFolder(doc.uri);
+				const path = folder && relativePath(folder.uri, doc.uri);
+				if (!path || !allowed(path) || !folder) { return; }
+				if (token.isCancellationRequested || doc.getValueLength() > 262144 || doc !== getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) { return; }
+				const offset = doc.getOffsetAt(position);
+				const text = doc.getValue();
+				try {
+					const insertText = await this.channel.call<string>('inline', {
+						model: await this.credentials(), root: folder.uri.fsPath, path,
+						before: text.slice(Math.max(0, offset - 4500), offset), after: text.slice(offset, offset + 1600)
+					}, token);
+					if (insertText && !token.isCancellationRequested) { return { items: [{ insertText, range: Range.fromPositions(position) }] }; }
+				} catch (error) {
+					if (!token.isCancellationRequested) { this.warn(error.message); }
+				}
+				return undefined;
+			},
+			disposeInlineCompletions: () => { }
+		}));
+	}
+
+	private get roots() {
+		return this.workspace.getWorkspace().folders.filter(folder => folder.uri.scheme === 'file');
+	}
+
+	start(): void {
+		const title = this.layout.getContainer(mainWindow, Parts.TITLEBAR_PART)?.querySelector('.titlebar-right');
+		title?.prepend(this.switcher);
+		for (const name of ['agent', 'editor']) {
+			const button = dom.append(this.switcher, dom.$('button', { type: 'button' }, name === 'agent' ? t("Agent") : t("Editor")));
+			button.dataset.mode = name;
+			this._register(dom.addDisposableListener(button, 'click', () => this.switchMode(name === 'agent')));
+		}
+		this.overlay.hidden = true;
+		this.layout.mainContainer.append(this.overlay);
+		const resize = () => this.overlay.style.top = this.layout.mainContainerOffset.top + 'px';
+		this._register(this.layout.onDidLayoutMainContainer(resize));
+		this._register(this.layout.onDidChangePartVisibility(resize));
+		this._register(toDisposable(() => {
+			this.controller?.cancel();
+			this.switcher.remove();
+			this.overlay.remove();
+		}));
+		resize();
+		const saved = this.storage.get(modeKey, StorageScope.WORKSPACE);
+		this.switchMode(saved === 'agent' || (saved === undefined && !this.editors.activeTextEditorControl), false);
+	}
+
+	private switchMode(agent: boolean, persist = true): void {
+		if (persist) { this.storage.store(modeKey, agent ? 'agent' : 'editor', StorageScope.WORKSPACE, StorageTarget.MACHINE); }
+		for (const button of this.switcher.querySelectorAll('button')) {
+			button.setAttribute('aria-pressed', String(button.dataset.mode === (agent ? 'agent' : 'editor')));
+		}
+		this.overlay.hidden = !agent;
+		this.layout.mainContainer.classList.toggle('codenith-in-agent', agent);
+		if (agent) {
+			if (!this.agent) { this._register(this.mount(this.overlay, false)); }
+			this.agent?.focus();
+		} else {
+			void this.views.openView(assistantId + '.chat', false);
+			getCodeEditor(this.editors.activeTextEditorControl)?.focus();
+		}
+		this.publish();
+	}
+
+	mount(parent: HTMLElement, docked: boolean) {
+		const webview = this.webviews.createWebviewElement({
+			providedViewType: docked ? 'codenith.editor' : 'codenith.agent', title: 'Codenith', extension: undefined,
+			options: { disableServiceWorker: true }, contentOptions: { allowScripts: true, localResourceRoots: [], enableCommandUris: false }
+		});
+		this.surfaces.add(webview);
+		if (docked) { this.sidebar = webview; } else { this.agent = webview; }
+		webview.mountTo(parent, mainWindow);
+		const listener = webview.onMessage(event => {
+			this.handle(event.message as Request).catch(error => this.warn(error.message));
+		});
+		this.template ??= this.loadTemplate();
+		void this.template.then(html => {
+			if (this.surfaces.has(webview)) {
+				webview.setHtml(html.replace('{{surface}}', docked ? 'dock' : 'full').replaceAll('{{nonce}}', generateUuid().replaceAll('-', '')));
+			}
+		}, error => this.notifications.error(error));
+		return toDisposable(() => {
+			if (this.sidebar === webview) { this.sidebar = undefined; }
+			this.surfaces.delete(webview);
+			listener.dispose();
+			webview.dispose();
+		});
+	}
+
+	private async loadTemplate(): Promise<string> {
+		const load = async (name: string) => (await this.fileService.readFile(
+			FileAccess.asFileUri(('vs/workbench/contrib/codenith/electron-browser/media/agent.' + name) as Parameters<typeof FileAccess.asFileUri>[0])
+		)).value.toString();
+		const [html, css, js] = await Promise.all([load('html'), load('css'), load('js')]);
+		return html.replace(/\[\[([^\]]+)\]\]/g, (_, text: string) => t(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'))
+			.replace('{{style}}', () => css).replace('{{script}}', () => js);
+	}
+
+	private warn(message: string): void {
+		this.surfaces.forEach(panel => void panel.postMessage({ type: 'warning', message }));
+	}
+
+	async run(name: string): Promise<void> {
+		try {
+			switch (name) {
+				case 'toggle': this.switchMode(this.overlay.hidden); break;
+				case 'newThread': this.select(); this.switchMode(true); break;
+				case 'configure': await this.configure(); break;
+				case 'ask': await this.askSelection(false); break;
+				case 'edit': await this.askSelection(true); break;
+				case 'complete':
+					if (this.model.provider === 'local') { await this.configure(); return; }
+					this.inlineRequested = true;
+					try { await this.commands.executeCommand('editor.action.inlineSuggest.trigger'); }
+					finally { this.inlineRequested = false; }
+			}
+		} catch (error) { this.notifications.error(error); }
+	}
+
+	private select(thread?: Session): void {
+		this.current = thread;
+		if (thread) { this.root = thread.root; }
+		this.files.clear();
+		this.selection = '';
+		this.publish();
+	}
+
+	private publish(): void {
+		if (!this.surfaces.size) { return; }
+		const folders = this.roots.map(folder => ({ name: folder.name, threads: this.threads
+			.filter(thread => thread.root === folder.uri.fsPath)
+			.map(thread => ({
+				id: thread.id, title: thread.title, when: thread.when,
+				last: thread.turns.at(-1)?.answer, pending: thread.turns.some(turn => turn.edits.some(e => e.state === 'pending')),
+				busy: thread === this.running
+			})) }));
+		const turns = this.current?.turns.map(turn => ({
+			prompt: turn.prompt, steps: turn.steps, answer: turn.answer,
+			edits: turn.edits.map(edit => ({ path: edit.path, state: edit.state, ...lineStats(edit) }))
+		}));
+		const state = {
+			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			id: this.current?.id, title: this.current?.title, turns, busy: !!this.running, running: this.running?.id,
+			trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], selection: !!this.selection,
+			activeFile: this.activeFile()?.path, automatic: this.automatic && this.model.provider !== 'local'
+		};
+		this.surfaces.forEach(panel => void panel.postMessage(state));
+	}
+
+	private checkWorkspace(): void {
+		if (!this.trust.isWorkspaceTrusted()) { throw Error(t("Trust this folder to use agent tools.")); }
+		if (!this.root || !this.roots.some(f => f.uri.fsPath === this.root)) {
+			throw Error(t("Open a local project folder first."));
+		}
+	}
+
+	private async handle(request: Request): Promise<void> {
+		switch (request?.type) {
+			case 'ready': this.publish(); return;
+			case 'editor': this.switchMode(false); return;
+			case 'agent': this.switchMode(true); return;
+			case 'automatic': {
+				this.checkWorkspace();
+				if (this.model.provider === 'local') { await this.configure(); }
+				if (this.model.provider === 'local') { return; }
+				if (!this.automatic && !(await this.dialogs.confirm({
+					message: t("Enable automatic Tab suggestions in this workspace?"),
+					detail: t("While you type, nearby code from eligible files will be sent to {0}. Model charges may apply.", this.model.name),
+					primaryButton: t("Enable Suggestions")
+				})).confirmed) { return; }
+				this.automatic = !this.automatic;
+				this.storage.store(autoKey, this.automatic ? JSON.stringify(this.model) : '', StorageScope.WORKSPACE, StorageTarget.MACHINE);
+				this.publish();
+				return;
+			}
+			case 'context': await this.askSelection(false); return;
+			case 'edit': await this.askSelection(true); return;
+			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
+			case 'new': this.select(); return;
+			case 'configure': await this.configure(); return;
+			case 'openFolder': await this.commands.executeCommand('workbench.action.files.openFolder'); return;
+			case 'trust': await this.commands.executeCommand('workbench.trust.manage'); return;
+			case 'choose': await this.chooseRoot(); return;
+			case 'thread': {
+				const selected = this.threads.find(thread => thread.id === request.id);
+				if (selected) { this.select(selected); }
+				return;
+			}
+			case 'delete': {
+				const thread = this.threads.find(item => item.id === request.id);
+				if (!thread || this.running === thread) { return; }
+				const label = t("Delete");
+				if (!(await this.dialogs.confirm({ message: t("Delete thread “{0}” and its proposals?", thread.title), primaryButton: label })).confirmed) { return; }
+				this.threads.splice(this.threads.indexOf(thread), 1);
+				if (thread === this.current) { this.select(); }
+				this.saveHistory();
+				this.publish();
+				return;
+			}
+			case 'cancel': this.controller?.cancel(); return;
+		}
+		this.checkWorkspace();
+		switch (request.type) {
+			case 'attach': {
+				const folder = this.root;
+				const files = await this.channel.call<string[]>('list', { root: folder });
+				const picked = await this.quick.pick(files.map(label => ({ label })), {
+					canPickMany: true, title: t("Attach Project Files"), placeHolder: t("Choose up to eight files")
+				});
+				if (folder === this.root && picked) {
+					for (const { label: path } of picked) { if (this.files.size < 8) { this.files.add(path); } }
+					this.publish();
+				}
+				break;
+			}
+			case 'remove':
+				if (request.path) { this.files.delete(request.path); }
+				this.selection = '';
+				this.publish();
+				break;
+			case 'send':
+				if (typeof request.prompt === 'string' && request.prompt.trim()) {
+					await this.send(request.prompt.trim().slice(0, 16000), !!request.plan);
+				}
+				break;
+			case 'review':
+			case 'apply':
+			case 'reject': {
+				if (this.applying || !this.current || this.current.id !== request.id || !Number.isInteger(request.index)) { return; }
+				const edit = this.current.turns[request.index!]?.edits.find(e => e.path === request.path);
+				if (!edit) { return; }
+				if (request.type === 'review') { await this.review(edit); return; }
+				if (edit.state !== 'pending') { return; }
+				if (request.type === 'apply') {
+					this.applying = true;
+					try { await this.apply(edit); } finally { this.applying = false; }
+				} else { edit.state = 'rejected'; }
+				this.publish();
+				break;
+			}
+		}
+	}
+
+	private async chooseRoot(): Promise<void> {
+		const options = this.roots.map(folder => ({ label: folder.name, description: folder.uri.fsPath, folder }));
+		const open = { label: t("Open Folder…"), description: '', folder: undefined };
+		const picked = await this.quick.pick([...options, open], { title: t("Choose Workspace") });
+		if (!picked) { return; }
+		if (!picked.folder) { await this.commands.executeCommand('workbench.action.files.openFolder'); return; }
+		this.root = picked.folder.uri.fsPath;
+		this.select();
+	}
+
+	private async configure(): Promise<void> {
+		const choices = [
+			{ label: t("Local Tools"), description: t("Offline commands, no AI"), provider: 'local' },
+			{ label: 'OpenAI', description: t("Use an API key"), provider: 'openai' },
+			{ label: 'Ollama', description: t("Local server on port 11434"), provider: 'ollama' },
+			{ label: t("Remove OpenAI Key"), description: '', provider: 'forget' }
+		] as const;
+		const picked = await this.quick.pick([...choices], { title: t("Codenith Provider") });
+		if (!picked) { return; }
+		const provider = picked.provider;
+		if (provider === 'forget') { await this.secrets.delete(keyId); }
+		if (provider === 'local' || provider === 'forget') { this.model = local(); }
+		else {
+			const name = (await this.quick.input({
+				title: t("Model ID"), value: provider === this.model.provider ? this.model.name : provider === 'openai' ? 'gpt-5-mini' : 'qwen2.5-coder:7b',
+				prompt: provider === 'openai' ? t("Prompts, file names and requested code go to OpenAI. API charges may apply.") : t("Enter a JSON-capable, installed Ollama model.")
+			}))?.trim();
+			if (!name) { return; }
+			if (provider === 'openai') {
+				const saved = await this.secrets.get(keyId);
+				const key = await this.quick.input({
+					password: true, title: t("OpenAI API Key"),
+					prompt: saved ? t("Leave blank to keep the saved key.") : t("Stored with the editor’s SecretStorage service.")
+				});
+				if (key === undefined || (!key.trim() && !saved)) { return; }
+				if (key.trim()) { await this.secrets.set(keyId, key.trim()); }
+			}
+			this.model = { provider, name };
+		}
+		this.storage.store(modelKey, this.model, StorageScope.PROFILE, StorageTarget.MACHINE);
+		this.automatic = false;
+		this.storage.remove(autoKey, StorageScope.WORKSPACE);
+		this.publish();
+	}
+
+	private async credentials(): Promise<Model> {
+		const model = this.model;
+		return { ...model, key: model.provider === 'openai' ? await this.secrets.get(keyId) : undefined };
+	}
+
+	private async send(prompt: string, plan: boolean): Promise<void> {
+		if (this.running) { this.warn(t("Wait for the current request or stop it first.")); return; }
+		if (this.current?.turns.some(turn => turn.edits.some(e => e.state === 'pending'))) {
+			this.warn(t("Review the pending edits before continuing.")); return;
+		}
+		const session: Session = this.current ?? { id: generateUuid(), title: prompt.split('\n')[0].slice(0, 72), when: Date.now(), root: this.root, turns: [] };
+		const history = session.turns.slice(-4).map(({ prompt, answer }) => ({ prompt, answer }));
+		const turn: Turn = { prompt, steps: [], answer: '', edits: [] };
+		const attachments = [...this.files];
+		const selection = this.selection;
+		const requestId = generateUuid();
+		const controller = this.controller = new CancellationTokenSource();
+		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
+			turn.steps.push(update.step);
+			this.publish();
+		});
+		this.current = this.running = session;
+		session.turns.push(turn);
+		session.when = Date.now();
+		const index = this.threads.indexOf(session);
+		if (index >= 0) { this.threads.splice(index, 1); }
+		this.threads.unshift(session);
+		this.selection = '';
+		this.files.clear();
+		this.publish();
+		try {
+			const model = await this.credentials();
+			const payload: AgentRequest = { requestId, root: session.root, prompt, history, attachments, selection, plan, model };
+			const result = await this.channel.call<Turn>('task', payload, controller.token);
+			Object.assign(turn, result);
+		} catch (error) {
+			turn.answer = controller.token.isCancellationRequested ? t("Stopped. No edits applied.") : t("Request failed. {0}", error.message);
+		} finally {
+			progress.dispose();
+			controller.dispose();
+			this.controller = undefined;
+			this.running = undefined;
+			this.publish();
+			this.saveHistory();
+		}
+	}
+
+	private saveHistory(): void {
+		// Proposals can contain whole files. Only keep conversation text on this device.
+		const summaries = this.threads.slice(0, 40).map(thread => ({
+			...thread, turns: thread.turns.slice(-14).map(turn => ({
+				...turn, edits: [], answer: turn.answer.slice(0, 12000), prompt: turn.prompt.slice(0, 4000)
+			}))
+		}));
+		this.storage.store(threadKey, summaries, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+	}
+
+	private activeFile() {
+		const editor = getCodeEditor(this.editors.activeTextEditorControl);
+		const doc = editor?.getModel();
+		if (!editor || !doc || doc.uri.scheme !== 'file') { return; }
+		const folder = this.workspace.getWorkspaceFolder(doc.uri);
+		const path = folder && relativePath(folder.uri, doc.uri);
+		if (!folder || !path || !allowed(path)) { return; }
+		return { editor, doc, path, root: folder.uri.fsPath };
+	}
+
+	private async askSelection(edit: boolean): Promise<void> {
+		const active = this.activeFile();
+		if (!active || !this.trust.isWorkspaceTrusted()) { this.warn(t("Open a source file in a trusted folder first.")); return; }
+		const selection = active.editor.getSelection();
+		if (active.root !== this.root || edit) {
+			this.root = active.root;
+			this.select();
+		}
+		this.files.add(active.path);
+		this.selection = selection ? active.doc.getValueInRange(selection).slice(0, 8000) : '';
+		this.switchMode(false);
+		if (edit) {
+			const prompt = await this.quick.input({ title: t("Edit {0}", active.path), placeHolder: t("Describe the change to make…") });
+			if (prompt?.trim() && this.root === active.root) {
+				await this.send(prompt.trim(), false);
+				const first = this.current?.turns.at(-1)?.edits[0];
+				if (first) { await this.review(first); }
+			}
+		} else {
+			this.sidebar?.focus();
+			void this.sidebar?.postMessage({ type: 'focus' });
+		}
+	}
+
+	private async review(edit: Edit): Promise<void> {
+		const uri = (text: string) => {
+			const ref = URI.from({ scheme, path: '/' + generateUuid() + '/' + basename(URI.file(edit.path)) });
+			this.reviews.set(ref.toString(), text);
+			return ref;
+		};
+		this.switchMode(false);
+		await this.editors.openEditor({
+			original: { resource: uri(edit.before ?? '') }, modified: { resource: uri(edit.after) },
+			label: t("Review · {0}", edit.path), options: { pinned: false }
+		});
+	}
+
+	private async apply(edit: Edit): Promise<void> {
+		const root = this.root;
+		const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: edit.path });
+		if (text !== edit.before || this.root !== root || !this.trust.isWorkspaceTrusted()) {
+			throw Error(t("The file or project changed. Reject this suggestion and try again."));
+		}
+		const uri = URI.file(path);
+		const options = { label: t("Codenith edit · {0}", edit.path) };
+		if (text === null) {
+			if (this.models.getModel(uri)) { throw Error(t("The target file is already open.")); }
+			const create = new ResourceFileEdit(undefined, uri, { overwrite: false, contents: Promise.resolve(VSBuffer.fromString(edit.after)) });
+			if (!(await this.bulkEdits.apply([create], options)).isApplied) { throw Error(t("Could not create this file.")); }
+		} else {
+			const ref = await this.textModels.createModelReference(uri);
+			try {
+				const doc = ref.object.textEditorModel;
+				if (this.textFiles.isDirty(uri) || doc.getValue() !== text.replace(/^\uFEFF/, '') || this.root !== root || !this.trust.isWorkspaceTrusted()) {
+					throw Error(t("This file has newer or unsaved edits. Save or revert it before retrying."));
+				}
+				const change = new ResourceTextEdit(uri, { range: doc.getFullModelRange(), text: edit.after.replace(/^\uFEFF/, '') }, doc.getVersionId());
+				if (!(await this.bulkEdits.apply([change], options)).isApplied) { throw Error(t("The edit could not be applied.")); }
+			} finally { ref.dispose(); }
+		}
+		edit.state = 'applied';
+		if (this.overlay.hidden) { await this.editors.openEditor({ resource: uri, options: { pinned: true } }); }
+	}
+}
+
+class StartCodenith implements IWorkbenchContribution {
+	constructor() {
+		getWorkbenchContribution<CodenithWorkbench>(agentId).start();
+	}
+}
+
+registerWorkbenchContribution2(agentId, CodenithWorkbench, WorkbenchPhase.BlockRestore);
+registerWorkbenchContribution2('workbench.contrib.codenith.start', StartCodenith, WorkbenchPhase.AfterRestored);

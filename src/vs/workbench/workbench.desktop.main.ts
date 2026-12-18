@@ -106,6 +106,8 @@ registerSingleton(IUserDataInitializationService, new SyncDescriptor(UserDataIni
 
 // Logs
 import './contrib/logs/electron-browser/logs.contribution.js';
+// Codenith desktop agent workspace
+import './contrib/codenith/electron-browser/codenith.contribution.js';
 
 // Localizations
 import './contrib/localization/electron-browser/localization.contribution.js';

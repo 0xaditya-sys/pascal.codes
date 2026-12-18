@@ -1,1 +1,6 @@
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><style>.st0{fill:#f6f6f6;fill-opacity:0}.st1{fill:#fff}.st2{fill:#167abf}</style><path class="st0" d="M1024 1024H0V0h1024v1024z"/><path class="st1" d="M1024 85.333v853.333H0V85.333h1024z"/><path class="st2" d="M0 85.333h298.667v853.333H0V85.333zm1024 0v853.333H384V85.333h640zm-554.667 160h341.333v-64H469.333v64zm341.334 533.334H469.333v64h341.333l.001-64zm128-149.334H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+<path fill="#cfc1ff" d="M3 10.5 20 1l17 9.5-8.4 4.9L20 10.6 11.4 15.4Z"/>
+<path fill="#ad92ff" d="M3 10.5 11.4 15.4v9.2L20 29.4V39L3 29.5Z"/>
+<path fill="#8261ef" d="M20 29.4 28.6 24.6l8.4 4.9L20 39Z"/>
+<path fill="#e2d8ff" d="M15.5 17.5 20 15l4.5 2.5v5L20 25l-4.5-2.5Z"/>
+</svg>

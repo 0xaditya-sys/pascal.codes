@@ -96,6 +96,7 @@ const vscodeResourceIncludes = [
 	'out-build/vs/workbench/services/extensionManagement/common/media/*.{svg,png}',
 
 	// Webview
+	'out-build/vs/workbench/contrib/codenith/electron-browser/media/*.{js,html,css}',
 	'out-build/vs/workbench/contrib/webview/browser/pre/*.{js,html}',
 
 	// Extension Host Worker

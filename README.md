@@ -1,3 +1,53 @@
+# Codenith
+
+Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
+
+## Start coding
+
+Open a local project and grant workspace trust if you know the code. Click **Model Settings** or the provider button in the composer.
+
+- **Local Tools** works offline without a model. Try `Explore project`, `Find TODOs`, or `Find Button`. Attach files with **+** and ask for a literal replacement such as `replace "draft" with "ready"`.
+- **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
+- **OpenAI** uses your own API key and model ID. Usage may incur charges. The key is stored using the workbench secret store. Use **Remove OpenAI Key** to delete it.
+
+In **Agent**, use project threads for multi-file tasks. **Plan** limits the agent to reading and searching. Click a proposed file to review its diff in Editor, then accept or reject it individually. Accepted edits to existing files remain in the editor until saved or auto-saved. New files are created on approval. To see an app next to its conversation, run your development server in the terminal and enter its localhost or 127.0.0.1 URL in Preview. Servers can block framing.
+
+In **Editor**, use the code area, explorer, terminal, source control and debugger alongside the Codenith AI panel. Click the active file chip to attach a file or selection. Click **Tab** in the panel footer to opt into automatic inline suggestions for that model and workspace. Click it again to turn them off. Accept a visible suggestion with Tab.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Switch modes | ⌘ ⌥ A | Ctrl+Alt+A |
+| Ask about selected code | ⌘ L | Ctrl+L |
+| Edit selected code | ⌘ ⌥ K | Ctrl+Alt+K |
+| Request an inline suggestion | ⌥ `\` | Alt+`\` |
+
+## Privacy and scope
+
+The provider receives prompts, recent conversation, project paths, selected text and the content requested by the agent. This can include files outside the attachments. Inline requests include nearby code. Hidden paths, symlinks, common credential filenames and generated directories are filtered. The filters do not interpret project ignore files or catch all secrets. Only use a provider you trust with the selected workspace.
+
+The agent handles local UTF-8 text files up to 256 KiB. It indexes at most 900 paths, searches up to 8 MiB per query and uses up to 12 model calls per task. It cannot run shell commands or tests autonomously. Review proposed changes before applying them. The last 40 thread summaries with up to 14 turns each are stored locally per workspace and may contain code. Unapplied edits expire on window reload.
+
+## Develop the desktop app
+
+Use the Node version in `.nvmrc` and install the [Code - OSS native build prerequisites](https://github.com/microsoft/vscode/wiki/How-to-Contribute#prerequisites) for your platform.
+
+```sh
+git clone https://github.com/0xaditya-sys/pascal.codes.git
+cd pascal.codes
+npm ci
+npm run watch
+```
+
+Once the core and built-in extension builds show zero errors, launch from a second terminal with `./scripts/code.sh` on macOS and Linux or `scripts\code.bat` on Windows. Run the focused tests with `node --test test/codenith/agent.test.cjs test/codenith/channel.test.cjs`.
+
+Native packaging tasks run on a matching host. Use `npm run gulp vscode-win32-x64`, `npm run gulp vscode-darwin-arm64`, `npm run gulp vscode-darwin-x64`, or `npm run gulp vscode-linux-x64`. The output folder is a sibling named `VSCode-<platform>-<architecture>`. Signing and notarization are separate release steps.
+
+The desktop contribution in [the workbench](src/vs/workbench/contrib/codenith/electron-browser) owns the two surfaces and shared session. The [Electron main process](src/vs/platform/codenith/electron-main) handles project reads, model calls and cancellation. Only the workbench applies approved changes through native, undoable editor operations.
+
+---
+
+The original upstream README follows.
+
 # Visual Studio Code - Open Source ("Code - OSS")
 [![Feature Requests](https://img.shields.io/github/issues/microsoft/vscode/feature-request.svg)](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
 [![Bugs](https://img.shields.io/github/issues/microsoft/vscode/bug.svg)](https://github.com/microsoft/vscode/issues?utf8=✓&q=is%3Aissue+is%3Aopen+label%3Abug)

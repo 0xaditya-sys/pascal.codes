@@ -1,0 +1,83 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+export type Provider = 'local' | 'openai' | 'ollama';
+export type Translate = (text: string, ...values: (string | number)[]) => string;
+export interface Model { provider: Provider; name: string; key?: string }
+export interface Edit {
+	path: string;
+	before: string | null;
+	after: string;
+	state: 'pending' | 'applied' | 'rejected';
+}
+
+export interface Turn {
+	prompt: string;
+	steps: string[];
+	answer: string;
+	edits: Edit[];
+}
+export interface Session {
+	id: string;
+	root: string;
+	title: string;
+	when: number;
+	turns: Turn[];
+}
+
+
+export const codenithChannel = 'codenith';
+export interface AgentRequest {
+	root: string;
+	requestId: string;
+	prompt: string;
+	history: Pick<Turn, 'prompt' | 'answer'>[];
+	attachments: string[];
+	selection: string;
+	plan: boolean;
+	model: Model;
+}
+
+export interface AgentProgress {
+	requestId: string;
+	step: string;
+}
+
+export interface InlineRequest {
+	root: string;
+	path: string;
+	model: Model;
+	before: string;
+	after: string;
+}
+
+const excluded = /^(?:\.|node_modules$|vendor$|target$|build$|out$|dist$|coverage$|__pycache__$|credentials\b|secrets?\b|id_(rsa|ed25519)\b|service[-_]account\b)|\.(?:pem|pfx|key|p12|der|crt|jpe?g|png|gif|webp|woff2?|mp[34]|ico|zip|pdf|lock|db|sqlite|exe|dll|node|wasm|map)$/i;
+
+/** Use the same portable, relative file names for suggestions, preview and apply. */
+export function allowed(path: string): boolean {
+	return typeof path === 'string' && path.length > 0 && path.length <= 512 && path.split('/').every(part =>
+		part.length > 0 && !excluded.test(part) && !/[\x00-\x1f\\<>:"|?*]|[. ]$/.test(part) && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part));
+}
+
+/** Count changed lines after trimming identical boundaries, bounding the diff cost. */
+export function lineStats(edit: Edit): { added: number; removed: number } {
+	const lines = (text: string | null) => text ? text.replace(/\n$/, '').split(/\r?\n/) : [];
+	const a = lines(edit.before), b = lines(edit.after);
+	let start = 0;
+	while (start < a.length && start < b.length && a[start] === b[start]) { start++; }
+	while (a.length > start && b.length > start && a.at(-1) === b.at(-1)) { a.pop(); b.pop(); }
+	const n = a.length - start, m = b.length - start;
+	if (n * m > 1000000) { return { added: m, removed: n }; }
+	const matches = new Uint32Array(m + 1);
+	for (let i = start; i < a.length; ++i) {
+		let prev = 0;
+		for (let j = 1; j <= m; ++j) {
+			const above = matches[j];
+			matches[j] = a[i] === b[start + j - 1] ? prev + 1 : Math.max(above, matches[j - 1]);
+			prev = above;
+		}
+	}
+	return { added: m - matches[m], removed: n - matches[m] };
+}
