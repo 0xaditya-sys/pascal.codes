@@ -1,154 +1,115 @@
-name: Codenith Windows launch test
+name: Codenith Windows editor test
 
 on:
   push:
     branches: [codenith-windows-launch]
 
-permissions: {}
+permissions:
+  actions: read
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 'b78fd256e0e99a6640d1d9b9e1c4e0d8ab911aed'
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-      - name: Install locked client build dependencies
-        run: |
-          for root in . build build/vite; do
-            npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
-          done
-      - name: Typecheck client and run desktop tests
-        run: |
-          npm run gulp compile-client
-          node --test test/codenith/*.test.cjs
-      - name: Bundle English preview
-        run: |
-          mv out out-build
-          echo '[]' > out-build/nls.messages.json
-          echo '[]' > out-build/nls.keys.json
-          npm run gulp bundle-vscode
-          test -s out-vscode/main.js
-          test -s out-vscode/vs/workbench/workbench.desktop.main.js
-      - name: Package Windows x64 with the verified portable runtime
-        run: |
-          archive=Codenith-0.5.0-preview.1-windows-x64.zip
-          curl --fail --location --silent --show-error --retry 2 -o base.zip https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.2/Codenith-0.4.0-preview.2-windows-x64.zip
-          echo '7c16f9592216a504e6727ba588de176faecd10711d3ff0df485659cc6d413798  base.zip' | sha256sum -c -
-          unzip -q base.zip -x 'Codenith/resources/app/out/*'
-          app=Codenith/resources/app
-          find out-vscode -type f -name '*.map' -delete
-          mv out-vscode "$app/out"
-          node build/codenith/prepare-policy-watcher.cjs "$app"
-          grep -Fq 'Review Next Pending Edit' "$app/out/vs/workbench/workbench.desktop.main.js"
-          grep -Fq 'chooseHunk' "$app/out/vs/workbench/contrib/codenith/electron-browser/media/agent.js"
-          python3 -m pip install --target "$RUNNER_TEMP/pe" pefile==2024.8.26
-          PYTHONPATH="$RUNNER_TEMP/pe" python3 - <<'PY'
-          from pathlib import Path
-          import json, subprocess, datetime
-          root = Path('Codenith')
-          app = root/'resources/app'
-          path = app/'product.json'
-          base = json.loads(path.read_text())
-          src = json.loads(Path('product.json').read_text())
-          assert src['codenithVersion'] == '0.5.0-preview.1'
-          commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
-          for file in (root/'bin').glob('codenith*'):
-              file.write_bytes(file.read_bytes().replace(base['commit'].encode(),commit.encode()))
-          base.update(src)
-          base.update(commit=commit, date=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'))
-          assert not base.get('updateUrl')
-          path.write_text(json.dumps(base, indent=2)+'\n')
-          import pefile
-          exe = root/'Codenith.exe'
-          pe = pefile.PE(str(exe), fast_load=True)
-          pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
-          version = pe.VS_FIXEDFILEINFO[0]
-          version.FileVersionMS = version.ProductVersionMS = 5
-          version.FileVersionLS = version.ProductVersionLS = 1
-          for group in pe.FileInfo:
-              for item in group:
-                  if item.Key == b'StringFileInfo':
-                      for table in item.StringTable:
-                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'0.5.0.1'
-          updated = pe.write()
-          pe.close()
-          assert '0.5.0.1'.encode('utf-16le') in updated
-          exe.write_bytes(updated)
-          notice = app/'COMPONENTS.txt'
-          notice.write_text(notice.read_text().replace('0.4.0-preview.2',src['codenithVersion']).replace('0.4.0',src['codenithVersion']))
-          PY
-          zip -4qr "$archive" Codenith
-          sha256sum "$archive" | tee SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: portable
-          path: |
-            Codenith-0.5.0-preview.1-windows-x64.zip
-            SHA256SUMS.txt
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: error
-
-  launch:
-    needs: build
+  editor:
     runs-on: windows-2022
-    timeout-minutes: 8
+    timeout-minutes: 7
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: portable
-      - name: Verify the candidate desktop preview
+          run-id: 50389807096
+          github-token: ${{ github.token }}
+      - name: Check exact release candidate
         shell: pwsh
         run: |
           Rename-Item 'Codenith-0.5.0-preview.1-windows-x64.zip' preview.zip
-          if ((Get-FileHash preview.zip).Hash -ne (Get-Content SHA256SUMS.txt).Split(' ')[0]) { throw 'Windows archive checksum mismatch' }
+          if ((Get-FileHash preview.zip).Hash -ne '5ee8afe4c244d3b26e9dbd87552d9fdfb9827a4b557e537d050293c4a79195ea') { throw 'Unexpected candidate' }
           New-Item -ItemType Directory 'Desktop Preview' | Out-Null
           tar.exe -xf preview.zip -C 'Desktop Preview'
           if ($LASTEXITCODE) { throw 'Failed to extract' }
-      - name: Check the packaged runtime
+          $version = (Get-Item 'Desktop Preview/Codenith/Codenith.exe').VersionInfo
+          Write-Host "Windows file version $($version.FileVersion)"
+          if ($version.FileVersion -ne '0.5.0.1') { throw 'Unexpected executable version' }
+
+      - name: Check selection, navigation, apply and undo on a disposable project
         shell: pwsh
         run: |
-          Set-Location 'Desktop Preview/Codenith'
-          $env:ELECTRON_RUN_AS_NODE = '1'
-          & .\Codenith.exe -e 'console.log(process.versions)' | Out-Host
-          Write-Host "Runtime exit $LASTEXITCODE"
-          & .\Codenith.exe resources/app/out/cli.js --version | Out-Host
-          Write-Host "CLI exit $LASTEXITCODE"
-          if ($LASTEXITCODE) { throw 'CLI startup failed' }
-      - name: Start the actual desktop process with a fresh profile
-        shell: pwsh
-        run: |
-          $profilePath = Join-Path $env:APPDATA 'Codenith'
-          $app = (Resolve-Path 'Desktop Preview/Codenith/Codenith.exe').Path
-          $p = Start-Process -FilePath $app -WorkingDirectory (Split-Path $app) -PassThru -RedirectStandardOutput stdout.txt -RedirectStandardError stderr.txt
-          try {
-            for ($i = 0; $i -lt 6; $i++) {
-              Start-Sleep -Seconds 3
-              $p.Refresh()
-              if ($p.HasExited) { throw "Desktop exited with $($p.ExitCode) (0x$($p.ExitCode.ToString('X8')))" }
-              Write-Host "PID $($p.Id) window $($p.MainWindowHandle) title '$($p.MainWindowTitle)' responsive $($p.Responding)"
+          npm install --no-fund --no-audit --ignore-scripts playwright-core@1.56.1
+          @'
+          const { chromium } = require('playwright-core');
+          const fs = require('node:fs'), path = require('node:path'), {spawn} = require('node:child_process');
+          const assert = require('node:assert/strict');
+          const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+          async function until(fn, name) {
+            for (let i=0; i<80; i++) {
+              const value = await fn().catch(()=>null);
+              if (value) return value;
+              await sleep(250);
             }
-            if ($p.MainWindowHandle -eq [IntPtr]::Zero -or !$p.Responding -or $p.MainWindowTitle -notmatch 'Codenith') { throw 'No responsive Codenith window' }
-            $rendererLog = Get-ChildItem $profilePath -Filter renderer.log -Recurse | Select-Object -First 1
-            if (!$rendererLog) { throw 'Workbench renderer did not start logging' }
-            $log = Get-ChildItem $profilePath -Filter main.log -Recurse | Select-Object -First 1
-            if (!$log) { throw 'Missing main log' }
-            $lines = Get-Content $log.FullName -Raw
-            if ($lines -match 'Failed to set path|uncaught exception|Win32UpdateService.*initialize' -or (Select-String -Path stdout.txt,stderr.txt -Pattern 'Failed to set path|uncaught exception')) { throw 'Updater or main process error' }
-            if ($lines -notmatch 'updates are disabled as there is no update URL') { throw 'Missing portable updater state' }
-            Write-Host 'PASS - skipped updater cleanly'
-            Write-Host 'PASS - Codenith opened and stayed responsive'
-          } finally {
-            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-            Get-Content stdout.txt,stderr.txt -Tail 55 -ErrorAction SilentlyContinue
-            Get-ChildItem $profilePath -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'main.log','renderer.log','sharedprocess.log' } | ForEach-Object { Write-Host $_.Name; Get-Content $_.FullName -Tail 30 }
-            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -Match 'Codenith.exe' | Select-Object -First 3 -ExpandProperty Message
+            throw Error('Timeout waiting for ' + name);
           }
+          async function run() {
+            const workspace = path.resolve('fixture');
+            const profile = path.resolve('isolated-profile');
+            const files = ['api.ts', 'a.ts', 'b.ts'];
+            const old = 'export function oldApi() {}\r\n// separate changes\r\n// oldApi';
+            fs.mkdirSync(workspace);
+            for (const file of files) fs.writeFileSync(path.join(workspace,file), file==='api.ts'?old:'oldApi();\r\n');
+            fs.mkdirSync(path.join(profile,'User'),{recursive:true});
+            fs.writeFileSync(path.join(profile,'User','settings.json'),JSON.stringify({'files.autoSave':'afterDelay','files.autoSaveDelay':200,'workbench.startupEditor':'none','window.restoreWindows':'none'}));
+            const app = path.resolve('Desktop Preview/Codenith/Codenith.exe');
+            const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--disable-extensions','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9331',workspace],{stdio:'ignore',cwd:path.dirname(app)});
+            let browser,page,agent;
+            try {
+              browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:9331',{timeout:900}), 'test desktop');
+              page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')), 'desktop workbench');
+              page.setDefaultTimeout(10000);
+              await page.locator('button[data-mode="agent"]').click();
+              async function surface(kind) {
+                return until(async()=>{
+                  for (const frame of page.frames()) {
+                    if (await frame.locator('body.'+kind+' #prompt').count().catch(()=>0)) return frame;
+                  }
+                },kind+' surface');
+              }
+              agent = await surface('full');
+              await until(async()=> (await agent.locator('body').innerText()).includes('fixture'), 'fixture project');
+              for(const file of files) {
+                await agent.locator('#prompt').fill('@'+file);
+                await agent.locator('#choices button[aria-label="'+file+'"]').click();
+                await agent.locator('#files button').filter({hasText:file}).first().waitFor();
+              }
+              await agent.locator('#prompt').fill('replace "oldApi" with "newApi"');
+              await agent.locator('#submit').click();
+              await agent.locator('.hunks summary').click();
+              await agent.locator('.hunk input').nth(1).uncheck();
+              await until(async()=> (await agent.locator('.hunks summary').innerText()).includes('1/2'), 'partial selection');
+              assert.equal(await agent.locator('.accept').count(),3);
+              await agent.locator('#nextEdit').click();
+              const dock = await surface('dock');
+              const tab = async()=>page.locator('.tab.active').allTextContents();
+              await until(async()=> (await tab()).join(' ').includes('api.ts'), 'first review');
+              await dock.locator('#nextEdit').click();
+              await until(async()=> (await tab()).join(' ').includes('a.ts'), 'second review');
+              console.log('PASS - navigated between pending file diffs');
+              await dock.locator('.proposal .accept').click();
+              await until(async()=>fs.readFileSync(path.join(workspace,'api.ts'),'utf8')===old.replace('oldApi','newApi'), 'accepted edit on disk');
+              assert.equal(fs.readFileSync(path.join(workspace,'a.ts'),'utf8'),'oldApi();\r\n');
+              assert.equal(fs.readFileSync(path.join(workspace,'b.ts'),'utf8'),'oldApi();\r\n');
+              console.log('PASS - applied only selected change on Windows, untouched comment and two pending files');
+              await page.locator('.monaco-editor.focused textarea,.monaco-editor.focused .native-edit-context').first().focus({timeout:1200}).catch(()=>{});
+              await page.keyboard.press('Control+z');
+              await until(async()=>fs.readFileSync(path.join(workspace,'api.ts'),'utf8')===old, 'native undo');
+              console.log('PASS - native undo restored original file');
+            } catch (err) {
+              if (page) {
+                console.log('Workbench',await page.locator('body').innerText({timeout:1500}).catch(()=>''),page.frames().map(f=>f.url().split('?')[0]));
+                if(agent) console.log('Agent',await agent.locator('body').innerText({timeout:1500}).catch(()=>''));
+              }
+              throw err;
+            } finally {
+              if(browser) await browser.close();
+              proc.kill();
+            }
+          }
+          run().then(()=>process.exit(0),err=>{console.error(err);process.exit(1)});
+          '@ | Set-Content -Encoding utf8 test.cjs
+          node test.cjs
