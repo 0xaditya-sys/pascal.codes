@@ -21,11 +21,12 @@ import { IBulkEditService, ResourceFileEdit, ResourceTextEdit } from '../../../.
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
 import { Range } from '../../../../editor/common/core/range.js';
 import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
+import { ITextModel } from '../../../../editor/common/model.js';
 import { ITextModelService } from '../../../../editor/common/services/resolverService.js';
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
-import { AgentProgress, AgentRequest, allowed, codenithChannel, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, CheckResult, checks, codenithChannel, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
@@ -69,7 +70,8 @@ interface Request {
 	type: string;
 	id?: string;
 	prompt?: string;
-	plan?: boolean;
+	mode?: AgentMode;
+	command?: string;
 	path?: string;
 	index?: number;
 }
@@ -128,7 +130,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private controller?: CancellationTokenSource;
 	private model: Model;
 	private root: string;
-	private selection = '';
+	private selection?: { path: string; text: string; document: ITextModel; version: number };
+	private mode: AgentMode = 'agent';
+	private completion?: CancellationTokenSource;
 	private applying = false;
 	private agent?: IWebviewElement;
 	private sidebar?: IWebviewElement;
@@ -181,7 +185,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.publish();
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
-			if (!trusted) { this.controller?.cancel(); }
+			if (!trusted) { this.controller?.cancel(); this.completion?.cancel(); }
 			this.publish();
 		}));
 		this._register(this.editors.onDidActiveEditorChange(() => this.publish()));
@@ -193,16 +197,28 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				const path = folder && relativePath(folder.uri, doc.uri);
 				if (!path || !allowed(path) || !folder) { return; }
 				if (token.isCancellationRequested || doc.getValueLength() > 262144 || doc !== getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) { return; }
+				this.completion?.cancel();
+				const source = this.completion = new CancellationTokenSource(token);
+				const version = doc.getVersionId();
+				const model = this.model;
 				const offset = doc.getOffsetAt(position);
 				const text = doc.getValue();
 				try {
+					const credentials = await this.credentials();
+					if (source.token.isCancellationRequested || model !== this.model || !this.trust.isWorkspaceTrusted() || version !== doc.getVersionId()) { return; }
 					const insertText = await this.channel.call<string>('inline', {
-						model: await this.credentials(), root: folder.uri.fsPath, path,
+						model: credentials, root: folder.uri.fsPath, path,
 						before: text.slice(Math.max(0, offset - 4500), offset), after: text.slice(offset, offset + 1600)
-					}, token);
-					if (insertText && !token.isCancellationRequested) { return { items: [{ insertText, range: Range.fromPositions(position) }] }; }
+					}, source.token);
+					if (insertText && !source.token.isCancellationRequested && !doc.isDisposed() && version === doc.getVersionId() &&
+						this.overlay.hidden && this.trust.isWorkspaceTrusted() && this.model === model && doc === getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) {
+						return { items: [{ insertText, range: Range.fromPositions(position) }] };
+					}
 				} catch (error) {
-					if (!token.isCancellationRequested) { this.warn(error.message); }
+					if (!source.token.isCancellationRequested) { this.warn(error.message); }
+				} finally {
+					if (this.completion === source) { this.completion = undefined; }
+					source.dispose();
 				}
 				return undefined;
 			},
@@ -229,6 +245,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this._register(this.layout.onDidChangePartVisibility(resize));
 		this._register(toDisposable(() => {
 			this.controller?.cancel();
+			this.completion?.cancel();
 			this.switcher.remove();
 			this.overlay.remove();
 		}));
@@ -313,7 +330,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.current = thread;
 		if (thread) { this.root = thread.root; }
 		this.files.clear();
-		this.selection = '';
+		this.selection = undefined;
 		this.publish();
 	}
 
@@ -327,13 +344,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				busy: thread === this.running
 			})) }));
 		const turns = this.current?.turns.map(turn => ({
-			prompt: turn.prompt, steps: turn.steps, answer: turn.answer,
+			prompt: turn.prompt, steps: turn.steps, answer: turn.answer, mode: turn.mode, check: turn.check, recommendation: turn.recommendation,
 			edits: turn.edits.map(edit => ({ path: edit.path, state: edit.state, ...lineStats(edit) }))
 		}));
 		const state = {
 			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.running, running: this.running?.id,
-			trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], selection: !!this.selection,
+			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], selection: this.selection?.path ?? '',
 			activeFile: this.activeFile()?.path, automatic: this.automatic && this.model.provider !== 'local'
 		};
 		this.surfaces.forEach(panel => void panel.postMessage(state));
@@ -348,6 +365,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 
 	private async handle(request: Request): Promise<void> {
 		switch (request?.type) {
+			case 'mode':
+				if (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask') {
+					this.mode = request.mode;
+					this.publish();
+				}
+				return;
 			case 'ready': this.publish(); return;
 			case 'editor': this.switchMode(false); return;
 			case 'agent': this.switchMode(true); return;
@@ -361,6 +384,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					primaryButton: t("Enable Suggestions")
 				})).confirmed) { return; }
 				this.automatic = !this.automatic;
+				this.completion?.cancel();
 				this.storage.store(autoKey, this.automatic ? JSON.stringify(this.model) : '', StorageScope.WORKSPACE, StorageTarget.MACHINE);
 				this.publish();
 				return;
@@ -393,6 +417,23 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		this.checkWorkspace();
 		switch (request.type) {
+			case 'mentions': {
+				const root = this.root;
+				const choices = await this.channel.call<string[]>('list', { root });
+				if (root === this.root && this.trust.isWorkspaceTrusted()) {
+					this.surfaces.forEach(view => void view.postMessage({ type: 'mentions', choices, id: request.id }));
+				}
+				break;
+			}
+			case 'mention': {
+				if (!request.path || !allowed(request.path)) { return; }
+				if (this.files.size >= 8) { this.warn(t("Choose up to eight files")); return; }
+				this.files.add(request.path);
+				this.publish();
+				break;
+			}
+			case 'verify': await this.runCheck(request.command); break;
+			case 'diagnose': await this.diagnose(request); break;
 			case 'attach': {
 				const folder = this.root;
 				const files = await this.channel.call<string[]>('list', { root: folder });
@@ -407,14 +448,15 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 			case 'remove':
 				if (request.path) { this.files.delete(request.path); }
-				this.selection = '';
+				if (request.path === this.selection?.path) { this.selection = undefined; }
 				this.publish();
 				break;
 			case 'send':
 				if (typeof request.prompt === 'string' && request.prompt.trim()) {
-					await this.send(request.prompt.trim().slice(0, 16000), !!request.plan);
+					await this.send(request.prompt.trim().slice(0, 16000));
 				}
 				break;
+			case 'restore':
 			case 'review':
 			case 'apply':
 			case 'reject': {
@@ -422,6 +464,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				const edit = this.current.turns[request.index!]?.edits.find(e => e.path === request.path);
 				if (!edit) { return; }
 				if (request.type === 'review') { await this.review(edit); return; }
+				if (request.type === 'restore') {
+					if (edit.state !== 'applied' || this.running) { return; }
+					this.applying = true;
+					try { await this.restore(edit); } finally { this.applying = false; this.publish(); }
+					return;
+				}
 				if (edit.state !== 'pending') { return; }
 				if (request.type === 'apply') {
 					this.applying = true;
@@ -472,6 +520,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 			this.model = { provider, name };
 		}
+		this.completion?.cancel();
 		this.storage.store(modelKey, this.model, StorageScope.PROFILE, StorageTarget.MACHINE);
 		this.automatic = false;
 		this.storage.remove(autoKey, StorageScope.WORKSPACE);
@@ -483,45 +532,40 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return { ...model, key: model.provider === 'openai' ? await this.secrets.get(keyId) : undefined };
 	}
 
-	private async send(prompt: string, plan: boolean): Promise<void> {
+	private async send(prompt: string, check?: CheckResult, editOffset?: number): Promise<void> {
+		this.checkWorkspace();
+		const mode = this.mode;
 		if (this.running) { this.warn(t("Wait for the current request or stop it first.")); return; }
 		if (this.current?.turns.some(turn => turn.edits.some(e => e.state === 'pending'))) {
 			this.warn(t("Review the pending edits before continuing.")); return;
 		}
 		const session: Session = this.current ?? { id: generateUuid(), title: prompt.split('\n')[0].slice(0, 72), when: Date.now(), root: this.root, turns: [] };
 		const history = session.turns.slice(-4).map(({ prompt, answer }) => ({ prompt, answer }));
-		const turn: Turn = { prompt, steps: [], answer: '', edits: [] };
-		const attachments = [...this.files];
-		const selection = this.selection;
+		const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode };
+		const snapshot = this.selection;
+		const selection = snapshot?.text ?? '';
+		const attachments = snapshot ? [snapshot.path, ...[...this.files].filter(path => path !== snapshot.path)] : [...this.files];
 		const requestId = generateUuid();
-		const controller = this.controller = new CancellationTokenSource();
+		this.selection = undefined;
+		this.files.clear();
+		const controller = this.begin(session, turn);
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			turn.steps.push(update.step);
 			this.publish();
 		});
-		this.current = this.running = session;
-		session.turns.push(turn);
-		session.when = Date.now();
-		const index = this.threads.indexOf(session);
-		if (index >= 0) { this.threads.splice(index, 1); }
-		this.threads.unshift(session);
-		this.selection = '';
-		this.files.clear();
-		this.publish();
 		try {
 			const model = await this.credentials();
-			const payload: AgentRequest = { requestId, root: session.root, prompt, history, attachments, selection, plan, model };
+			if (snapshot && (snapshot.document.isDisposed() || snapshot.document.getVersionId() !== snapshot.version)) {
+				throw Error(t("The selected code changed. Select it again before sending."));
+			}
+			const payload: AgentRequest = { requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
 			Object.assign(turn, result);
 		} catch (error) {
 			turn.answer = controller.token.isCancellationRequested ? t("Stopped. No edits applied.") : t("Request failed. {0}", error.message);
 		} finally {
 			progress.dispose();
-			controller.dispose();
-			this.controller = undefined;
-			this.running = undefined;
-			this.publish();
-			this.saveHistory();
+			this.finish(controller);
 		}
 	}
 
@@ -529,7 +573,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		// Proposals can contain whole files. Only keep conversation text on this device.
 		const summaries = this.threads.slice(0, 40).map(thread => ({
 			...thread, turns: thread.turns.slice(-14).map(turn => ({
-				...turn, edits: [], answer: turn.answer.slice(0, 12000), prompt: turn.prompt.slice(0, 4000)
+				mode: turn.mode, steps: turn.steps, edits: [], answer: turn.answer.slice(0, 12000), prompt: turn.prompt.slice(0, 4000)
 			}))
 		}));
 		this.storage.store(threadKey, summaries, StorageScope.WORKSPACE, StorageTarget.MACHINE);
@@ -549,18 +593,32 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const active = this.activeFile();
 		if (!active || !this.trust.isWorkspaceTrusted()) { this.warn(t("Open a source file in a trusted folder first.")); return; }
 		const selection = active.editor.getSelection();
+		if (edit && selection && !selection.isEmpty()) {
+			if (this.textFiles.isDirty(active.doc.uri)) { this.warn(t("Save your project files before editing a selection.")); return; }
+			if (active.doc.getValueLengthInRange(selection) > 8000) { this.warn(t("Select up to 8,000 characters to edit.")); return; }
+		}
+		const version = active.doc.getVersionId();
 		if (active.root !== this.root || edit) {
 			this.root = active.root;
 			this.select();
 		}
+		await this.channel.call('check', { root: active.root, path: active.path });
+		if (active.root !== this.root || active.doc.isDisposed() || version !== active.doc.getVersionId() || !this.trust.isWorkspaceTrusted()) { return; }
+		if (!this.files.has(active.path) && this.files.size >= 8) { this.warn(t("Choose up to eight files")); return; }
 		this.files.add(active.path);
-		this.selection = selection ? active.doc.getValueInRange(selection).slice(0, 8000) : '';
+		this.selection = selection && !selection.isEmpty() ? {
+			path: active.path, text: active.doc.getValueInRange(selection).slice(0, 8000), document: active.doc, version
+		} : undefined;
 		this.switchMode(false);
 		if (edit) {
 			const prompt = await this.quick.input({ title: t("Edit {0}", active.path), placeHolder: t("Describe the change to make…") });
-			if (prompt?.trim() && this.root === active.root) {
-				await this.send(prompt.trim(), false);
-				const first = this.current?.turns.at(-1)?.edits[0];
+			if (prompt?.trim() && this.root === active.root && !active.doc.isDisposed() && version === active.doc.getVersionId()) {
+				this.mode = 'agent';
+				const offset = selection && !selection.isEmpty() ? active.doc.getOffsetAt(selection.getStartPosition()) : undefined;
+				const task = this.send(prompt.trim(), undefined, offset);
+				const started = this.current;
+				await task;
+				const first = started === this.current && this.current?.turns.at(-1)?.edits[0];
 				if (first) { await this.review(first); }
 			}
 		} else {
@@ -580,6 +638,115 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			original: { resource: uri(edit.before ?? '') }, modified: { resource: uri(edit.after) },
 			label: t("Review · {0}", edit.path), options: { pinned: false }
 		});
+	}
+
+	private async runCheck(requested?: string): Promise<void> {
+		this.checkWorkspace();
+		const root = this.root;
+		const session = this.current;
+		const validate = () => {
+			this.checkWorkspace();
+			if (root !== this.root || session !== this.current || this.running || this.applying || this.mode !== 'agent') {
+				throw Error(t("Choose Agent and finish the current task before running a check."));
+			}
+			if (session?.turns.some(turn => turn.edits.some(edit => edit.state === 'pending'))) {
+				throw Error(t("Review the pending edits before continuing."));
+			}
+			if (this.models.getModels().some(doc => doc.uri.scheme === 'file' && this.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath === root && this.textFiles.isDirty(doc.uri))) {
+				throw Error(t("Save your project files before running a check."));
+			}
+		};
+		validate();
+		const command = requested ? checks.find(item => item === requested) :
+			(await this.quick.pick(checks.map(label => ({ label })), { title: t("Run Project Check"), placeHolder: root }))?.label;
+		if (!command) { return; }
+		validate();
+		const approval = await this.dialogs.confirm({
+			message: t("Run {0}?", command),
+			detail: t("Folder: {0}\n\nProject scripts run as your user and can change files or access the network. Output stays local unless you share it. Timeout: 2 minutes.", root),
+			primaryButton: t("Run Check")
+		});
+		if (!approval.confirmed) { return; }
+		validate();
+		const turn: Turn = { prompt: command, answer: '', steps: [t("Running {0}", command)], edits: [], mode: 'agent' };
+		const thread = session ?? { id: generateUuid(), title: command, when: Date.now(), root, turns: [] };
+		const controller = this.begin(thread, turn);
+		try {
+			const result = await this.channel.call<CheckResult>('verify', { root, command }, controller.token);
+			turn.check = result;
+			turn.answer = result.exitCode === 0 ? t("Check passed") : t("Check failed");
+			turn.steps = [];
+		} catch (error) {
+			turn.steps = [];
+			turn.answer = controller.token.isCancellationRequested ? t("Check stopped.") : t("Check failed. {0}", error.message);
+		} finally {
+			this.finish(controller);
+		}
+	}
+
+	private async diagnose(request: Request): Promise<void> {
+		const session = this.current;
+		const check = session && session.id === request.id && Number.isInteger(request.index) && session.turns[request.index!]?.check;
+		if (!check || this.running || this.mode !== 'agent') { return; }
+		if (this.model.provider === 'local') { await this.configure(); }
+		const model = this.model;
+		if (model.provider === 'local' || session !== this.current) { return; }
+		const decision = await this.dialogs.confirm({
+			message: t("Share this output with {0}?", model.name),
+			detail: t("The displayed output may contain sensitive information. It will be included in the next model request with project context."),
+			primaryButton: t("Diagnose")
+		});
+		if (decision.confirmed && session === this.current && model === this.model && this.mode === 'agent') {
+			await this.send(t("Diagnose the failure from {0} and propose a fix.", check.command), check);
+		}
+	}
+
+	private begin(session: Session, turn: Turn): CancellationTokenSource {
+		const controller = this.controller = new CancellationTokenSource();
+		this.current = this.running = session;
+		session.turns.push(turn);
+		session.when = Date.now();
+		const index = this.threads.indexOf(session);
+		if (index >= 0) { this.threads.splice(index, 1); }
+		this.threads.unshift(session);
+		this.publish();
+		return controller;
+	}
+
+	private finish(controller: CancellationTokenSource): void {
+		controller.dispose();
+		this.controller = undefined;
+		this.running = undefined;
+		this.publish();
+		this.saveHistory();
+	}
+
+	/** Check the latest disk and buffer contents after confirmation. Never undo later user work. */
+	private async restore(edit: Edit): Promise<void> {
+		const root = this.root;
+		const session = this.current;
+		const approved = await this.dialogs.confirm({
+			message: edit.before === null ? t("Remove the new file {0}?", edit.path) : t("Restore {0} to its checkpoint?", edit.path),
+			detail: t("Only this file will be restored. Later changes will block the restore."),
+			primaryButton: t("Restore")
+		});
+		if (!approved.confirmed) { return; }
+		const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: edit.path });
+		const uri = URI.file(path);
+		const ref = edit.before === null ? undefined : await this.textModels.createModelReference(uri);
+		try {
+			const doc = ref?.object.textEditorModel ?? this.models.getModel(uri);
+			if (session !== this.current || root !== this.root || !this.trust.isWorkspaceTrusted() ||
+				!canRestore(edit, text, doc?.getValue(), this.textFiles.isDirty(uri))) {
+				throw Error(t("The file has changed since this checkpoint. Your changes were kept."));
+			}
+			const change = edit.before === null ? new ResourceFileEdit(uri, undefined, { recursive: false }) :
+				new ResourceTextEdit(uri, { range: doc!.getFullModelRange(), text: edit.before.replace(/^\uFEFF/, '') }, doc!.getVersionId());
+			if (!(await this.bulkEdits.apply([change], { label: t("Restore {0}", edit.path) })).isApplied) {
+				throw Error(t("The edit could not be applied."));
+			}
+			edit.state = 'restored';
+		} finally { ref?.dispose(); }
 	}
 
 	private async apply(edit: Edit): Promise<void> {

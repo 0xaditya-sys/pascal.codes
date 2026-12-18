@@ -10,10 +10,23 @@ export interface Edit {
 	path: string;
 	before: string | null;
 	after: string;
-	state: 'pending' | 'applied' | 'rejected';
+	state: 'pending' | 'applied' | 'rejected' | 'restored';
+}
+
+export const checks = ['npm test', 'npm run lint', 'npm run typecheck', 'npm run build', 'node --test', 'python -m pytest', 'python3 -m pytest', 'cargo test', 'go test ./...'] as const;
+export type CheckCommand = typeof checks[number];
+export type AgentMode = 'agent' | 'ask' | 'plan';
+
+export interface CheckResult {
+	command: CheckCommand;
+	exitCode: number | null;
+	output: string;
 }
 
 export interface Turn {
+	mode?: AgentMode;
+	check?: CheckResult;
+	recommendation?: CheckCommand;
 	prompt: string;
 	steps: string[];
 	answer: string;
@@ -36,7 +49,10 @@ export interface AgentRequest {
 	history: Pick<Turn, 'prompt' | 'answer'>[];
 	attachments: string[];
 	selection: string;
+	editOffset?: number;
 	plan: boolean;
+	ask?: boolean;
+	check?: CheckResult;
 	model: Model;
 }
 
@@ -59,6 +75,15 @@ const excluded = /^(?:\.|node_modules$|vendor$|target$|build$|out$|dist$|coverag
 export function allowed(path: string): boolean {
 	return typeof path === 'string' && path.length > 0 && path.length <= 512 && path.split('/').every(part =>
 		part.length > 0 && !excluded.test(part) && !/[\x00-\x1f\\<>:"|?*]|[. ]$/.test(part) && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part));
+}
+
+/** Permit restoration only while the accepted content remains intact. */
+export function canRestore(edit: Edit, disk: string | null, buffer: string | undefined, dirty: boolean): boolean {
+	if (edit.state !== 'applied' || disk === null) { return false; }
+	const after = edit.after.replace(/^\uFEFF/, '');
+	if (buffer !== undefined && buffer !== after) { return false; }
+	if (edit.before === null) { return !dirty && disk === edit.after; }
+	return disk.replace(/^\uFEFF/, '') === after || (dirty && buffer === after && disk === edit.before);
 }
 
 /** Count changed lines after trimming identical boundaries, bounding the diff cost. */

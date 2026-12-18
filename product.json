@@ -1,5 +1,6 @@
 {
 	"nameShort": "Codenith",
+	"codenithVersion": "0.4.0",
 	"nameLong": "Codenith",
 	"applicationName": "codenith",
 	"dataFolderName": ".codenith",

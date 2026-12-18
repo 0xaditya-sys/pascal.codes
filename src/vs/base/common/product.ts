@@ -65,6 +65,7 @@ export type ExtensionVirtualWorkspaceSupport = {
 };
 
 export interface IProductConfiguration {
+	readonly codenithVersion?: string;
 	readonly version: string;
 	readonly date?: string;
 	readonly quality?: string;

@@ -190,3 +190,36 @@ body.dock footer { font-size: 11px; }
 #automatic { padding: 3px 6px; gap: 4px; font-size: 11px; }
 #automatic::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #686868; }
 #automatic[aria-pressed=true]::before { background: #79dba3; }
+
+/* The composer menu is anchored to the current pane, including narrow Editor layouts. */
+#composer { position: relative; }
+#choices { position: absolute; z-index: 5; bottom: calc(100% + 8px); left: 0; width: min(100%,365px); max-height: min(42vh,308px); overflow-y: auto; padding: 5px; background: #262626; border: 1px solid #434343; color: var(--ink); box-shadow: 0 8px 24px #0005; border-radius: 12px; }
+#choices .caption { text-transform: uppercase; font-size: .74rem; color: var(--muted); letter-spacing: .045em; padding: 6px 9px; }
+#choices button { width: 100%; padding: 8px 9px; justify-content: flex-start; text-align: left; gap: 10px; }
+#choices [aria-selected=true] { background: #ffffff10; }
+#choices .option { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#choices small { display: block; color: var(--muted); font-size: .84rem; white-space: normal; margin-top: 3px; }
+#bar #checks { padding: 6px; }
+#mode[data-mode=plan],#mode[data-mode=ask] { color: #c2cfff; }
+.change .restore { color: var(--soft); }
+.change .restore:hover { color: white; }
+.check-output { border: 1px solid #ffffff1c; background: #151515; border-radius: 10px; margin-top: 9px; overflow: hidden; }
+.check-output summary { cursor: pointer; padding: 10px; color: var(--soft); font-size: .9rem; }
+.check-output summary span { float: right; color: #96d3b1; }
+.check-output.failed summary span { color: #ef9898; }
+.check-output pre { font: 12px/1.55 ui-monospace,Menlo,Consolas,monospace; max-height: 260px; overflow: auto; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; border-top: 1px solid #ffffff15; }
+.check-buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 7px 0 14px; }
+.check-buttons button { border: 1px solid var(--edge); background: var(--surface); color: var(--soft); font-size: .87rem; }
+.check-buttons button:hover { background: #ffffff15; }
+.check-buttons .diagnose { color: #d9d2ff; }
+.mode-caption { font-size: .82rem; color: var(--muted); margin: 10px 3px; }
+@media (max-width: 370px) {
+	#bar { gap: 1px; }
+	#bar button { padding-inline: 3px; }
+	#bar #checks { padding-inline: 3px; }
+	#bar #attach { padding: 4px; }
+	#bar #provider { min-width: 0; flex: 1; justify-content: flex-start; }
+	#bar .spacer { display: none; }
+	#bar #mode { flex-shrink: 0; }
+	.change small { font-size: .75rem; margin-right: 0; }
+}

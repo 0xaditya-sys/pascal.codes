@@ -18,6 +18,10 @@ export function createNativeAboutDialogDetails(productService: IProductService, 
 		version = `${version} (Universal)`;
 	}
 
+	if (productService.codenithVersion) {
+		version = localize('codenith.version', "{0} (Code - OSS {1})", productService.codenithVersion, version);
+	}
+
 	const getDetails = (useAgo: boolean): string => {
 		return localize({ key: 'aboutDetail', comment: ['Electron, Chromium, Node.js and V8 are product names that need no translation'] },
 			"Version: {0}\nCommit: {1}\nDate: {2}\nElectron: {3}\nElectronBuildId: {4}\nChromium: {5}\nNode.js: {6}\nV8: {7}\nOS: {8}",

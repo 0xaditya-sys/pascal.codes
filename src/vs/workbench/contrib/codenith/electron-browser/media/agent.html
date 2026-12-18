@@ -12,10 +12,16 @@
 	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
 		data-working="[[Working…]]" data-delete="[[Delete Thread]]" data-no-matches="[[No matching threads]]" data-open="[[Open Folder]]"
 		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-apply="[[Apply Edit]]" data-reject="[[Reject Edit]]"
-		data-applied="[[Applied]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
+		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
+		data-test="[[Run Check]]" data-passed="[[Passed]]" data-failed="[[Failed]]" data-retry="[[Run Again]]" data-diagnose="[[Diagnose]]"
+		data-no-files="[[No matching files]]" data-loading="[[Finding files…]]" data-files="[[Project Files]]" data-local-log="[[Output is local]]"
+		data-agent-hint="[[Edit files and run approved checks]]" data-plan-hint="[[Plan a change without editing]]" data-read-hint="[[Explore the code in read-only mode]]"
+		data-mode-title="[[Choose Mode]]" data-mention-hint="[[Type @ to attach a file]]" data-check-hint="[[Switch to Agent to run checks.]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
 		data-ask="[[Ask anything]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
 	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 		<symbol id="new" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l1-4 8-8 3 3-8 8z"/></symbol>
+		<symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+		<symbol id="restore" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1 7M12 7v5l3 2"/></symbol>
 		<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
 		<symbol id="skills" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></symbol>
 		<symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
@@ -77,14 +83,16 @@
 				<button data-task='replace "before" with "after"'>[[Replace text in attachments]]</button>
 			</div>
 			<div id="composer">
+				<div id="choices" role="listbox" hidden></div>
 				<button class="only-dock" id="context" data-action="context" hidden><svg><use href="#plus"/></svg><span></span></button>
 				<div id="files"></div>
-				<textarea id="prompt" rows="1" placeholder="[[Ask anything]]" aria-label="[[Message Codenith]]"></textarea>
+				<textarea id="prompt" rows="1" aria-controls="choices" aria-autocomplete="list" title="[[Type @ to attach a file]]" placeholder="[[Ask anything]]" aria-label="[[Message Codenith]]"></textarea>
 				<div id="bar">
 					<button id="attach" data-action="attach" title="[[Attach Files]]" aria-label="[[Attach Files]]"><svg><use href="#plus"/></svg></button>
-					<button id="mode" aria-pressed="false"><svg><use href="#model"/></svg><span>[[Agent]]</span><svg class="tiny"><use href="#down"/></svg></button>
+					<button id="mode" aria-haspopup="listbox" aria-expanded="false" aria-controls="choices" title="[[Choose Mode]]"><svg><use href="#model"/></svg><span>[[Agent]]</span><svg class="tiny"><use href="#down"/></svg></button>
 					<button id="provider" data-action="configure"><span>[[Local Tools]]</span><svg class="tiny"><use href="#down"/></svg></button>
 					<div class="spacer"></div>
+					<button id="checks" aria-haspopup="listbox" aria-expanded="false" aria-controls="choices" title="[[Run Project Check]]" aria-label="[[Run Project Check]]"><svg><use href="#terminal"/></svg></button>
 					<button id="submit" aria-label="[[Send]]"><svg><use href="#send"/></svg></button>
 				</div>
 			</div>

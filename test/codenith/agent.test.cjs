@@ -77,7 +77,7 @@ test('the agent can search, read, chain replacements and propose a new file', as
 		{ action: 'write', path: 'new.ts', content: 'const x = 3;' }
 	);
 	await runTask(task);
-	assert.equal(task.turn.answer, 'Done');
+	assert.match(task.turn.answer, /Review the proposed/);
 	assert.equal(task.turn.edits.length, 2);
 	assert.equal(task.turn.edits[0].before, original);
 	assert.equal(task.turn.edits[0].after, original.replace('dark', 'warm'));
@@ -115,10 +115,10 @@ test('the model must read existing files and use an unambiguous match', async ct
 	assert.deepEqual(task.turn.edits, []);
 });
 
-test('stops a repeated action after twelve requests and supports cancellation', async ctx => {
+test('bounds distinct actions at twelve requests and supports cancellation', async ctx => {
 	const task = await fixture(ctx);
 	let calls = 0;
-	task.complete = async () => { calls++; return '{"action":"read","path":"src/index.ts"}'; };
+	task.complete = async () => { return JSON.stringify({ action: 'read', path: 'src/index.ts', offset: calls++ }); };
 	await runTask(task);
 	assert.equal(calls, 12);
 	assert.match(task.turn.answer, /limit/);

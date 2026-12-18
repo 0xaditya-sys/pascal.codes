@@ -22,7 +22,6 @@
 		$('useFile').querySelector('kbd').textContent = '⌘ L';
 		$('editFile').querySelector('kbd').textContent = '⌘ ⌥ K';
 	}
-	let plan = false;
 	let timer;
 	let split = false;
 	let submitting = false;
@@ -120,8 +119,39 @@
 		row.append(review);
 		if (edit.state === 'pending') {
 			row.append(button(label('apply'), 'accept', () => action('apply'), 'check'), button(label('reject'), 'reject', () => action('reject'), 'close'));
-		} else { row.append(node('small', '', label(edit.state))); }
+		} else {
+			row.append(node('small', '', label(edit.state)));
+			if (edit.state === 'applied' && !state.busy) {
+				row.append(button(label('restore') + ' ' + edit.path, 'restore', () => action('restore'), 'restore'));
+			}
+		}
 		return row;
+	}
+
+	function renderCheck(turn, index, section) {
+		if (turn.check) {
+			const check = turn.check;
+			const passed = check.exitCode === 0;
+			const details = node('details', 'check-output' + (passed ? '' : ' failed'));
+			details.open = !passed;
+			const summary = node('summary', '', label('localLog'));
+			summary.append(node('span', '', label(passed ? 'passed' : 'failed') + (check.exitCode === null ? '' : ' · ' + check.exitCode)));
+			details.append(summary, node('pre', '', check.output));
+			section.append(details);
+		}
+		const command = turn.check?.command || turn.recommendation;
+		if (!command || state.mode !== 'agent' || state.busy) { return; }
+		const actions = node('div', 'check-buttons');
+		const caption = turn.check ? label('retry') : label('test') + ' · ' + command;
+		const run = button(command, 'rerun', () => send('verify', { command }), 'terminal');
+		run.append(node('span', '', caption));
+		actions.append(run);
+		if (turn.check && turn.check.exitCode !== 0) {
+			const diagnose = button(label('diagnose'), 'diagnose', () => send('diagnose', { id: state.id, index }), 'model');
+			diagnose.append(node('span', '', label('diagnose')));
+			actions.append(diagnose);
+		}
+		section.append(actions);
 	}
 
 	function render(next) {
@@ -130,7 +160,12 @@
 			drafts.set(state.id || state.root, prompt.value);
 			prompt.value = drafts.get(next.id || next.root) || '';
 		}
+		if (changed || !next.trusted || next.mode !== state?.mode) { paths = undefined; closeMenu(); }
 		state = next;
+		$('mode').dataset.mode = state.mode;
+		$('mode').querySelector('span').textContent = label(modes[state.mode]);
+		$('checks').disabled = !state.trusted || !state.root || state.busy;
+		$('checks').hidden = state.mode !== 'agent';
 		$('context').hidden = !state.activeFile || state.files.includes(state.activeFile);
 		$('context').querySelector('span').textContent = state.activeFile || '';
 		$('useFile').disabled = $('editFile').disabled = !state.activeFile;
@@ -151,7 +186,7 @@
 		$('files').replaceChildren();
 		for (const path of state.files) {
 			const item = button(label('remove') + ' ' + path, '', () => send('remove', { path }));
-			item.append(icon('file'), node('span', '', path + (state.selection ? ' · ' + label('selection') : '')), icon('close', 'tiny'));
+			item.append(icon('file'), node('span', '', path + (state.selection === path ? ' · ' + label('selection') : '')), icon('close', 'tiny'));
 			$('files').append(item);
 		}
 		renderThreads();
@@ -161,14 +196,16 @@
 		for (const [index, turn] of (state.turns || []).entries()) {
 			const section = node('div', 'turn');
 			section.append(node('div', 'question', turn.prompt));
+			if (turn.mode && turn.mode !== 'agent') { section.append(node('div', 'mode-caption', label(modes[turn.mode]))); }
 			for (const step of turn.steps) { section.append(node('div', 'step', step)); }
 			if (turn.answer) { section.append(node('div', 'answer', turn.answer)); }
 			if (turn.edits.length) { section.append(...turn.edits.map(edit => renderChange(edit, index))); }
+			renderCheck(turn, index, section);
 			$('conversation').append(section);
 		}
 		if (state.busy && state.running === state.id) { $('conversation').append(node('p', 'step busy', label('working'))); }
 		if (atEnd) { messages.scrollTop = messages.scrollHeight; }
-		prompt.placeholder = active ? label('prompt') : label('ask');
+		prompt.placeholder = state.mode === 'agent' ? (active ? label('prompt') : label('ask')) : label(modes[state.mode] + 'Hint');
 		$('submit').firstElementChild.firstElementChild.setAttribute('href', state.busy ? '#stop' : '#send');
 		$('submit').setAttribute('aria-label', state.busy ? label('stop') : label('send'));
 		if (submitting && (state.busy || next.turns?.at(-1)?.prompt === prompt.value.trim())) {
@@ -190,8 +227,18 @@
 		if (!state.root) { send('openFolder'); return; }
 		if (!state.trusted) { send('trust'); return; }
 		if (!prompt.value.trim() || submitting) { return; }
+		closeMenu();
+		const test = prompt.value.trim().match(/^\/test(?:\s+(.+))?$/);
+		if (test) {
+			if (state.mode !== 'agent') { toast(label('checkHint')); return; }
+			if (test[1] && !state.checks.includes(test[1])) { $('checks').click(); return; }
+			send('verify', { command: test[1] });
+			prompt.value = '';
+			resize();
+			return;
+		}
 		submitting = true;
-		send('send', { prompt: prompt.value, plan });
+		send('send', { prompt: prompt.value });
 	}
 
 	function narrow() { return dock || window.innerWidth <= (split ? 905 : 680); }
@@ -273,12 +320,108 @@
 			send(el.dataset.action);
 		};
 	}
+	const menu = $('choices');
+	let menuKind;
+	let highlighted = 0;
+	let mentionRequest = 0;
+	let paths;
+	const modes = { agent: 'agent', plan: 'plan', ask: 'read' };
+	function closeMenu() {
+		menuKind = undefined;
+		menu.hidden = true;
+		menu.replaceChildren();
+		$('mode').setAttribute('aria-expanded', 'false');
+		$('checks').setAttribute('aria-expanded', 'false');
+		prompt.removeAttribute('aria-activedescendant');
+	}
+	function highlight(index) {
+		const options = menu.querySelectorAll('button');
+		if (!options.length) { return; }
+		highlighted = (index + options.length) % options.length;
+		options.forEach((item, i) => item.setAttribute('aria-selected', String(highlighted === i)));
+		prompt.setAttribute('aria-activedescendant', options[highlighted].id);
+		options[highlighted].scrollIntoView({ block: 'nearest' });
+	}
+	function choices(kind, heading, items) {
+		closeMenu();
+		menuKind = kind;
+		menu.hidden = false;
+		if (kind !== 'files') { $(kind).setAttribute('aria-expanded', 'true'); }
+		menu.setAttribute('aria-label', heading);
+		menu.append(node('div', 'caption', heading));
+		items.forEach((item, index) => {
+			const el = button(item.name, '', () => {
+				closeMenu();
+				item.choose();
+				prompt.focus();
+			}, item.icon);
+			el.setAttribute('role', 'option');
+			el.id = 'choice-' + index;
+			const text = node('span', 'option', item.name);
+			if (item.hint) { text.append(node('small', '', item.hint)); }
+			el.append(text);
+			if (item.active) { el.append(icon('check')); }
+			el.onpointermove = () => highlight(index);
+			menu.append(el);
+		});
+		highlight(Math.max(0, items.findIndex(item => item.active)));
+	}
+	function showFiles() {
+		const pos = prompt.selectionStart;
+		const mention = prompt.value.slice(0, pos).match(/(?:^|\s)@([^\s@]*)$/);
+		if (!mention || !state.trusted || !state.root) { closeMenu(); return; }
+		if (!paths) {
+			if (menuKind !== 'files') {
+				choices('files', label('loading'), []);
+				send('mentions', { id: String(++mentionRequest) });
+			}
+			return;
+		}
+		const matches = paths.filter(path => !state.files.includes(path) && path.toLowerCase().includes(mention[1].toLowerCase())).slice(0, 60);
+		choices('files', label(matches.length ? 'files' : 'noFiles'), matches.map(path => ({
+			name: path, icon: 'file', choose: () => {
+				send('mention', { path });
+				prompt.setRangeText('', pos - mention[1].length - 1, pos, 'end');
+				resize();
+			}
+		})));
+	}
 	$('mode').onclick = () => {
-		plan = !plan;
-		$('mode').setAttribute('aria-pressed', String(plan));
-		$('mode').querySelector('span').textContent = plan ? label('plan') : label('agent');
+		if (menuKind === 'mode') { closeMenu(); return; }
+		choices('mode', label('modeTitle'), Object.entries(modes).map(([mode, name]) => ({
+			name: label(name), hint: label(name + 'Hint'), active: state.mode === mode,
+			choose: () => send('mode', { mode })
+		})));
 	};
-	prompt.oninput = resize;
+	$('checks').onclick = () => {
+		if (menuKind === 'checks') { closeMenu(); return; }
+		if (state.mode !== 'agent') { toast(label('checkHint')); return; }
+		choices('checks', label('test'), state.checks.map(command => ({
+			name: command, icon: 'terminal', choose: () => send('verify', { command })
+		})));
+	};
+	document.addEventListener('pointerdown', event => {
+		if (!menu.hidden && !event.target.closest('#choices,#mode,#checks')) { closeMenu(); }
+	});
+	document.addEventListener('keydown', event => {
+		if (menu.hidden || event.isComposing) { return; }
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			highlight(highlighted + (event.key === 'ArrowDown' ? 1 : -1));
+		} else if (event.key === 'Escape') {
+			closeMenu();
+			prompt.focus();
+		} else if (event.key === 'Enter' || event.key === 'Tab') {
+			const choice = menu.querySelectorAll('button')[highlighted];
+			if (choice) { choice.click(); } else { closeMenu(); }
+		} else { return; }
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	}, true);
+	prompt.oninput = () => {
+		resize();
+		if (menuKind !== 'files') { paths = undefined; }
+		showFiles();
+	};
 	prompt.onkeydown = event => {
 		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
 			event.preventDefault();
@@ -301,6 +444,10 @@
 	});
 	window.addEventListener('message', event => {
 		if (event.origin !== window.origin || event.source === iframe.contentWindow) { return; }
+		if (event.data?.type === 'mentions' && menuKind === 'files' && event.data.id === String(mentionRequest)) {
+			paths = event.data.choices;
+			showFiles();
+		}
 		if (event.data?.type === 'focus') { prompt.focus(); }
 		if (event.data?.type === 'state') { render(event.data); }
 		if (event.data?.type === 'warning') { submitting = false; toast(event.data.message); }

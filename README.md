@@ -10,9 +10,19 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
 - **OpenAI** uses your own API key and model ID. Usage may incur charges. The key is stored using the workbench secret store. Use **Remove OpenAI Key** to delete it.
 
-In **Agent**, use project threads for multi-file tasks. **Plan** limits the agent to reading and searching. Click a proposed file to review its diff in Editor, then accept or reject it individually. Accepted edits to existing files remain in the editor until saved or auto-saved. New files are created on approval. To see an app next to its conversation, run your development server in the terminal and enter its localhost or 127.0.0.1 URL in Preview. Servers can block framing.
+### Review a change in 0.4.0
 
-In **Editor**, use the code area, explorer, terminal, source control and debugger alongside the Codenith AI panel. Click the active file chip to attach a file or selection. Click **Tab** in the panel footer to opt into automatic inline suggestions for that model and workspace. Click it again to turn them off. Accept a visible suggestion with Tab.
+1. Start a project thread. Type `@` to find and attach up to eight project files. **Ask** answers questions and **Plan** outlines work. Both are read-only. Switch to **Agent** for proposed changes.
+2. Click a proposed file to review its diff in Editor. Accept or reject each file separately. Save any accepted edits or let auto-save finish. Codenith creates new files on approval.
+3. Use the terminal button in the composer or enter `/test` to choose a check. Try `/test node --test` in a project with Node tests. The confirmation shows the command and folder. Only approve scripts you trust. They run as your user and can modify files or use the network. You can stop a run, and each check times out after two minutes.
+4. Inspect the last 8,000 characters of output locally. After a failure, **Diagnose** asks permission to share this output with your configured model. Check for sensitive data first. Review any proposed fix, save and choose **Run Again**. Each run needs separate approval.
+5. To undo an accepted edit, use **Restore** on its file in the thread. Codenith checks the editor and disk for later changes. Restoring a newly created file removes it after confirmation. Checkpoints and pending proposals expire when you reload or close the window.
+
+### Editor and preview
+
+To see an app next to its conversation, run your development server in the terminal and enter its localhost or 127.0.0.1 URL in Preview. Servers can block framing.
+
+In **Editor**, use the code area, explorer, terminal, source control and debugger alongside the Codenith AI panel. Click the active file chip to attach a file or selection. To change only a selected range, save the file, highlight up to 8,000 characters and use the edit shortcut below. Check the proposed diff before accepting. Click **Tab** in the panel footer to opt into automatic inline suggestions for that model and workspace. Click it again to turn them off. Accept a visible suggestion with Tab.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
@@ -23,7 +33,9 @@ In **Editor**, use the code area, explorer, terminal, source control and debugge
 
 ## Privacy and scope
 
-The provider receives prompts, recent conversation, project paths, selected text and the content requested by the agent. This can include files outside the attachments. Inline requests include nearby code. Hidden paths, symlinks, common credential filenames and generated directories are filtered. The filters do not interpret project ignore files or catch all secrets. Only use a provider you trust with the selected workspace.
+The provider receives prompts, recent conversation, project paths, selected text and the content requested by the agent. This can include files outside the attachments. Inline requests include nearby code. Hidden paths, symlinks, common credential filenames and generated directories are filtered. Codenith respects nested `.gitignore`, `.cursorignore` and `.codenithignore` files for scans, file access, Tab and edit checks. An exception in one file type cannot override an exclusion in another. These filters cannot detect every secret or prevent project scripts from printing sensitive data. They do not erase earlier conversations. Only use a provider you trust with the selected workspace.
+
+Model requests can include up to 6,000 characters of an eligible root `AGENTS.md`, 4,000 characters per attachment and 8,000 characters of selected code. The agent can read more in chunks. Local Tools operates without model requests.
 
 The agent handles local UTF-8 text files up to 256 KiB. It indexes at most 900 paths, searches up to 8 MiB per query and uses up to 12 model calls per task. It cannot run shell commands or tests autonomously. Review proposed changes before applying them. The last 40 thread summaries with up to 14 turns each are stored locally per workspace and may contain code. Unapplied edits expire on window reload.
 
@@ -38,11 +50,11 @@ npm ci
 npm run watch
 ```
 
-Once the core and built-in extension builds show zero errors, launch from a second terminal with `./scripts/code.sh` on macOS and Linux or `scripts\code.bat` on Windows. Run the focused tests with `node --test test/codenith/agent.test.cjs test/codenith/channel.test.cjs`.
+Once the core and built-in extension builds show zero errors, launch from a second terminal with `./scripts/code.sh` on macOS and Linux or `scripts\code.bat` on Windows. Run the focused tests with `node --test test/codenith/agent.test.cjs test/codenith/channel.test.cjs test/codenith/workflow.test.cjs`.
 
 Native packaging tasks run on a matching host. Use `npm run gulp vscode-win32-x64`, `npm run gulp vscode-darwin-arm64`, `npm run gulp vscode-darwin-x64`, or `npm run gulp vscode-linux-x64`. The output folder is a sibling named `VSCode-<platform>-<architecture>`. Signing and notarization are separate release steps.
 
-The desktop contribution in [the workbench](src/vs/workbench/contrib/codenith/electron-browser) owns the two surfaces and shared session. The [Electron main process](src/vs/platform/codenith/electron-main) handles project reads, model calls and cancellation. Only the workbench applies approved changes through native, undoable editor operations.
+The desktop contribution in [the workbench](src/vs/workbench/contrib/codenith/electron-browser) owns the two surfaces and shared session. The [Electron main process](src/vs/platform/codenith/electron-main) handles project reads, model calls, approved checks and cancellation. Only the workbench applies approved changes through native, undoable editor operations.
 
 ---
 
