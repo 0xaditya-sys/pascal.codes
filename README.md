@@ -50,9 +50,11 @@ npm ci
 npm run watch
 ```
 
-Once the core and built-in extension builds show zero errors, launch from a second terminal with `./scripts/code.sh` on macOS and Linux or `scripts\code.bat` on Windows. Run the focused tests with `node --test test/codenith/agent.test.cjs test/codenith/channel.test.cjs test/codenith/workflow.test.cjs`.
+Once the core and built-in extension builds show zero errors, launch from a second terminal with `./scripts/code.sh` on macOS and Linux or `scripts\code.bat` on Windows. Run the focused tests with `node --test test/codenith/agent.test.cjs test/codenith/channel.test.cjs test/codenith/workflow.test.cjs test/codenith/packaging.test.cjs`.
 
 Native packaging tasks run on a matching host. Use `npm run gulp vscode-win32-x64`, `npm run gulp vscode-darwin-arm64`, `npm run gulp vscode-darwin-x64`, or `npm run gulp vscode-linux-x64`. The output folder is a sibling named `VSCode-<platform>-<architecture>`. Signing and notarization are separate release steps.
+
+When staging the Windows preview with prebuilt VSCodium modules, run `node build/codenith/prepare-policy-watcher.cjs "<staged Codenith folder>/resources/app"` before signing or archiving. The bundled watcher takes an extra vendor argument. The adapter keeps the same policy registry path as the standard dependency and leaves native Code - OSS builds unchanged. Test the extracted ZIP on Windows by launching `Codenith.exe` and checking for a responsive window and a renderer log. A successful CLI version check alone misses early desktop startup failures.
 
 The desktop contribution in [the workbench](src/vs/workbench/contrib/codenith/electron-browser) owns the two surfaces and shared session. The [Electron main process](src/vs/platform/codenith/electron-main) handles project reads, model calls, approved checks and cancellation. Only the workbench applies approved changes through native, undoable editor operations.
 
