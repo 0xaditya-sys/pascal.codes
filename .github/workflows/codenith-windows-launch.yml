@@ -1,0 +1,57 @@
+name: Codenith Windows launch test
+
+on:
+  push:
+    branches: [codenith-windows-launch]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  launch:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Verify the public desktop preview
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.1/Codenith-0.4.0-windows-x64.zip'
+          curl.exe --fail --location --retry 2 --output preview.zip $url
+          if ((Get-FileHash preview.zip).Hash -ne '0390aa23aa0fad1e0e7112d864bbbf458f861d5ac1f10d87da244946e0db1d85') { throw 'Windows archive checksum mismatch' }
+          New-Item -ItemType Directory 'Desktop Preview' | Out-Null
+          tar.exe -xf preview.zip -C 'Desktop Preview'
+          if ($LASTEXITCODE) { throw 'Failed to extract' }
+      - name: Check the packaged runtime
+        shell: pwsh
+        run: |
+          Set-Location 'Desktop Preview/Codenith'
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          & .\Codenith.exe -e 'console.log(process.versions)' | Out-Host
+          Write-Host "Runtime exit $LASTEXITCODE"
+          & .\Codenith.exe resources/app/out/cli.js --version | Out-Host
+          Write-Host "CLI exit $LASTEXITCODE"
+          exit 0
+      - name: Start the actual desktop process with a fresh profile
+        shell: pwsh
+        run: |
+          $profilePath = Join-Path $env:RUNNER_TEMP 'codenith-profile'
+          $app = (Resolve-Path 'Desktop Preview/Codenith/Codenith.exe').Path
+          $appArgs = @("--user-data-dir=$profilePath", '--disable-telemetry', '--verbose', '--enable-logging', '--skip-welcome', '--skip-release-notes')
+          $p = Start-Process -FilePath $app -ArgumentList $appArgs -PassThru -RedirectStandardOutput stdout.txt -RedirectStandardError stderr.txt
+          try {
+            for ($i = 0; $i -lt 12; $i++) {
+              Start-Sleep -Seconds 3
+              $p.Refresh()
+              if ($p.HasExited) { throw "Desktop exited with $($p.ExitCode) (0x$($p.ExitCode.ToString('X8')))" }
+              Write-Host "PID $($p.Id) window $($p.MainWindowHandle) title '$($p.MainWindowTitle)' responsive $($p.Responding)"
+            }
+            if (!$p.MainWindowHandle -or !$p.Responding -or $p.MainWindowTitle -notmatch 'Codenith') { throw 'No responsive Codenith window' }
+            $rendererLog = Get-ChildItem $profilePath -Filter renderer.log -Recurse | Select-Object -First 1
+            if (!$rendererLog) { throw 'Workbench renderer did not start logging' }
+            Write-Host 'PASS - Codenith opened and stayed responsive'
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-Content stdout.txt,stderr.txt -Tail 55 -ErrorAction SilentlyContinue
+            Get-ChildItem $profilePath -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'main.log','renderer.log','sharedprocess.log' } | ForEach-Object { Write-Host $_.Name; Get-Content $_.FullName -Tail 30 }
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -Match 'Codenith.exe' | Select-Object -First 3 -ExpandProperty Message
+          }
