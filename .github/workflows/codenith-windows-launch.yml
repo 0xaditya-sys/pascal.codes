@@ -1,115 +1,52 @@
-name: Codenith Windows editor test
+name: Codenith Windows preview publication
 
 on:
   push:
     branches: [codenith-windows-launch]
 
-permissions:
-  actions: read
+permissions: {}
 
 jobs:
-  editor:
-    runs-on: windows-2022
-    timeout-minutes: 7
+  publish:
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/codenith-windows-launch' && github.event.before == 'f4dcf91aeef46906f8c2d44008dd415d62875c9a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
     steps:
+      - name: Confirm the exact build and editor runs passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in 50389807096 50390483806; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
+          done
       - uses: actions/download-artifact@v4
         with:
           name: portable
           run-id: 50389807096
           github-token: ${{ github.token }}
-      - name: Check exact release candidate
-        shell: pwsh
+      - name: Publish the same tested Windows ZIP as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          Rename-Item 'Codenith-0.5.0-preview.1-windows-x64.zip' preview.zip
-          if ((Get-FileHash preview.zip).Hash -ne '5ee8afe4c244d3b26e9dbd87552d9fdfb9827a4b557e537d050293c4a79195ea') { throw 'Unexpected candidate' }
-          New-Item -ItemType Directory 'Desktop Preview' | Out-Null
-          tar.exe -xf preview.zip -C 'Desktop Preview'
-          if ($LASTEXITCODE) { throw 'Failed to extract' }
-          $version = (Get-Item 'Desktop Preview/Codenith/Codenith.exe').VersionInfo
-          Write-Host "Windows file version $($version.FileVersion)"
-          if ($version.FileVersion -ne '0.5.0.1') { throw 'Unexpected executable version' }
+          archive=Codenith-0.5.0-preview.1-windows-x64.zip
+          echo "5ee8afe4c244d3b26e9dbd87552d9fdfb9827a4b557e537d050293c4a79195ea  $archive" | sha256sum -c -
+          sha256sum "$archive" > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## Codenith 0.5.0 Preview 1 for Windows x64
 
-      - name: Check selection, navigation, apply and undo on a disposable project
-        shell: pwsh
-        run: |
-          npm install --no-fund --no-audit --ignore-scripts playwright-core@1.56.1
-          @'
-          const { chromium } = require('playwright-core');
-          const fs = require('node:fs'), path = require('node:path'), {spawn} = require('node:child_process');
-          const assert = require('node:assert/strict');
-          const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-          async function until(fn, name) {
-            for (let i=0; i<80; i++) {
-              const value = await fn().catch(()=>null);
-              if (value) return value;
-              await sleep(250);
-            }
-            throw Error('Timeout waiting for ' + name);
-          }
-          async function run() {
-            const workspace = path.resolve('fixture');
-            const profile = path.resolve('isolated-profile');
-            const files = ['api.ts', 'a.ts', 'b.ts'];
-            const old = 'export function oldApi() {}\r\n// separate changes\r\n// oldApi';
-            fs.mkdirSync(workspace);
-            for (const file of files) fs.writeFileSync(path.join(workspace,file), file==='api.ts'?old:'oldApi();\r\n');
-            fs.mkdirSync(path.join(profile,'User'),{recursive:true});
-            fs.writeFileSync(path.join(profile,'User','settings.json'),JSON.stringify({'files.autoSave':'afterDelay','files.autoSaveDelay':200,'workbench.startupEditor':'none','window.restoreWindows':'none'}));
-            const app = path.resolve('Desktop Preview/Codenith/Codenith.exe');
-            const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--disable-extensions','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9331',workspace],{stdio:'ignore',cwd:path.dirname(app)});
-            let browser,page,agent;
-            try {
-              browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:9331',{timeout:900}), 'test desktop');
-              page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')), 'desktop workbench');
-              page.setDefaultTimeout(10000);
-              await page.locator('button[data-mode="agent"]').click();
-              async function surface(kind) {
-                return until(async()=>{
-                  for (const frame of page.frames()) {
-                    if (await frame.locator('body.'+kind+' #prompt').count().catch(()=>0)) return frame;
-                  }
-                },kind+' surface');
-              }
-              agent = await surface('full');
-              await until(async()=> (await agent.locator('body').innerText()).includes('fixture'), 'fixture project');
-              for(const file of files) {
-                await agent.locator('#prompt').fill('@'+file);
-                await agent.locator('#choices button[aria-label="'+file+'"]').click();
-                await agent.locator('#files button').filter({hasText:file}).first().waitFor();
-              }
-              await agent.locator('#prompt').fill('replace "oldApi" with "newApi"');
-              await agent.locator('#submit').click();
-              await agent.locator('.hunks summary').click();
-              await agent.locator('.hunk input').nth(1).uncheck();
-              await until(async()=> (await agent.locator('.hunks summary').innerText()).includes('1/2'), 'partial selection');
-              assert.equal(await agent.locator('.accept').count(),3);
-              await agent.locator('#nextEdit').click();
-              const dock = await surface('dock');
-              const tab = async()=>page.locator('.tab.active').allTextContents();
-              await until(async()=> (await tab()).join(' ').includes('api.ts'), 'first review');
-              await dock.locator('#nextEdit').click();
-              await until(async()=> (await tab()).join(' ').includes('a.ts'), 'second review');
-              console.log('PASS - navigated between pending file diffs');
-              await dock.locator('.proposal .accept').click();
-              await until(async()=>fs.readFileSync(path.join(workspace,'api.ts'),'utf8')===old.replace('oldApi','newApi'), 'accepted edit on disk');
-              assert.equal(fs.readFileSync(path.join(workspace,'a.ts'),'utf8'),'oldApi();\r\n');
-              assert.equal(fs.readFileSync(path.join(workspace,'b.ts'),'utf8'),'oldApi();\r\n');
-              console.log('PASS - applied only selected change on Windows, untouched comment and two pending files');
-              await page.locator('.monaco-editor.focused textarea,.monaco-editor.focused .native-edit-context').first().focus({timeout:1200}).catch(()=>{});
-              await page.keyboard.press('Control+z');
-              await until(async()=>fs.readFileSync(path.join(workspace,'api.ts'),'utf8')===old, 'native undo');
-              console.log('PASS - native undo restored original file');
-            } catch (err) {
-              if (page) {
-                console.log('Workbench',await page.locator('body').innerText({timeout:1500}).catch(()=>''),page.frames().map(f=>f.url().split('?')[0]));
-                if(agent) console.log('Agent',await agent.locator('body').innerText({timeout:1500}).catch(()=>''));
-              }
-              throw err;
-            } finally {
-              if(browser) await browser.close();
-              proc.kill();
-            }
-          }
-          run().then(()=>process.exit(0),err=>{console.error(err);process.exit(1)});
-          '@ | Set-Content -Encoding utf8 test.cjs
-          node test.cjs
+          Download the Windows ZIP below, extract the entire folder to a fresh location, and run `Codenith\Codenith.exe`. This portable preview is unsigned. Updates are manual through GitHub Releases.
+
+          - Fixed the Windows startup error from the updater attempting to set an installer path on portable builds.
+          - Expand **Select changes** on files with multiple separated changes. Review the selection before applying. Unchecked changes are discarded when you apply.
+          - Use **Next edit** or **Ctrl+Alt+]** to cycle through pending proposals.
+          - Added multi-line inline replacements for compatible OpenAI and Ollama responses. Use **Alt+\\** in the editor to request a suggestion.
+
+          Verified with 39 automated tests, a clean Windows Server 2022 launch, and a three-file Local Tools edit in the packaged desktop app. Inline model responses were tested with fixtures. This preview starts the 0.5 editor work. Semantic indexing and streamed edit review are still in development.
+
+          [Source](https://github.com/0xaditya-sys/pascal.codes/commit/b78fd256e0e99a6640d1d9b9e1c4e0d8ab911aed) · [Windows launch](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50389807096) · [Editor test](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50390483806)
+          NOTES
+          gh release create v0.5.0-preview.1 "$archive" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target b78fd256e0e99a6640d1d9b9e1c4e0d8ab911aed --prerelease --latest=false --title "Codenith 0.5.0 Preview 1 · Windows x64" --notes-file notes.md
+          gh release view v0.5.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets --jq '{isPrerelease,url,assets:[.assets[]|{url,size,digest}]}'
