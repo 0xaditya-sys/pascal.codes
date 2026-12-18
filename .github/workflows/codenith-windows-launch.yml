@@ -25,9 +25,9 @@ jobs:
           for root in . build build/vite; do
             npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
           done
-      - name: Transpile client and run desktop tests
+      - name: Typecheck client and run desktop tests
         run: |
-          npm run gulp transpile-client-esbuild
+          npm run gulp compile-client
           node --test test/codenith/*.test.cjs
       - name: Bundle English preview
         run: |
