@@ -57,7 +57,7 @@ jobs:
             fs.mkdirSync(path.join(profile,'User'),{recursive:true});
             fs.writeFileSync(path.join(profile,'User','settings.json'),JSON.stringify({'files.autoSave':'afterDelay','files.autoSaveDelay':200,'workbench.startupEditor':'none','window.restoreWindows':'none'}));
             const app = path.resolve('Desktop Preview/Codenith/Codenith.exe');
-            const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--disable-extensions','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9331',workspace],{stdio:'ignore',cwd:path.dirname(app)});
+            const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9331',workspace],{stdio:'ignore',cwd:path.dirname(app)});
             let browser,page,agent;
             try {
               browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:9331',{timeout:900}), 'test desktop');
@@ -75,7 +75,7 @@ jobs:
               await until(async()=> (await agent.locator('body').innerText()).includes('fixture'), 'fixture project');
               const ask = async text=>{
                 await agent.locator('#prompt').fill(text);
-                await agent.locator('#submit').click();
+                await agent.locator('#prompt').press('Enter');
               };
               await ask('/search where does login happen?');
               await agent.locator('.answer').filter({hasText:'authenticateCredentials'}).waitFor();
