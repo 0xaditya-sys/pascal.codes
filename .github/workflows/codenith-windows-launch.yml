@@ -21,21 +21,51 @@ jobs:
           New-Item -ItemType Directory 'Desktop Preview' | Out-Null
           tar.exe -xf preview.zip -C 'Desktop Preview'
           if ($LASTEXITCODE) { throw 'Failed to extract' }
+      - name: Adapt the packaged watcher and re-extract the candidate
+        shell: pwsh
+        run: |
+          $app = 'Desktop Preview/Codenith/resources/app'
+          $dir = "$app/node_modules/@vscode/policy-watcher"
+          $original = Get-Content "$dir/package.json" -Raw | ConvertFrom-Json
+          if ($original.name -ne '@vscodium/policy-watcher' -or $original.version -ne '1.3.2-252465') { throw 'Unexpected watcher' }
+          $wrapper = @'
+          /*---------------------------------------------------------------------------------------------
+           *  Copyright (c) Microsoft Corporation. All rights reserved.
+           *  Licensed under the MIT License. See License.txt in the project root for license information.
+           *--------------------------------------------------------------------------------------------*/
+          
+          'use strict';
+          
+          // Match @vscode/policy-watcher's Software\\Policies\\Microsoft\\<product> registry path.
+          const watcher = require('@vscodium/policy-watcher');
+          exports.createWatcher = (productName, policies, onDidChange) =>
+          	watcher.createWatcher('Microsoft', productName, policies, onDidChange);
+          '@
+          [IO.File]::WriteAllText("$dir/index.js", ($wrapper.Replace("`r`n","`n") + "`n"))
+          Write-Host "Adapter hash $((Get-FileHash "$dir/index.js").Hash)"
+          Push-Location 'Desktop Preview'
+          7z a -tzip -mx=3 ../fixed.zip Codenith | Select-Object -Last 5
+          if ($LASTEXITCODE) { throw 'Compression failed' }
+          Pop-Location
+          New-Item -ItemType Directory 'Windows Launch' | Out-Null
+          tar.exe -xf fixed.zip -C 'Windows Launch'
+          if ($LASTEXITCODE) { throw 'Extraction failed' }
       - name: Check the packaged runtime
         shell: pwsh
         run: |
-          Set-Location 'Desktop Preview/Codenith'
+          Set-Location 'Windows Launch/Codenith'
           $env:ELECTRON_RUN_AS_NODE = '1'
           & .\Codenith.exe -e 'console.log(process.versions)' | Out-Host
           Write-Host "Runtime exit $LASTEXITCODE"
           & .\Codenith.exe resources/app/out/cli.js --version | Out-Host
           Write-Host "CLI exit $LASTEXITCODE"
+          if ($LASTEXITCODE) { throw 'CLI startup failed' }
           exit 0
       - name: Start the actual desktop process with a fresh profile
         shell: pwsh
         run: |
           $profilePath = Join-Path $env:RUNNER_TEMP 'codenith-profile'
-          $app = (Resolve-Path 'Desktop Preview/Codenith/Codenith.exe').Path
+          $app = (Resolve-Path 'Windows Launch/Codenith/Codenith.exe').Path
           $appArgs = @("--user-data-dir=$profilePath", '--disable-telemetry', '--verbose', '--enable-logging', '--skip-welcome', '--skip-release-notes')
           $p = Start-Process -FilePath $app -ArgumentList $appArgs -PassThru -RedirectStandardOutput stdout.txt -RedirectStandardError stderr.txt
           try {
@@ -45,7 +75,7 @@ jobs:
               if ($p.HasExited) { throw "Desktop exited with $($p.ExitCode) (0x$($p.ExitCode.ToString('X8')))" }
               Write-Host "PID $($p.Id) window $($p.MainWindowHandle) title '$($p.MainWindowTitle)' responsive $($p.Responding)"
             }
-            if (!$p.MainWindowHandle -or !$p.Responding -or $p.MainWindowTitle -notmatch 'Codenith') { throw 'No responsive Codenith window' }
+            if ($p.MainWindowHandle -eq [IntPtr]::Zero -or !$p.Responding -or $p.MainWindowTitle -notmatch 'Codenith') { throw 'No responsive Codenith window' }
             $rendererLog = Get-ChildItem $profilePath -Filter renderer.log -Recurse | Select-Object -First 1
             if (!$rendererLog) { throw 'Workbench renderer did not start logging' }
             Write-Host 'PASS - Codenith opened and stayed responsive'
