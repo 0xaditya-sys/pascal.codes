@@ -92,14 +92,6 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
 	}
 
 	protected override async initialize(): Promise<void> {
-		if (this.environmentMainService.isBuilt) {
-			const cachePath = await this.cachePath;
-			app.setPath('appUpdate', cachePath);
-			try {
-				await unlink(path.join(cachePath, 'session-ending.flag'));
-			} catch { }
-		}
-
 		if (this.productService.target === 'user' && await this.nativeHostMainService.isAdmin(undefined)) {
 			this.setState(State.Disabled(DisablementReason.RunningAsAdmin));
 			this.logService.info('update#ctor - updates are disabled due to running as Admin in user setup');
@@ -110,6 +102,15 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
 	}
 
 	protected override async postInitialize(): Promise<void> {
+		// Only configured Windows installers use the native update cache. Portable builds skip it.
+		if (getUpdateType() === UpdateType.Setup) {
+			const cachePath = await this.cachePath;
+			app.setPath('appUpdate', cachePath);
+			try {
+				await unlink(path.join(cachePath, 'session-ending.flag'));
+			} catch { }
+		}
+
 		if (this.productService.quality !== 'insider') {
 			return;
 		}

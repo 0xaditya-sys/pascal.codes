@@ -121,8 +121,18 @@ footer button { font-size: inherit; }
 .change { display: flex; align-items: center; gap: 3px; background: var(--surface); border: 1px solid #ffffff12; padding: 4px; margin: 6px 0; border-radius: 9px; }
 .file-name { flex: 1; justify-content: flex-start; text-align: left; min-width: 0; }
 .file-name svg { color: var(--muted); }
-.change .plus { color: #68be96; }
-.change .minus { color: #ea727e; }
+.proposal { border-radius: 9px; background: var(--surface); margin: 6px 0; }
+.proposal .change { margin: 0; }
+.hunks { font-size: .9rem; color: var(--muted); padding: 6px 10px; }
+.hunks summary, .hunk, .hunk input { cursor: pointer; }
+.hunks summary:hover, .hunk:hover { color: var(--soft); }
+.hunk { display: flex; gap: 7px; padding: 7px 0; border-top: 1px solid #ffffff12; margin-top: 6px; }
+.hunk input { margin: 2px 0; align-self: flex-start; accent-color: #79cda6; }
+.hunk span { min-width: 0; }
+.hunk code { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; line-height: 1.55; }
+.hunk input:not(:checked) + span { opacity: .58; }
+.hunk .plus, .change .plus { color: #68be96; }
+.hunk .minus, .change .minus { color: #ea727e; }
 .change small { margin-right: 6px; color: var(--muted); }
 .change .accept { color: #9cd6b8; }
 .change .reject { color: #d89599; }

@@ -11,7 +11,8 @@
 <body class="{{surface}}">
 	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
 		data-working="[[Working…]]" data-delete="[[Delete Thread]]" data-no-matches="[[No matching threads]]" data-open="[[Open Folder]]"
-		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-apply="[[Apply Edit]]" data-reject="[[Reject Edit]]"
+		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-apply="[[Apply Edit]]" data-apply-selected="[[Apply selected changes and discard unchecked changes]]"
+		data-selected="[[selected]]" data-line="[[Line]]" data-hunks="[[Select changes]]" data-reject="[[Reject Edit]]"
 		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
 		data-test="[[Run Check]]" data-passed="[[Passed]]" data-failed="[[Failed]]" data-retry="[[Run Again]]" data-diagnose="[[Diagnose]]"
 		data-no-files="[[No matching files]]" data-loading="[[Finding files…]]" data-files="[[Project Files]]" data-local-log="[[Output is local]]"
@@ -60,6 +61,7 @@
 			<strong id="title">[[New thread]]</strong>
 			<button class="only-dock" data-action="new" title="[[New Thread]]"><svg><use href="#plus"/></svg></button>
 			<button class="only-dock" data-action="agent" title="[[Open Agent]]"><svg><use href="#model"/></svg>[[Agent]]</button>
+			<button id="nextEdit" data-action="nextEdit" title="[[Review Next Pending Edit]]" hidden>[[Next edit]]</button>
 			<button id="previewToggle" title="[[Toggle Preview]]" aria-label="[[Toggle Preview]]"><svg><use href="#panel"/></svg></button>
 			<button data-action="editor" title="[[Return to Editor]]"><svg><use href="#code"/></svg>[[Editor]]</button>
 		</header>

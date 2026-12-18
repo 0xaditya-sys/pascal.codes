@@ -27,6 +27,7 @@ import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
 import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, CheckResult, checks, codenithChannel, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
@@ -74,6 +75,9 @@ interface Request {
 	command?: string;
 	path?: string;
 	index?: number;
+	hunk?: number;
+	chosen?: boolean;
+	version?: number;
 }
 
 /** A movable workbench view with its own dimensions and the same thread as Agent. */
@@ -101,6 +105,7 @@ for (const [name, label, keybinding, editor] of [
 	['newThread', t("New Thread"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
+	['nextEdit', t("Review Next Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketRight, false],
 	['configure', t("Configure AI Provider"), 0, false],
 	['complete', t("Request Inline Completion"), KeyMod.Alt | KeyCode.Backslash, true]
 ] as const) {
@@ -120,6 +125,8 @@ for (const [name, label, keybinding, editor] of [
 class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly channel: IChannel;
 	private readonly surfaces = new Set<IWebviewElement>();
+	private readonly proposals = new WeakMap<Edit, EditReview>();
+	private lastReviewed: Edit | undefined;
 	private readonly reviews = new Map<string, string>();
 	private readonly overlay = dom.$('.codenith-agent-workspace');
 	private readonly switcher = dom.$('.codenith-modes');
@@ -206,13 +213,19 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				try {
 					const credentials = await this.credentials();
 					if (source.token.isCancellationRequested || model !== this.model || !this.trust.isWorkspaceTrusted() || version !== doc.getVersionId()) { return; }
-					const insertText = await this.channel.call<string>('inline', {
+					const suggestion = await this.channel.call<string | { insert: string; replace: string }>('inline', {
 						model: credentials, root: folder.uri.fsPath, path,
 						before: text.slice(Math.max(0, offset - 4500), offset), after: text.slice(offset, offset + 1600)
 					}, source.token);
-					if (insertText && !source.token.isCancellationRequested && !doc.isDisposed() && version === doc.getVersionId() &&
+					if (suggestion && !source.token.isCancellationRequested && !doc.isDisposed() && version === doc.getVersionId() &&
 						this.overlay.hidden && this.trust.isWorkspaceTrusted() && this.model === model && doc === getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) {
-						return { items: [{ insertText, range: Range.fromPositions(position) }] };
+						if (typeof suggestion === 'string') {
+							return { items: [{ insertText: suggestion, range: Range.fromPositions(position) }] };
+						}
+						const range = Range.fromPositions(position, doc.getPositionAt(offset + suggestion.replace.length));
+						if (doc.getValueInRange(range) === suggestion.replace) {
+							return { items: [{ insertText: suggestion.insert, range, isInlineEdit: true }] };
+						}
 					}
 				} catch (error) {
 					if (!source.token.isCancellationRequested) { this.warn(error.message); }
@@ -314,6 +327,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			switch (name) {
 				case 'toggle': this.switchMode(this.overlay.hidden); break;
 				case 'newThread': this.select(); this.switchMode(true); break;
+				case 'nextEdit': await this.nextEdit(); break;
 				case 'configure': await this.configure(); break;
 				case 'ask': await this.askSelection(false); break;
 				case 'edit': await this.askSelection(true); break;
@@ -345,7 +359,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			})) }));
 		const turns = this.current?.turns.map(turn => ({
 			prompt: turn.prompt, steps: turn.steps, answer: turn.answer, mode: turn.mode, check: turn.check, recommendation: turn.recommendation,
-			edits: turn.edits.map(edit => ({ path: edit.path, state: edit.state, ...lineStats(edit) }))
+			edits: turn.edits.map(edit => {
+				const review = edit.state === 'pending' ? this.proposal(edit) : undefined;
+				return {
+					path: edit.path, state: edit.state, ...lineStats({ ...edit, after: review?.candidate() ?? edit.after }),
+					hunks: review?.preview(), version: review?.version
+				};
+			})
 		}));
 		const state = {
 			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
@@ -371,6 +391,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					this.publish();
 				}
 				return;
+			case 'nextEdit': await this.nextEdit(); return;
 			case 'ready': this.publish(); return;
 			case 'editor': this.switchMode(false); return;
 			case 'agent': this.switchMode(true); return;
@@ -456,6 +477,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					await this.send(request.prompt.trim().slice(0, 16000));
 				}
 				break;
+			case 'chooseHunk':
 			case 'restore':
 			case 'review':
 			case 'apply':
@@ -471,9 +493,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					return;
 				}
 				if (edit.state !== 'pending') { return; }
-				if (request.type === 'apply') {
+				const review = this.proposal(edit);
+				if (request.type === 'chooseHunk') {
+					if (typeof request.hunk !== 'number' || typeof request.chosen !== 'boolean') { return; }
+					review.choose(request.hunk, request.chosen);
+				} else if (request.type === 'apply') {
+					if (request.version !== review.version || review.candidate() === edit.before) { this.publish(); return; }
 					this.applying = true;
-					try { await this.apply(edit); } finally { this.applying = false; }
+					try { await this.apply(edit, review.candidate()); } finally { this.applying = false; }
 				} else { edit.state = 'rejected'; }
 				this.publish();
 				break;
@@ -627,7 +654,24 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
+	private proposal(edit: Edit): EditReview {
+		let review = this.proposals.get(edit);
+		if (!review) {
+			review = new EditReview(edit);
+			this.proposals.set(edit, review);
+		}
+		return review;
+	}
+
+	private async nextEdit(): Promise<void> {
+		const next = nextPending(this.current?.turns.flatMap(turn => turn.edits) ?? [], this.lastReviewed);
+		if (next) { await this.review(next); }
+		else { this.notifications.info(t("No pending edits in this thread.")); }
+	}
+
 	private async review(edit: Edit): Promise<void> {
+		this.lastReviewed = edit;
+		const after = edit.state === 'pending' ? this.proposal(edit).candidate() : edit.after;
 		const uri = (text: string) => {
 			const ref = URI.from({ scheme, path: '/' + generateUuid() + '/' + basename(URI.file(edit.path)) });
 			this.reviews.set(ref.toString(), text);
@@ -635,7 +679,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		};
 		this.switchMode(false);
 		await this.editors.openEditor({
-			original: { resource: uri(edit.before ?? '') }, modified: { resource: uri(edit.after) },
+			original: { resource: uri(edit.before ?? '') }, modified: { resource: uri(after) },
 			label: t("Review · {0}", edit.path), options: { pinned: false }
 		});
 	}
@@ -749,7 +793,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		} finally { ref?.dispose(); }
 	}
 
-	private async apply(edit: Edit): Promise<void> {
+	private async apply(edit: Edit, after: string): Promise<void> {
 		const root = this.root;
 		const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: edit.path });
 		if (text !== edit.before || this.root !== root || !this.trust.isWorkspaceTrusted()) {
@@ -759,7 +803,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const options = { label: t("Codenith edit · {0}", edit.path) };
 		if (text === null) {
 			if (this.models.getModel(uri)) { throw Error(t("The target file is already open.")); }
-			const create = new ResourceFileEdit(undefined, uri, { overwrite: false, contents: Promise.resolve(VSBuffer.fromString(edit.after)) });
+			const create = new ResourceFileEdit(undefined, uri, { overwrite: false, contents: Promise.resolve(VSBuffer.fromString(after)) });
 			if (!(await this.bulkEdits.apply([create], options)).isApplied) { throw Error(t("Could not create this file.")); }
 		} else {
 			const ref = await this.textModels.createModelReference(uri);
@@ -768,11 +812,15 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (this.textFiles.isDirty(uri) || doc.getValue() !== text.replace(/^\uFEFF/, '') || this.root !== root || !this.trust.isWorkspaceTrusted()) {
 					throw Error(t("This file has newer or unsaved edits. Save or revert it before retrying."));
 				}
-				const change = new ResourceTextEdit(uri, { range: doc.getFullModelRange(), text: edit.after.replace(/^\uFEFF/, '') }, doc.getVersionId());
+				const patch = replacementRange(doc.getValue(), after.replace(/^\uFEFF/, ''));
+				const range = Range.fromPositions(doc.getPositionAt(patch.start), doc.getPositionAt(patch.end));
+				const change = new ResourceTextEdit(uri, { range, text: patch.text }, doc.getVersionId());
 				if (!(await this.bulkEdits.apply([change], options)).isApplied) { throw Error(t("The edit could not be applied.")); }
 			} finally { ref.dispose(); }
 		}
+		edit.after = after;
 		edit.state = 'applied';
+		this.proposals.delete(edit);
 		if (this.overlay.hidden) { await this.editors.openEditor({ resource: uri, options: { pinned: true } }); }
 	}
 }

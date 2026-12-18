@@ -14,6 +14,7 @@
 	const address = $('address');
 	const history = [];
 	const folded = new Set();
+	const expanded = new Set();
 	const drafts = new Map();
 	let pointer = -1;
 	let state;
@@ -112,13 +113,43 @@
 	}
 
 	function renderChange(edit, index) {
-		const action = name => send(name, { id: state.id, index, path: edit.path });
+		const action = (name, extra) => send(name, { id: state.id, index, path: edit.path, version: edit.version, ...extra });
 		const row = node('div', 'change');
 		const review = button(label('reviewFile') + ' ' + edit.path, 'file-name', () => action('review'), 'file');
 		review.append(node('span', '', edit.path), node('span', 'plus', '+' + edit.added), node('span', 'minus', '−' + edit.removed));
 		row.append(review);
 		if (edit.state === 'pending') {
-			row.append(button(label('apply'), 'accept', () => action('apply'), 'check'), button(label('reject'), 'reject', () => action('reject'), 'close'));
+			const hunks = edit.hunks || [];
+			const apply = button(label(hunks.length ? 'applySelected' : 'apply'), 'accept', () => action('apply'), 'check');
+			row.append(apply, button(label('reject'), 'reject', () => action('reject'), 'close'));
+			if (hunks.length) {
+				const selected = hunks.filter(h => h.chosen).length;
+				apply.disabled = !selected;
+				const key = JSON.stringify([state.id, index, edit.path]);
+				const group = node('div', 'proposal');
+				const details = node('details', 'hunks');
+				details.open = expanded.has(key);
+				details.addEventListener('toggle', () => {
+					if (!details.isConnected) { return; }
+					if (details.open) { expanded.add(key); } else { expanded.delete(key); }
+				});
+				details.append(node('summary', '', label('hunks') + ' · ' + selected + '/' + hunks.length + ' ' + label('selected')));
+				for (const [hunk, item] of hunks.entries()) {
+					const option = node('label', 'hunk');
+					const checkbox = node('input');
+					checkbox.type = 'checkbox';
+					checkbox.checked = item.chosen;
+					checkbox.addEventListener('change', () => action('chooseHunk', { hunk, chosen: checkbox.checked }));
+					const body = node('span', '', label('line') + ' ' + item.line);
+					if (item.removed) { body.append(node('code', 'minus', '− ' + item.removed)); }
+					if (item.added) { body.append(node('code', 'plus', '+ ' + item.added)); }
+					option.append(checkbox, body);
+					details.append(option);
+				}
+				if (selected < hunks.length) { details.append(node('small', '', label('applySelected'))); }
+				group.append(row, details);
+				return group;
+			}
 		} else {
 			row.append(node('small', '', label(edit.state)));
 			if (edit.state === 'applied' && !state.busy) {
@@ -192,6 +223,7 @@
 		renderThreads();
 		const messages = $('messages');
 		const atEnd = changed || messages.scrollTop + messages.clientHeight > messages.scrollHeight - 50;
+		$('nextEdit').hidden = (state.turns || []).flatMap(turn => turn.edits).filter(edit => edit.state === 'pending').length < 2;
 		$('conversation').replaceChildren();
 		for (const [index, turn] of (state.turns || []).entries()) {
 			const section = node('div', 'turn');

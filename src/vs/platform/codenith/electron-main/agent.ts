@@ -140,6 +140,13 @@ export async function runTask(task: Task): Promise<void> {
 		}
 		await read(path);
 		const before = cache.get(path)!;
+		if (before !== null) {
+			// Keep the editor's encoding marker and line endings when a model rewrites a file.
+			const eol = before.match(/\r?\n/)?.[0] ?? '\n';
+			text = (before.startsWith('\uFEFF') ? '\uFEFF' : '') + text.replace(/^\uFEFF/, '');
+			if (!/\r\n/.test(before) || !/(^|[^\r])\n/.test(before)) { text = text.replace(/\r?\n/g, eol); }
+			if (Buffer.byteLength(text) > maxBytes) { throw Error(t("This edit is not allowed.")); }
+		}
 		if (before === text) { staged.delete(path); return; }
 		staged.set(path, { path, before, after: text, state: 'pending' });
 		step(t("Prepared {0}", path));

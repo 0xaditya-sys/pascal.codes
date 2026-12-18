@@ -169,6 +169,13 @@ const labels = new Map<string, string>([
 	["The selection is unchanged.", localize('codenith.160', "The selection is unchanged.")],
 	["Save your project files before editing a selection.", localize('codenith.161', "Save your project files before editing a selection.")],
 	["Select up to 8,000 characters to edit.", localize('codenith.162', "Select up to 8,000 characters to edit.")],
+	["Review Next Pending Edit", localize('codenith.163', "Review Next Pending Edit")],
+	["No pending edits in this thread.", localize('codenith.164', "No pending edits in this thread.")],
+	["Apply selected changes and discard unchecked changes", localize('codenith.165', "Apply selected changes and discard unchecked changes")],
+	["selected", localize('codenith.166', "selected")],
+	["Line", localize('codenith.167', "Line")],
+	["Select changes", localize('codenith.168', "Select changes")],
+	["Next edit", localize('codenith.169', "Next edit")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

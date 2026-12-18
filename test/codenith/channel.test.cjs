@@ -60,3 +60,19 @@ test('cancellation and project path checks also apply to editor suggestions', as
 	assert.equal(await channel.call('window', 'inline', { ...input, path: 'app.ts' }), '42');
 	assert.equal(mock.mock.calls.length, 1);
 });
+
+test('multiline inline edits require an exact suffix at the cursor', async ctx => {
+	const { root, channel } = await fixture(ctx);
+	const input = { root, path: 'app.ts', before: 'function f() ', after: '{\r\n\treturn 0;\r\n}\r\n', model: { provider: 'ollama', name: 'test' } };
+	let reply;
+	ctx.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] }));
+	const ask = () => channel.call('window', 'inline', input);
+	reply = { insert: '{\r\n\treturn 1;\r\n}', replace: '{\r\n\treturn 0;\r\n}' };
+	assert.deepEqual(await ask(), reply);
+	for (const replace of ['return 0;', '{\n', {}, 'not present', input.after + 'extra']) {
+		reply = { insert: 'bad', replace };
+		assert.equal(await ask(), '');
+	}
+	reply = { insert: input.after, replace: input.after };
+	assert.equal(await ask(), '');
+});
