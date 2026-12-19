@@ -86,7 +86,7 @@ h2{margin-bottom:32px}
 <body>
 <header>
 <a class="brand" href="#top"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1 30 9 23 13 16 9 5 15 5 23 1 21 1 9Z" fill="#fff"/><path d="M6 16 16 10.5 22 14 13 19 20 23 31 17 31 23 16 31 6 25Z" fill="#ffae83"/></svg>Codenith</a>
-<nav><a href="#setup">Get started</a><a class="extra" href="https://github.com/0xaditya-sys/pascal.codes">GitHub</a><a class="btn" href="https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.8.0-preview.6">Release notes</a></nav>
+<nav><a href="#setup">Get started</a><a class="extra" href="https://github.com/0xaditya-sys/pascal.codes">GitHub</a><a class="btn" href="https://github.com/0xaditya-sys/pascal.codes/releases">All releases</a></nav>
 </header>
 <main id="top">
 <section class="hero">
@@ -94,10 +94,10 @@ h2{margin-bottom:32px}
 <h1>From prompt to patch.</h1>
 <p class="lede">Ask an agent to make a change, then open the diff and refine it in the same editor. Bring your own model or run one locally.</p>
 <div class="actions">
-<a class="btn primary" href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-0.8.0-preview.6-windows-x64.zip"><svg width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M0 2 7 1v6H0Zm8-1 8-1v7H8ZM0 8h7v7l-7-1Zm8 0h8v8l-8-1Z"/></svg>Download for Windows</a>
-<a class="btn" href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-Web-0.8.0-preview.6.zip">Offline web ZIP</a>
+<a class="btn primary" href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/Codenith-0.8.0-preview.5-windows-x64.zip"><svg width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M0 2 7 1v6H0Zm8-1 8-1v7H8ZM0 8h7v7l-7-1Zm8 0h8v8l-8-1Z"/></svg>Download for Windows</a>
+<a class="btn" href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/Codenith-Web-0.8.0-preview.5.zip">Offline web ZIP</a>
 </div>
-<a href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/SHA256SUMS.txt" class="note">0.8.0 Preview 6 · Windows x64 · Unsigned · SHA-256</a>
+<a href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/SHA256SUMS.txt" class="note">0.8.0 Preview 5 · Windows x64 · Unsigned · SHA-256</a>
 <div class="demo" aria-label="Interactive example">
 <div class="framebar"><span>storefront</span><div class="switch" role="group" aria-label="Example view"><button aria-pressed="true" id="agent">Agent</button><button aria-pressed="false" id="editor">Editor</button></div><small>Example project</small></div>
 <div class="window" id="work">
@@ -121,13 +121,29 @@ h2{margin-bottom:32px}
 <section class="guide" id="setup">
 <h2>First steps</h2>
 <div>
-<details open><summary>Open your first project</summary><p>Extract the entire Windows ZIP to a new folder. Check the <a href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/SHA256SUMS.txt">SHA-256 checksum</a> before opening Codenith.exe. This preview is unsigned and updates manually.</p><p>Open a trusted folder and choose Agent or Editor in the title bar. Local Tools works offline without an API key.</p></details>
-<details><summary>Connect a model</summary><p>Open the model menu in Agent. Choose OpenAI, Anthropic or Gemini and enter your model ID and key. Choose Ollama for a model running on your computer.</p><p>Choose Auto Routing to allow selected providers to handle a request. Pick a single provider to pin your model. For automatic completions, choose Fast Tab Model and enable Tab suggestions. Cloud providers may charge for each attempt.</p></details>
+<details open><summary>Open your first project</summary><p>Extract the entire Windows ZIP to a new folder. Check the <a href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/SHA256SUMS.txt">SHA-256 checksum</a> before opening Codenith.exe. This preview is unsigned and updates manually.</p><p>Open a trusted folder and choose Agent or Editor in the title bar. Local Tools works offline without an API key.</p></details>
+<details><summary>Connect a model</summary><p>Open the model menu in Agent. Choose OpenAI, Anthropic or Gemini and enter your model ID and key. Choose Ollama for a model running on your computer.</p><p>In Preview 6, choose Auto Routing to allow selected providers to handle a request. Pick a single provider to pin your model. For automatic completions, choose Fast Tab Model and enable Tab suggestions. Cloud providers may charge for each attempt.</p></details>
 <details><summary>Review changes in a browser</summary><p>Extract the offline web ZIP and open index.html. Choose Copy for Web in your desktop thread to bring a conversation into the browser. Review the text before sharing it.</p><p>Live thread sync requires a <a href="https://github.com/0xaditya-sys/pascal.codes/tree/main/codenith-cloud">private cloud deployment</a> and a paired browser tab. The public download page stores no project files.</p></details>
 </div></section>
 </main>
 <footer><span>Codenith · Built on Code – OSS</span><nav><a href="https://github.com/0xaditya-sys/pascal.codes">Source</a><a href="https://github.com/0xaditya-sys/pascal.codes/issues">Report an issue</a></nav></footer>
 <script>
+// Keep working links when a candidate is still in CI or the GitHub API is unavailable.
+// Only switch to the known URLs when GitHub lists every asset for this exact tag.
+async function checkRelease(){
+ const tag='v0.8.0-preview.6';
+ const expected=['Codenith-0.8.0-preview.6-windows-x64.zip','Codenith-Web-0.8.0-preview.6.zip','SHA256SUMS.txt'];
+ const result=await fetch('https://api.github.com/repos/0xaditya-sys/pascal.codes/releases/tags/'+tag,{credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!result.ok){return}
+ const release=await result.json();
+ if(release.draft || release.tag_name!==tag || !expected.every(name=>release.assets.some(a=>a.name===name && a.state==='uploaded' && a.size>0))){return}
+ for(const link of document.querySelectorAll('a[href*="/releases/download/"]')){
+  link.href=link.href.replaceAll('preview.5','preview.6');
+ }
+ const info=document.querySelector('.note');
+ info.textContent=info.textContent.replace('Preview 5','Preview 6');
+}
+checkRelease().catch(()=>{});
 const byId=id=>document.getElementById(id);
 const threads=byId('side').innerHTML;
 function view(edit){
