@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const { mkdtemp, readFile, readdir, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { runApplyHook } = require('../../out/vs/platform/codenith/common/applyHook.js');
 const { localPreview } = require('../../out/vs/platform/codenith/common/preview.js');
 const { CodenithChannel } = require('../../out/vs/platform/codenith/electron-main/codenithChannel.js');
 const { isolatedCheck } = require('../../out/vs/platform/codenith/electron-main/isolatedCheck.js');
@@ -90,7 +91,35 @@ test('inspection sessions are separated by window and disposed on close', async 
 	assert.deepEqual(disposed, [1, 2]);
 });
 
+test('before-apply hook requires a successful isolated trial of the exact reviewed text', async ctx => {
+	const { edit } = await fixture(ctx);
+	const success = { command: 'node --test', exitCode: 0, isolated: true, trial: true };
+	const selected = 'module.exports = true; // selected';
+	assert.equal(await runApplyHook(success.command, edit, selected, async (command, trial) => {
+		assert.equal(command, success.command);
+		assert.deepEqual(trial, { ...edit, after: selected });
+		return success;
+	}), true);
+	assert.notEqual(edit.after, selected);
+	for (const result of [undefined, { exitCode: 0 }, { ...success, exitCode: 1 }, { ...success, exitCode: null },
+		{ ...success, trial: false }, { ...success, isolated: false }, { ...success, command: 'npm test' }]) {
+		assert.equal(await runApplyHook(success.command, edit, selected, async () => result), false);
+	}
+	assert.equal(await runApplyHook('custom command', edit, selected, assert.fail), false);
+	assert.equal(await runApplyHook(success.command, { ...edit, state: 'rejected' }, selected, assert.fail), false);
+	assert.equal(await runApplyHook(success.command, edit, edit.before, assert.fail), false);
+});
+
 if (process.env.CODENITH_DOCKER_TEST === '1') {
+	test('before-apply hook blocks a failing file and passes a repair in a real container', async ctx => {
+		const { root, signal, edit } = await fixture(ctx);
+		const run = (command, trial) => verify(root, command, signal, 60000, undefined, [trial]);
+		assert.equal(await runApplyHook('node --test', edit, 'module.exports = null;', run), false);
+		assert.equal(await runApplyHook('node --test', edit, edit.after, run), true);
+		assert.equal(await readFile(join(root, edit.path), 'utf8'), edit.before);
+		await assert.rejects(readFile(join(root, 'marker')), { code: 'ENOENT' });
+	});
+
 	test('real Docker repair loop fails, tests a model proposal offline and leaves source and test output untouched', async ctx => {
 		const { root, signal, edit } = await fixture(ctx);
 		const check = await verify(root, 'node --test', signal, 60000, undefined, []);

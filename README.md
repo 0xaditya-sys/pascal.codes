@@ -2,6 +2,12 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
+## Preview 6 in development
+
+**Skills → Before Apply Hook** enables a check for this workspace folder on this machine. It starts off. In a trusted folder, select a command such as `node --test` and preload its listed Linux image in Docker. Save your edits. Each time you accept an Agent proposal, **Check and Apply** asks permission to test the selected changes to that file in an offline temporary copy. Other pending proposals are excluded.
+
+Only a passing check allows the edit to proceed. Codenith checks the target again before applying it. Declining, stopping, missing Docker or a failing check leaves the proposal pending. The check can run project code inside the container. Choose **Off** to remove the hook. The hook covers desktop Agent approvals only. It does not run on ordinary saves or CLI reviews.
+
 ## Start coding
 
 Open a local project and grant workspace trust if you know the code. Click **Model Settings** or the provider button in the composer.

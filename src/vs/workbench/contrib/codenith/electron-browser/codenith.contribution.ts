@@ -31,6 +31,7 @@ import { EditReview, mergeProposal, nextPending, replacementRange } from '../../
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
+import { runApplyHook } from '../../../../platform/codenith/common/applyHook.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
 import { loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
@@ -898,10 +899,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	/** Workspace snapshots are reviewed before installation. File edits require a fresh install. */
+	private get applyHook(): string | undefined {
+		return this.storage.get('codenith.beforeApply.' + this.root, StorageScope.WORKSPACE);
+	}
+
 	private async pickSkill(): Promise<void> {
 		const root = this.root;
 		const thread = this.current;
-		const active = () => root === this.root && thread === this.current && this.trust.isWorkspaceTrusted() && !this.activeTask;
+		const active = () => root === this.root && thread === this.current && this.trust.isWorkspaceTrusted() && !this.activeTask && !this.applying;
 		if (!active()) { return; }
 		const key = 'codenith.skills.v1.' + root;
 		const saved = this.storage.get(key, StorageScope.WORKSPACE, '[]');
@@ -920,9 +925,27 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 		}
 		choices.push({ label: t("Create Skill"), action: 'new' }, { label: t("Install Plugin from Project"), action: 'install' });
+		choices.push({ label: t("Before Apply Hook"), description: this.applyHook ?? t("Off"), action: 'hook' });
 		if (library.length) { choices.push({ label: t("Manage Skills and Plugins"), action: 'manage' }); }
 		const choice = await this.quick.pick(choices, { title: t("Skills and Plugins"), matchOnDescription: true });
 		if (!choice || !active()) { return; }
+		if (choice.action === 'hook') {
+			const setting = 'codenith.beforeApply.' + root;
+			const before = this.applyHook;
+			const options = [
+				{ label: t("Off"), description: t("Apply without a project check"), command: undefined },
+				...checks.map(command => ({ label: command, description: checkImage(command), command }))
+			];
+			const picked = await this.quick.pick(options, {
+				title: t("Before Apply Hook · {0}", root),
+				placeHolder: t("Require a passing offline Docker check for each file. You approve each run.")
+			});
+			if (!picked || !active() || this.applyHook !== before) { return; }
+			if (picked.command) { this.storage.store(setting, picked.command, StorageScope.WORKSPACE, StorageTarget.MACHINE); }
+			else { this.storage.remove(setting, StorageScope.WORKSPACE); }
+			this.warn(t("Before Apply Hook · {0}", picked.command ?? t("Off")));
+			return;
+		}
 		if (choice.command) {
 			const current = () => active() && saved === this.storage.get(key, StorageScope.WORKSPACE, '[]');
 			if (this.extra.size >= 8) { this.warn(t("Choose up to eight files")); return; }
@@ -1463,7 +1486,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		});
 	}
 
-	private async runCheck(requested?: string, isolated = false): Promise<void> {
+	private async runCheck(requested?: string, isolated = false, hook?: Edit): Promise<CheckResult | undefined> {
 		this.checkWorkspace();
 		const root = this.root;
 		const mode = this.mode;
@@ -1472,7 +1495,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const proposals = pending().map(edit => ({ edit, version: this.proposal(edit).version }));
 		const validate = () => {
 			this.checkWorkspace();
-			if (root !== this.root || session !== this.current || this.activeTask || this.applying || mode !== this.mode || !canRunChecks(mode)) {
+			if (root !== this.root || session !== this.current || this.activeTask || (this.applying && !hook) || mode !== this.mode || !canRunChecks(mode)) {
 				throw Error(t("Choose Agent or Debug and finish the current task before running a check."));
 			}
 			const edits = pending();
@@ -1489,11 +1512,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			(await this.quick.pick(checks.map(label => ({ label })), { title: t("Run Project Check"), placeHolder: root }))?.label;
 		if (!command) { return; }
 		validate();
-		const trial = isolated ? proposals.map(({ edit }) => ({ ...edit, after: this.proposal(edit).candidate() })).filter(edit => edit.after !== edit.before) : undefined;
+		const trial = hook ? [hook] : isolated ? proposals.map(({ edit }) => ({ ...edit, after: this.proposal(edit).candidate() })).filter(edit => edit.after !== edit.before) : undefined;
 		const approval = await this.dialogs.confirm(isolated ? {
-			message: t("Run {0} in Docker?", command),
+			message: hook ? t("Run {0} and apply {1} only if it passes?", command, hook.path) : t("Run {0} in Docker?", command),
 			detail: t("Project: {0}\nImage: {1}\nSelected proposals: {2}\n\nRuns a temporary copy of eligible text files offline for up to two minutes. The image must already be installed.", root, checkImage(command), trial?.map(edit => edit.path).join(', ') || '0'),
-			primaryButton: t("Run Isolated")
+			primaryButton: hook ? t("Check and Apply") : t("Run Isolated")
 		} : {
 			message: t("Run {0}?", command),
 			detail: t("Folder: {0}\n\nProject scripts run as your user and can change files or access the network. Output stays local unless you share it. Timeout: 2 minutes.", root),
@@ -1513,13 +1536,15 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		try {
 			const result = await this.channel.call<CheckResult>('verify', { root, command, progressId, trial }, controller.token);
 			turn.check = result;
-			turn.answer = result.trial
+			turn.answer = hook && result.exitCode === 0 ? t("Before Apply Hook passed. Rechecking the file.") : result.trial
 				? (result.exitCode === 0 ? t("Proposed changes passed in Docker. Review before applying.") : t("Proposed changes failed in Docker. Workspace unchanged."))
 				: result.exitCode === 0 ? t("Check passed") : t("Check failed");
 			turn.steps = [];
+			return controller.token.isCancellationRequested ? undefined : result;
 		} catch (error) {
 			turn.steps = [];
 			turn.answer = controller.token.isCancellationRequested ? t("Check stopped.") : t("Check failed. {0}", error.message);
+			return undefined;
 		} finally {
 			progress.dispose();
 			turn.draft = undefined;
@@ -1655,15 +1680,25 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private async apply(edit: Edit, after: string): Promise<void> {
 		const root = this.root;
 		const session = this.current;
-		const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: edit.path });
-		if (text !== edit.before && session === this.current && this.trust.isWorkspaceTrusted()) {
-			this.recovered.set(edit, 'changed');
-			this.publish();
-			throw Error(t("This file changed. Resolve the proposal before applying."));
+		const setting = this.applyHook;
+		const read = async () => {
+			const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: edit.path });
+			if (text !== edit.before && session === this.current && this.trust.isWorkspaceTrusted()) {
+				this.recovered.set(edit, 'changed');
+				this.publish();
+				throw Error(t("This file changed. Resolve the proposal before applying."));
+			}
+			if (setting !== this.applyHook || edit.state !== 'pending' || text !== edit.before || session !== this.current || this.mode !== 'agent' || this.root !== root || !this.trust.isWorkspaceTrusted()) {
+				throw Error(t("The file or project changed. Reject this suggestion and try again."));
+			}
+			return { path, text };
+		};
+		if (setting !== undefined) {
+			await read();
+			const passed = await runApplyHook(setting, edit, after, (command, trial) => this.runCheck(command, true, trial));
+			if (!passed) { this.warn(t("Before Apply Hook did not pass. The proposal is still pending.")); return; }
 		}
-		if (text !== edit.before || session !== this.current || this.mode !== 'agent' || this.root !== root || !this.trust.isWorkspaceTrusted()) {
-			throw Error(t("The file or project changed. Reject this suggestion and try again."));
-		}
+		const { path, text } = await read();
 		const uri = URI.file(path);
 		const options = { label: t("Codenith edit · {0}", edit.path) };
 		if (text === null) {

@@ -424,6 +424,15 @@ const labels = new Map<string, string>([
 	["Merged proposal ready. Review and apply it separately.", localize('codenith.415', "Merged proposal ready. Review and apply it separately.")],
 	["This file changed. Resolve the proposal before applying.", localize('codenith.416', "This file changed. Resolve the proposal before applying.")],
 	["Resolve", localize('codenith.417', "Resolve")],
+	["Before Apply Hook", localize('codenith.418', "Before Apply Hook")],
+	["Off", localize('codenith.419', "Off")],
+	["Apply without a project check", localize('codenith.420', "Apply without a project check")],
+	["Before Apply Hook · {0}", localize('codenith.421', "Before Apply Hook · {0}")],
+	["Require a passing offline Docker check for each file. You approve each run.", localize('codenith.422', "Require a passing offline Docker check for each file. You approve each run.")],
+	["Run {0} and apply {1} only if it passes?", localize('codenith.423', "Run {0} and apply {1} only if it passes?")],
+	["Check and Apply", localize('codenith.424', "Check and Apply")],
+	["Before Apply Hook passed. Rechecking the file.", localize('codenith.425', "Before Apply Hook passed. Rechecking the file.")],
+	["Before Apply Hook did not pass. The proposal is still pending.", localize('codenith.426', "Before Apply Hook did not pass. The proposal is still pending.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {
