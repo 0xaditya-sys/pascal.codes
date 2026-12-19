@@ -26,7 +26,7 @@ import { ITextModelService } from '../../../../editor/common/services/resolverSe
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
-import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn, validRequestLimit } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
@@ -74,6 +74,7 @@ const scheme = 'codenith-review';
 const threadKey = 'codenith.threads.v2';
 const historyKey = 'codenith.sessions.v3';
 const autoKey = 'codenith.inlineAutomatic';
+const limitKey = 'codenith.modelRequestLimit';
 const modelKey = 'codenith.model';
 const local = (): Model => ({ provider: 'local', name: t("Local Tools") });
 interface LiveTool extends AgentTool {
@@ -162,6 +163,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private controller?: CancellationTokenSource;
 	private activeAgentId: string | undefined;
 	private model: Model;
+	private maxCalls = 12;
 	private root: string;
 	private selection?: { path: string; text: string; document: ITextModel; version: number };
 	private mode: AgentMode = 'agent';
@@ -209,6 +211,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				for (const edit of turn.edits) { this.recovered.set(edit, 'checking'); }
 			}
 		}
+		const limit = storage.getNumber(limitKey, StorageScope.WORKSPACE, 12);
+		if (validRequestLimit(limit)) { this.maxCalls = limit; }
 		this.model = storage.getObject<Model>(modelKey, StorageScope.PROFILE, local());
 		this.automatic = storage.get(autoKey, StorageScope.WORKSPACE) === JSON.stringify(this.model);
 		this._register(this.textModels.registerTextModelContentProvider(scheme, {
@@ -460,7 +464,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				busy: thread === this.running || this.delegates.has(thread)
 			})) }));
 		const turns = this.trust.isWorkspaceTrusted() && this.current ? this.current.turns.map(turn => ({
-			expired: turn.expired, prompt: turn.prompt, steps: turn.steps, answer: turn.answer, draft: turn.draft, index: turn.index,
+			usage: turn.usage && t("Model requests · {0}/{1}", turn.usage.used, turn.usage.limit), expired: turn.expired, prompt: turn.prompt, steps: turn.steps, answer: turn.answer, draft: turn.draft, index: turn.index,
 			sources: turn.sources, context: turn.context, contextSize: turn.contextSize, mode: turn.mode, check: turn.check, recommendation: turn.recommendation,
 			edits: turn.edits.map(edit => {
 				const recovery = this.recovered.get(edit);
@@ -764,10 +768,23 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				description: this.storage.get('codenith.lastModel.' + provider.id, StorageScope.PROFILE) ??
 					(provider.secret ? t("Use an API key") : t("Local server on port 11434"))
 			})),
+			{ label: t("Model Request Limit"), description: t("{0} per task", this.maxCalls), id: 'limit' },
 			{ label: t("Remove Provider Key"), description: '', id: 'forget' }
 		];
 		const picked = await this.quick.pick(choices, { title: t("Codenith Provider") });
 		if (!picked || this.running || this.delegates.size) { return; }
+		if (picked.id === 'limit') {
+			const input = await this.quick.input({
+				title: t("Model Request Limit"), value: String(this.maxCalls),
+				prompt: t("1–12 chat requests per task or worker. Each worker gets its own allowance."),
+				validateInput: async value => validRequestLimit(Number(value)) ? undefined : t("Choose a request limit from 1 to 12.")
+			});
+			if (!validRequestLimit(Number(input)) || this.running || this.delegates.size) { return; }
+			this.maxCalls = Number(input);
+			this.storage.store(limitKey, this.maxCalls, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			this.publish();
+			return;
+		}
 		if (picked.id === 'forget') {
 			const options = providers.flatMap(provider => provider.secret ? [{ label: provider.label, id: provider.id, secret: provider.secret }] : []);
 			const remove = await this.quick.pick(options, { title: t("Remove Provider Key") });
@@ -1017,7 +1034,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const permission = researchOnly ? t("Research only") : t("Research and proposed edits");
 		const decision = await this.dialogs.confirm({
 			message: t("Plan and start up to three agents?"),
-			detail: t("{0}\n\nFolder: {1}\nModel: {2}\nFiles: {3}\nAccess: {4}\n\nThe planner gets your goal and attached file names. Workers can read eligible saved Git files. Planning and worker requests may incur separate charges. Review changes before applying them.", goal, root, model.name, attachments.join(', ') || '0', permission) + (skill ? '\n' + t("Worker skill · {0}", skill.name) : ''),
+			detail: t("{0}\n\nFolder: {1}\nModel: {2}\nFiles: {3}\nAccess: {4}\n\nThe planner gets your goal and attached file names. Workers can read eligible saved Git files. Planning and worker requests may incur separate charges. Review changes before applying them.", goal, root, model.name, attachments.join(', ') || '0', permission) + (model.provider === 'local' ? '' : '\n' + t("Up to {0} model requests including planning.", this.maxCalls * 3 + 1)) + (skill ? '\n' + t("Worker skill · {0}", skill.name) : ''),
 			primaryButton: t("Auto Delegate")
 		});
 		if (!decision.confirmed || !available()) { return; }
@@ -1062,7 +1079,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		if (!available()) { this.warn(t("Finish an active task or switch to Agent first.")); return; }
 		const decision = await this.dialogs.confirm({
 			message: t("Start {0} delegated tasks?", assignments.length),
-			detail: t("Folder: {0}\nModel: {1}\nFiles: {2}\n\nEach agent reads its own temporary copy of eligible saved Git files. The parent chat and other context stay out of these requests. Each task may incur separate model charges.", root, model.name, attachments.join(', ') || '0') + (this.skill ? '\n' + t("Worker skill · {0}", this.skill.name) : ''),
+			detail: t("Folder: {0}\nModel: {1}\nFiles: {2}\n\nEach agent reads its own temporary copy of eligible saved Git files. The parent chat and other context stay out of these requests. Each task may incur separate model charges.", root, model.name, attachments.join(', ') || '0') + (model.provider === 'local' ? '' : '\n' + t("Up to {0} model requests across all workers.", this.maxCalls * assignments.length)) + (this.skill ? '\n' + t("Worker skill · {0}", this.skill.name) : ''),
 			primaryButton: t("Start Agents")
 		});
 		if (!decision.confirmed || !available()) { return; }
@@ -1102,6 +1119,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const requestId = session.id;
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
+			if (update.usage) { turn.usage = update.usage; this.publish(); return; }
 			turn.draft = update.draft;
 			if (update.step) { turn.steps.push(update.step); this.publish(); }
 			if (update.draft !== undefined && this.current === session) {
@@ -1110,7 +1128,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		});
 		try {
 			const payload: AgentRequest = {
-				requestId, skill, root: session.root, prompt: turn.prompt, attachments, history: [], selection: '',
+				requestId, skill, maxCalls: this.maxCalls, root: session.root, prompt: turn.prompt, attachments, history: [], selection: '',
 				plan: false, ask: turn.mode === 'ask', model
 			};
 			const result = await this.channel.call<Turn>('delegate', payload, controller.token);
@@ -1168,6 +1186,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
 			if (update.call) { void this.answerTool(update.call, catalog[update.call.index], session, controller); return; }
+			if (update.usage) { turn.usage = update.usage; this.publish(); return; }
 			turn.draft = update.draft;
 			if (update.step) { turn.steps.push(update.step); }
 			if (update.draft !== undefined) {
@@ -1179,7 +1198,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (snapshot && (snapshot.document.isDisposed() || snapshot.document.getVersionId() !== snapshot.version)) {
 				throw Error(t("The selected code changed. Select it again before sending."));
 			}
-			const payload: AgentRequest = { tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
+			const payload: AgentRequest = { maxCalls: this.maxCalls, tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
 			if (!controller.token.isCancellationRequested) { Object.assign(turn, result); }
 			else { turn.answer = t("Stopped. No edits applied."); }

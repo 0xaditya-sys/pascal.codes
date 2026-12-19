@@ -72,6 +72,9 @@ test('the source CLI uses project exclusions and rejects missing credentials wit
 		{ env: { ...process.env, GEMINI_API_KEY: '' } });
 	const result = JSON.parse((await cli('--json', 'Find TODOs')).stdout);
 	assert.match(result.answer, /improve/);
+	assert.deepEqual(result.usage, { used: 0, limit: 12 });
+	assert.deepEqual(JSON.parse((await cli('--json', '--max-calls', '3', 'Find TODOs')).stdout).usage, { used: 0, limit: 3 });
+	await assert.rejects(cli('--max-calls', '0', 'Find TODOs'), /whole number/);
 	assert.doesNotMatch(result.answer, /private/);
 	await assert.rejects(cli('--provider', 'gemini', '--model', 'test', 'plan'), /GEMINI_API_KEY/);
 	await assert.rejects(cli('--provider', 'unknown', 'hello'), /Unknown provider/);

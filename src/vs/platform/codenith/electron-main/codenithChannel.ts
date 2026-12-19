@@ -9,7 +9,7 @@ import { Emitter, Event } from '../../../base/common/event.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { t } from '../common/labels.js';
-import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, ToolReply, Turn } from '../common/codenith.js';
+import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, ToolReply, Turn, validRequestLimit } from '../common/codenith.js';
 import { planAssignments } from './delegation.js';
 import { inAgentWorktree } from './agentWorktree.js';
 import { namedImport } from './workspaceFiles.js';
@@ -31,6 +31,19 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		for (const browser of this.browsers.values()) { browser.dispose(); }
 		this.browsers.clear();
 		super.dispose();
+	}
+
+	/** Count every dispatched chat request, including a redirected attempt, before contacting the provider. */
+	private meter(turn: Turn, data: AgentRequest): () => void {
+		const limit = data.maxCalls ?? 12;
+		if (!validRequestLimit(limit)) { throw Error(t("Choose a request limit from 1 to 12.")); }
+		const usage = { used: 0, limit };
+		turn.usage = usage;
+		return () => {
+			if (usage.used >= limit) { throw Error(t("Model request limit reached.")); }
+			usage.used++;
+			this.progress.fire({ requestId: data.requestId, step: '', usage: { ...usage } });
+		};
 	}
 
 	private readonly pendingTools = new Map<string, { owner: string; finish: (text?: string) => void }>();
@@ -121,7 +134,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 						const progress = () => this.progress.fire({ requestId, step: turn.steps.at(-1) ?? '' });
 						const complete = model.provider === 'local' ? undefined : connect(model, signal, t, draft => {
 							this.progress.fire({ requestId, step: '', draft });
-						});
+						}, this.meter(turn, data));
 						await runTask({ root, turn, skill: data.skill, history: [], attachments, selection: '', plan: false, ask: data.ask === true, signal, progress, complete, t });
 						return turn;
 					}) as T;
@@ -134,6 +147,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				const { requestId, root, prompt, history, plan, model, selection, attachments } = data;
 				const turn: Turn = { prompt, steps: [], answer: '', edits: [] };
 				const progress = () => this.progress.fire({ requestId, step: turn.steps[turn.steps.length - 1] });
+				const charge = model.provider === 'local' ? undefined : this.meter(turn, data);
 				let redirects = 0;
 				// Redirect only an active provider request. Preserve prior evidence and the turn's permissions.
 				const complete: Completion | undefined = model.provider === 'local' ? undefined : async messages => {
@@ -152,7 +166,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 						try {
 							const response = await connect(model, active, t, draft => {
 								if (!active.aborted) { this.progress.fire({ requestId, step: '', draft }); }
-							})(messages);
+							}, charge)(messages);
 							if (!guidance) { return response; }
 						} catch (error) {
 							if (!guidance || signal.aborted) { throw error; }

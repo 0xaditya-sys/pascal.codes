@@ -47,7 +47,13 @@ export interface IndexHealth {
 	limited: boolean;
 	dense: boolean;
 }
+export interface RequestUsage { used: number; limit: number }
+export function validRequestLimit(value: number): boolean {
+	return Number.isInteger(value) && value >= 1 && value <= 12;
+}
+
 export interface Turn {
+	usage?: RequestUsage;
 	expired?: boolean;
 	sources?: Reference[];
 	context?: string[];
@@ -77,6 +83,7 @@ export interface AgentTool { server: string; name: string; description: string; 
 export interface ToolCall { id: string; index: number; input: string }
 export interface ToolReply { replyId: string; text?: string }
 export interface AgentRequest {
+	maxCalls?: number;
 	tools?: AgentTool[];
 	skill?: { name: string; instructions: string };
 	context?: ContextItem[];
@@ -95,6 +102,7 @@ export interface AgentRequest {
 }
 
 export interface AgentProgress {
+	usage?: RequestUsage;
 	call?: ToolCall;
 	requestId: string;
 	step: string;

@@ -416,6 +416,7 @@
 			if (turn.mode && turn.mode !== 'agent') { section.append(node('div', 'mode-caption', label(modes[turn.mode]))); }
 			for (const step of turn.steps) { section.append(node('div', 'step', step)); }
 			if (turn.draft) { section.append(node('pre', 'draft', turn.draft)); }
+			if (turn.usage) { section.append(node('div', 'index-health usage', turn.usage)); }
 			if (turn.index) {
 				const i = turn.index;
 				const stats = [label('health') + ' · ' + label(i.dense ? 'dense' : 'offline'), i.files + ' ' + label('fileCount'), i.symbols + ' ' + label('symbols'), i.refreshed + ' ' + label('updated'), i.skipped + ' ' + label('skipped')];

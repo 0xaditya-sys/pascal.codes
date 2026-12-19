@@ -10,6 +10,14 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
 - **OpenAI**, **Anthropic Claude** and **Google Gemini** use separate keys from the workbench secret store. Select a provider, enter an available model ID and paste that provider's key. The suggested ID is editable. Usage may incur charges. **Remove Provider Key** lets you delete one key. Removing the active key selects Local Tools.
 
+### Model request limits in 0.7.0 Preview 4
+
+Choose **Model Settings → Model Request Limit** to set a workspace allowance of 1–12 chat requests per task. The default is 12. Each dispatched request counts, including a redirected attempt. The thread shows the count and keeps it on reopen. Proposals remain reviewable when the allowance runs out. The agent skips tool calls that would require another model request after reaching the limit.
+
+Each parallel worker has its own allowance. Automatic delegation can use one additional request to plan the batch. The confirmation shows the maximum before any work begins. Tab completions and embedding requests are separate. Request counts do not measure tokens or guarantee a spending limit.
+
+For a compiled source checkout, try `node scripts/codenith-ai.mjs --max-calls 3 --json "Find TODOs"`. The read-only CLI reports `usage.used` and `usage.limit`. Local Tools needs zero chat requests.
+
 ### MCP tools in 0.7.0 Preview 3
 
 In a trusted local folder, open **Agent → MCP**. Choose **Add MCP Server** to configure a server or **Manage MCP Servers** to start one you trust. Reopen **MCP** to see tools on connected servers. Select a tool and enter its JSON arguments. Use `{}` for a tool with no inputs.

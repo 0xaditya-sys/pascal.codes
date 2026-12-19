@@ -348,6 +348,15 @@ const labels = new Map<string, string>([
 	["Agent prompts may share up to 20 live tool names, descriptions and schemas with {0}. Each call and each result still require approval. Skills can restrict the tool list.", localize('codenith.339', "Agent prompts may share up to 20 live tool names, descriptions and schemas with {0}. Each call and each result still require approval. Skills can restrict the tool list.")],
 	["Worker skill · {0}", localize('codenith.340', "Worker skill · {0}")],
 	["Shortcuts", localize('codenith.341', "Shortcuts")],
+	["Model request limit reached.", localize('codenith.342', "Model request limit reached.")],
+	["Model request limit reached. Send a new prompt to continue.", localize('codenith.343', "Model request limit reached. Send a new prompt to continue.")],
+	["Choose a request limit from 1 to 12.", localize('codenith.344', "Choose a request limit from 1 to 12.")],
+	["Model requests · {0}/{1}", localize('codenith.345', "Model requests · {0}/{1}")],
+	["Model Request Limit", localize('codenith.346', "Model Request Limit")],
+	["{0} per task", localize('codenith.347', "{0} per task")],
+	["1–12 chat requests per task or worker. Each worker gets its own allowance.", localize('codenith.348', "1–12 chat requests per task or worker. Each worker gets its own allowance.")],
+	["Up to {0} model requests including planning.", localize('codenith.349', "Up to {0} model requests including planning.")],
+	["Up to {0} model requests across all workers.", localize('codenith.350', "Up to {0} model requests across all workers.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {
