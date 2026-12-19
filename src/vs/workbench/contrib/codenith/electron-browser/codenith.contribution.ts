@@ -43,6 +43,9 @@ import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keyb
 import { IMarkerService, MarkerSeverity } from '../../../../platform/markers/common/markers.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
+import { reviewTool, toolArguments } from '../../../../platform/codenith/common/toolContext.js';
+import { McpCommandIds } from '../../mcp/common/mcpCommandIds.js';
+import { IMcpServer, IMcpService, IMcpTool, McpConnectionState, McpServerCacheState } from '../../mcp/common/mcpTypes.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { ISecretStorageService } from '../../../../platform/secrets/common/secrets.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -136,6 +139,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly channel: IChannel;
 	private readonly surfaces = new Set<IWebviewElement>();
 	private readonly extra = new Map<string, ContextItem>();
+	private toolRequest?: CancellationTokenSource;
 	private readonly proposals = new WeakMap<Edit, EditReview>();
 	private readonly recovered = new WeakMap<Edit, 'checking' | 'changed' | 'unavailable' | 'ready'>();
 	private lastReviewed: Edit | undefined;
@@ -181,6 +185,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@IMarkerService private readonly markers: IMarkerService,
 		@INotificationService private readonly notifications: INotificationService,
 		@ICommandService private readonly commands: ICommandService,
+		@IMcpService private readonly mcp: IMcpService,
 		@ILanguageFeaturesService languages: ILanguageFeaturesService
 	) {
 		super();
@@ -208,6 +213,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 		}));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
+			this.toolRequest?.cancel();
 			if (this.running && !this.roots.some(folder => folder.uri.fsPath === this.running?.root)) { this.controller?.cancel(); }
 			for (const [session, controller] of this.delegates) {
 				if (!this.roots.some(folder => folder.uri.fsPath === session.root)) { controller.cancel(); }
@@ -221,6 +227,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
 			if (!trusted) {
+				this.toolRequest?.cancel();
 				for (const controller of this.delegates.values()) { controller.cancel(); }
 				this.closePreview();
 				this.controller?.cancel();
@@ -302,6 +309,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.closePreview();
 			for (const controller of this.delegates.values()) { controller.cancel(); }
 			this.switcher.remove();
+			this.toolRequest?.cancel();
 			this.overlay.remove();
 		}));
 		resize();
@@ -390,6 +398,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private select(thread?: Session): void {
+		this.toolRequest?.cancel();
 		this.closePreview();
 		this.current = thread;
 		if (thread) { this.root = thread.root; }
@@ -456,6 +465,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			slots: 3 - this.delegates.size,
 			offline: this.model.provider === 'local',
+			toolRunning: !!this.toolRequest,
 			workers: [...this.delegates.keys()].filter(session => session.root === this.root).map(session => ({
 				id: session.id, title: session.title, step: session.turns[0].steps.at(-1)
 			})),
@@ -477,6 +487,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		switch (request?.type) {
 			case 'mode':
 				if (!this.activeTask && (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask' || request.mode === 'debug')) {
+					this.toolRequest?.cancel();
 					this.mode = request.mode;
 					this.saveHistory();
 					this.publish();
@@ -541,6 +552,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.checkWorkspace();
 		switch (request.type) {
 			case 'delegate': await this.delegate(request); return;
+			case 'mcp': await this.pickTool(); return;
+			case 'cancelTool': this.toolRequest?.cancel(); return;
 			case 'autoDelegate': await this.autoDelegate(request); return;
 			case 'returnResult': {
 				const child = this.current;
@@ -777,6 +790,69 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.automatic = false;
 		this.storage.remove(autoKey, StorageScope.WORKSPACE);
 		this.publish();
+	}
+
+	/** Use only live tools from the workbench registry. No tool call originates in a model response. */
+	private async pickTool(): Promise<void> {
+		const root = this.root;
+		const thread = this.current;
+		const model = this.model;
+		const available = () => this.trust.isWorkspaceTrusted() && root === this.root && thread === this.current &&
+			model === this.model && !this.activeTask && !this.applying && this.mode === 'agent';
+		if (this.toolRequest || !available()) { return; }
+		const source = this.toolRequest = new CancellationTokenSource();
+		this.publish();
+		try {
+			const live = (server: IMcpServer) => server.connectionState.get().state === McpConnectionState.Kind.Running &&
+				server.cacheState.get() === McpServerCacheState.Live;
+			const choices: { label: string; description?: string; server?: IMcpServer; tool?: IMcpTool; command?: McpCommandIds }[] = [];
+			for (const server of this.mcp.servers.get()) {
+				if (!live(server)) { continue; }
+				for (const tool of server.tools.get()) {
+					choices.push({ label: tool.definition.name, description: server.definition.label, server, tool });
+				}
+			}
+			choices.push({ label: t("Manage MCP Servers"), command: McpCommandIds.ListServer },
+				{ label: t("Add MCP Server"), command: McpCommandIds.AddConfiguration });
+			const choice = await this.quick.pick(choices, {
+				title: t("MCP Tools"), placeHolder: choices.length > 2 ? t("Choose a tool from a running server") : t("Start a server to see its tools here")
+			}, source.token);
+			if (!choice || source.token.isCancellationRequested || !available()) { return; }
+			if (choice.command) { await this.commands.executeCommand(choice.command); return; }
+			const { server, tool } = choice;
+			if (!server || !tool) { return; }
+			if (this.extra.size >= 8) { this.warn(t("Choose up to eight files")); return; }
+			const connection = server.connection.get();
+			const current = () => available() && this.mcp.servers.get().includes(server) && live(server) &&
+				!!connection && server.connection.get() === connection && server.tools.get().includes(tool) && this.extra.size < 8;
+			const name = t("MCP · {0} · {1}", server.definition.label, tool.definition.name);
+			const input = await this.quick.input({
+				title: name, value: '{}', prompt: t("JSON arguments · {0}", JSON.stringify(tool.definition.inputSchema).slice(0, 600)),
+				validateInput: async value => toolArguments(value) ? undefined : t("Enter a JSON object of up to 4,000 characters.")
+			}, source.token);
+			if (input === undefined) { return; }
+			const result = await reviewTool(input, {
+				name, current,
+				confirmCall: async args => (await this.dialogs.confirm({
+					message: t("Run {0}?", name),
+					detail: t("Source: {0}\nServer: {1}\nTool: {2}\nArguments: {3}\n\nThis sends the arguments to the server. The tool may change files or external services.", server.collection.label, server.definition.label, tool.definition.name, args),
+					primaryButton: t("Run Tool")
+				})).confirmed,
+				invoke: (args, token) => tool.call(args, undefined, token),
+				confirmAttachment: async text => (await this.dialogs.confirm({
+					message: t("Attach this result to the composer?"),
+					detail: t("Review the first 4,000 characters of tool text. Sending the prompt can share it with your selected model.\n\n{0}", text),
+					primaryButton: t("Attach Result")
+				})).confirmed
+			}, source.token);
+			if (result && current()) { this.extra.set(name, result); }
+		} catch (error) {
+			if (!source.token.isCancellationRequested) { this.warn(t("MCP request failed. {0}", error.message)); }
+		} finally {
+			this.toolRequest = undefined;
+			source.dispose();
+			this.publish();
+		}
 	}
 
 	/** One approved batch owns the foreground request until all workers have reported back. */
@@ -1143,6 +1219,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private begin(session: Session, turn: Turn): CancellationTokenSource {
+		this.toolRequest?.cancel();
 		const controller = this.controller = new CancellationTokenSource();
 		this.current = this.running = session;
 		session.turns.push(turn);

@@ -10,6 +10,12 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
 - **OpenAI**, **Anthropic Claude** and **Google Gemini** use separate keys from the workbench secret store. Select a provider, enter an available model ID and paste that provider's key. The suggested ID is editable. Usage may incur charges. **Remove Provider Key** lets you delete one key. Removing the active key selects Local Tools.
 
+### MCP tools in 0.7.0 Preview 3
+
+In a trusted local folder, open **Agent → MCP**. Choose **Add MCP Server** to configure a server or **Manage MCP Servers** to start one you trust. Reopen **MCP** to see tools on connected servers. Select a tool and enter its JSON arguments. Use `{}` for a tool with no inputs.
+
+Check the server, tool and arguments before choosing **Run Tool**. Tools run with the server’s permissions and can affect external systems. Cancel requests with the stop button. Cancellation cannot reverse earlier effects. Review up to 4,000 characters of text, then choose **Attach Result** to add that text to the composer. Remove the chip to discard it. Sending the next prompt may share it with your selected model within the context budget. Binary blocks are skipped. Agents cannot initiate MCP calls on their own.
+
 ### Parallel agents in 0.7.0 Preview 2
 
 Open a trusted local Git repository at its root, with Git installed and at least one commit. In **Agent**, attach any relevant tracked files with **@**, then open **Parallel**. Enter one to three tasks and choose **Research** for read-only answers or **Implement** for proposed edits. With Local Tools, try `Find TODOs` alongside `replace "draft" with "ready"` on an attached file.

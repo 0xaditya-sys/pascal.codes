@@ -292,6 +292,22 @@ const labels = new Map<string, string>([
 	["Describe one goal for up to three agents…", localize('codenith.283', "Describe one goal for up to three agents…")],
 	["Local Tools splits commands on new lines or semicolons. Try Explore project and Find TODOs on separate lines.", localize('codenith.284', "Local Tools splits commands on new lines or semicolons. Try Explore project and Find TODOs on separate lines.")],
 	["Plan and Start", localize('codenith.285', "Plan and Start")],
+	["Enter a JSON object of up to 4,000 characters.", localize('codenith.286', "Enter a JSON object of up to 4,000 characters.")],
+	["The MCP tool reported an error. No result was attached.", localize('codenith.287', "The MCP tool reported an error. No result was attached.")],
+	["This tool returned no text to attach.", localize('codenith.288', "This tool returned no text to attach.")],
+	["Manage MCP Servers", localize('codenith.289', "Manage MCP Servers")],
+	["Add MCP Server", localize('codenith.290', "Add MCP Server")],
+	["MCP Tools", localize('codenith.291', "MCP Tools")],
+	["Choose a tool from a running server", localize('codenith.292', "Choose a tool from a running server")],
+	["Start a server to see its tools here", localize('codenith.293', "Start a server to see its tools here")],
+	["MCP · {0} · {1}", localize('codenith.294', "MCP · {0} · {1}")],
+	["JSON arguments · {0}", localize('codenith.295', "JSON arguments · {0}")],
+	["Source: {0}\nServer: {1}\nTool: {2}\nArguments: {3}\n\nThis sends the arguments to the server. The tool may change files or external services.", localize('codenith.296', "Source: {0}\nServer: {1}\nTool: {2}\nArguments: {3}\n\nThis sends the arguments to the server. The tool may change files or external services.")],
+	["Run Tool", localize('codenith.297', "Run Tool")],
+	["Attach this result to the composer?", localize('codenith.298', "Attach this result to the composer?")],
+	["Review the first 4,000 characters of tool text. Sending the prompt can share it with your selected model.\n\n{0}", localize('codenith.299', "Review the first 4,000 characters of tool text. Sending the prompt can share it with your selected model.\n\n{0}")],
+	["Attach Result", localize('codenith.300', "Attach Result")],
+	["MCP request failed. {0}", localize('codenith.301', "MCP request failed. {0}")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

@@ -33,7 +33,7 @@ export interface CheckResult {
 
 export interface Reference { path: string; line: number }
 export interface ContextItem {
-	kind: 'folder' | 'docs' | 'git' | 'problems' | 'image' | 'thread';
+	kind: 'folder' | 'docs' | 'git' | 'problems' | 'image' | 'thread' | 'mcp';
 	name: string;
 	path?: string;
 	text?: string;

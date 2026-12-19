@@ -246,6 +246,8 @@
 	}
 
 	const assignments = $('assignments');
+	const toolLabel = $('mcp').title;
+	$('mcp').onclick = () => send(state.toolRunning ? 'cancelTool' : 'mcp');
 	const goal = $('goal');
 	function chooseAssignmentMode(auto) {
 		$('manualMode').setAttribute('aria-pressed', String(!auto));
@@ -356,6 +358,11 @@
 		}
 		if (changed || !next.trusted) { hideAssignments(true); }
 		state = next;
+		$('mcp').hidden = state.mode !== 'agent';
+		$('mcp').disabled = !state.toolRunning && (!state.trusted || !state.root || state.busy);
+		$('mcp').textContent = state.toolRunning ? label('stop') : 'MCP';
+		$('mcp').title = state.toolRunning ? label('stop') : toolLabel;
+		$('mcp').setAttribute('aria-label', $('mcp').title);
 		renderWorkers();
 		$('mode').disabled = state.busy;
 		$('mode').dataset.mode = state.mode;
