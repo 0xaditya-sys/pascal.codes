@@ -8,7 +8,24 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 
 - **Local Tools** works offline without a model. Try `Explore project`, `Find TODOs`, or `Find Button`. Attach files with **+** and ask for a literal replacement such as `replace "draft" with "ready"`.
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
-- **OpenAI** uses your own API key and model ID. Usage may incur charges. The key is stored using the workbench secret store. Use **Remove OpenAI Key** to delete it.
+- **OpenAI**, **Anthropic Claude** and **Google Gemini** use separate keys from the workbench secret store. Select a provider, enter an available model ID and paste that provider's key. The suggested ID is editable. Usage may incur charges. **Remove Provider Key** lets you delete one key. Removing the active key selects Local Tools.
+
+### Switching models in 0.7.0 Preview 1
+
+Select a provider from the composer between requests. The thread stays open. Your next request sends recent conversation and relevant project context to the newly selected provider. Start a new thread if you want to keep the previous conversation separate. Codenith remembers the last model ID per provider and disables automatic Tab suggestions when you switch. There is no automatic fallback to another provider. Chat, edits and Tab use the selected provider.
+
+Claude and Gemini use the providers’ Chat Completions compatibility endpoints. Model support for streaming, structured responses and images varies. Test with a small, non-sensitive project first.
+
+### Read-only CLI from a source build
+
+Once the desktop sources are compiled into `out`, run these commands in the checkout. The CLI uses Local Tools by default and shares the desktop project filters. It can answer questions or draft plans. It cannot apply changes, execute checks or access keys saved by the desktop app.
+
+```sh
+node scripts/codenith-ai.mjs --root ./my-project --json "Find TODOs"
+node scripts/codenith-ai.mjs --root ./my-project --provider ollama --model qwen2.5-coder:7b --plan "Plan the refactor"
+```
+
+For cloud requests, provide the correct environment variable to the CLI process. The identifiers are `openai` with `OPENAI_API_KEY`, `gemini` with `GEMINI_API_KEY`, and `anthropic` with `ANTHROPIC_API_KEY`. Select the provider and model explicitly. Avoid placing secrets in command arguments.
 
 ### Review a change
 

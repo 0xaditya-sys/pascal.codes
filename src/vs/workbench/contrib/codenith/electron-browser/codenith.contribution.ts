@@ -28,6 +28,7 @@ import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
 import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
+import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
 import { loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
@@ -66,7 +67,6 @@ const assistantId = 'workbench.view.codenith';
 const agentId = 'workbench.contrib.codenith';
 const modeKey = 'codenith.lastMode';
 const scheme = 'codenith-review';
-const keyId = 'codenith.openai';
 const threadKey = 'codenith.threads.v2';
 const historyKey = 'codenith.sessions.v3';
 const autoKey = 'codenith.inlineAutomatic';
@@ -684,33 +684,48 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private async configure(): Promise<void> {
+		if (this.running) { this.warn(t("Wait for the current request or stop it first.")); return; }
 		const choices = [
-			{ label: t("Local Tools"), description: t("Offline commands, no AI"), provider: 'local' },
-			{ label: 'OpenAI', description: t("Use an API key"), provider: 'openai' },
-			{ label: 'Ollama', description: t("Local server on port 11434"), provider: 'ollama' },
-			{ label: t("Remove OpenAI Key"), description: '', provider: 'forget' }
-		] as const;
-		const picked = await this.quick.pick([...choices], { title: t("Codenith Provider") });
-		if (!picked) { return; }
-		const provider = picked.provider;
-		if (provider === 'forget') { await this.secrets.delete(keyId); }
-		if (provider === 'local' || provider === 'forget') { this.model = local(); }
-		else {
+			{ label: t("Local Tools"), description: t("Offline commands, no AI"), id: 'local' },
+			...providers.map(provider => ({
+				label: provider.label, id: provider.id,
+				description: this.storage.get('codenith.lastModel.' + provider.id, StorageScope.PROFILE) ??
+					(provider.secret ? t("Use an API key") : t("Local server on port 11434"))
+			})),
+			{ label: t("Remove Provider Key"), description: '', id: 'forget' }
+		];
+		const picked = await this.quick.pick(choices, { title: t("Codenith Provider") });
+		if (!picked || this.running) { return; }
+		if (picked.id === 'forget') {
+			const options = providers.flatMap(provider => provider.secret ? [{ label: provider.label, id: provider.id, secret: provider.secret }] : []);
+			const remove = await this.quick.pick(options, { title: t("Remove Provider Key") });
+			if (!remove || this.running) { return; }
+			await this.secrets.delete(remove.secret);
+			if (this.model.provider !== remove.id) { return; }
+			this.model = local();
+		} else if (picked.id === 'local') {
+			this.model = local();
+		} else {
+			const provider = providers.find(item => item.id === picked.id);
+			if (!provider) { return; }
+			const last = 'codenith.lastModel.' + provider.id;
 			const name = (await this.quick.input({
-				title: t("Model ID"), value: provider === this.model.provider ? this.model.name : provider === 'openai' ? 'gpt-5-mini' : 'qwen2.5-coder:7b',
-				prompt: provider === 'openai' ? t("OpenAI receives prompts, file names, relevant code excerpts and attachments. API charges may apply.") : t("Enter a JSON-capable, installed Ollama model.")
+				title: t("Model ID"),
+				value: provider.id === this.model.provider ? this.model.name : this.storage.get(last, StorageScope.PROFILE, provider.example),
+				prompt: provider.secret ? t("{0} receives prompts, recent conversation, file names, relevant code and attachments. API charges may apply.", provider.label) : t("Enter a JSON-capable, installed Ollama model.")
 			}))?.trim();
-			if (!name) { return; }
-			if (provider === 'openai') {
-				const saved = await this.secrets.get(keyId);
+			if (!name || this.running) { return; }
+			if (provider.secret) {
+				const saved = await this.secrets.get(provider.secret);
 				const key = await this.quick.input({
-					password: true, title: t("OpenAI API Key"),
+					password: true, title: t("{0} API Key", provider.label),
 					prompt: saved ? t("Leave blank to keep the saved key.") : t("Stored with the editor’s SecretStorage service.")
 				});
-				if (key === undefined || (!key.trim() && !saved)) { return; }
-				if (key.trim()) { await this.secrets.set(keyId, key.trim()); }
+				if (key === undefined || (!key.trim() && !saved) || this.running) { return; }
+				if (key.trim()) { await this.secrets.set(provider.secret, key.trim()); }
 			}
-			this.model = { provider, name };
+			this.model = { provider: provider.id, name };
+			this.storage.store(last, name, StorageScope.PROFILE, StorageTarget.MACHINE);
 		}
 		this.completion?.cancel();
 		this.storage.store(modelKey, this.model, StorageScope.PROFILE, StorageTarget.MACHINE);
@@ -721,7 +736,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 
 	private async credentials(): Promise<Model> {
 		const model = this.model;
-		return { ...model, key: model.provider === 'openai' ? await this.secrets.get(keyId) : undefined };
+		return withCredentials(model, key => this.secrets.get(key));
 	}
 
 	private async send(prompt: string, check?: CheckResult, editOffset?: number): Promise<void> {

@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { providerInfo } from '../common/providers.js';
 import { cite, collectContext } from './context.js';
 import { SemanticIndex } from './semanticIndex.js';
 import { readStream } from './stream.js';
@@ -17,18 +18,25 @@ export type Completion = (messages: Message[]) => Promise<string>;
 
 export function connect(model: Model, signal: AbortSignal, t: Translate, publish?: (text: string) => void): Completion {
 	return async messages => {
-		if (model.provider === 'local' || (model.provider === 'openai' && !model.key)) {
+		const provider = providerInfo(model.provider);
+		if (!provider || (provider.secret && !model.key?.trim())) {
 			throw Error(t("Choose a model and configure its credentials first."));
 		}
-		const cloud = model.provider === 'openai';
+		const cloud = !!provider.secret;
 		signal.throwIfAborted();
 		const payload = messages.map(({ role, content, images }) => images?.length ? {
 			role, content: [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))]
 		} : { role, content });
-		const response = await fetch((cloud ? 'https://api.openai.com' : 'http://127.0.0.1:11434') + '/v1/chat/completions', {
+		const response = await fetch(provider.url, {
 			method: 'POST', redirect: 'error',
 			headers: { 'Content-Type': 'application/json', ...(cloud ? { Authorization: 'Bearer ' + model.key } : {}) },
-			body: JSON.stringify({ model: model.name, messages: payload, stream: !!publish, response_format: { type: 'json_object' }, ...(cloud ? { store: false } : { temperature: 0 }) }),
+			body: JSON.stringify({
+				model: model.name, messages: payload, stream: !!publish,
+				// Claude's compatibility endpoint rejects json_object. The tool parser validates each response.
+				response_format: provider.id === 'anthropic' ? undefined : { type: 'json_object' },
+				store: provider.id === 'openai' ? false : undefined,
+				temperature: cloud ? undefined : 0
+			}),
 			signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])
 		});
 		if (!response.ok) { throw Error(t("Model request failed (HTTP {0}). Check your credentials and model ID.", response.status)); }
@@ -165,7 +173,7 @@ export async function runTask(task: Task): Promise<void> {
 		} else if (replacement) {
 			text = selection.replaceAll(replacement[1], () => replacement[2]);
 		} else {
-			throw Error(t('Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace "before" with "after" on attached files. Choose OpenAI or Ollama for AI coding.'));
+			throw Error(t('Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace "before" with "after" on attached files. Choose an AI provider in Model Settings for coding assistance.'));
 		}
 		if (typeof text !== 'string') { throw Error(t("The model returned no replacement.")); }
 		// Models often complete a JS statement even when its terminator is outside the range.
@@ -195,7 +203,7 @@ export async function runTask(task: Task): Promise<void> {
 			const entries = paths.filter(p => /(^|\/)(app|index|main|readme|package|cargo|pyproject)\./i.test(p));
 			turn.answer = t("Project overview · {0} indexed files", paths.length) + '\n\n' + (entries.length ? entries : paths).slice(0, 20).join('\n');
 		} else {
-			turn.answer = t('Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace "before" with "after" on attached files. Choose OpenAI or Ollama for AI coding.');
+			turn.answer = t('Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace "before" with "after" on attached files. Choose an AI provider in Model Settings for coding assistance.');
 		}
 	} else {
 		// Attachments can be selected before the project's exclusion rules change.

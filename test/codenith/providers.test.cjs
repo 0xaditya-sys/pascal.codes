@@ -1,0 +1,81 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { promisify } = require('node:util');
+const { withCredentials } = require('../../out/vs/platform/codenith/common/providers.js');
+const { CodenithChannel } = require('../../out/vs/platform/codenith/electron-main/codenithChannel.js');
+
+test('one thread can switch providers while each call resolves only its own key and uses its own URL', async ctx => {
+	const root = await mkdtemp(join(tmpdir(), 'provider test '));
+	const channel = new CodenithChannel();
+	ctx.after(async () => { channel.dispose(); await rm(root, { recursive: true, force: true }); });
+	const history = [];
+	const keys = new Map([['codenith.openai', 'first-key'], ['codenith.gemini', 'second-key'], ['codenith.anthropic', 'third-key']]);
+	const calls = [];
+	const stream = [];
+	const listener = channel.listen('desktop', 'progress', 'request')(event => { if (event.draft) { stream.push(event.draft); } });
+	ctx.after(() => listener.dispose());
+	ctx.mock.method(globalThis, 'fetch', async (url, options) => {
+		const body = JSON.parse(options.body);
+		assert.equal(options.redirect, 'error');
+		assert.equal(body.stream, true);
+		assert.equal(JSON.parse(body.messages[1].content).history.length, history.length);
+		assert.doesNotMatch(options.body, /first-key|second-key|third-key|stale-key/);
+		calls.push({ url, auth: options.headers.Authorization, format: body.response_format, store: body.store });
+		const content = JSON.stringify({ action: 'finish', message: 'Answer from ' + body.model });
+		const delta = JSON.stringify({ choices: [{ delta: { content } }] });
+		return new Response('data: ' + delta + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+	});
+	const run = async provider => {
+		const model = await withCredentials({ provider, name: provider + '-model', key: 'stale-key' }, async id => keys.get(id));
+		return channel.call('desktop', 'task', { requestId: 'request', root, model, history, prompt: 'Explain this', ask: true, plan: false, selection: '', attachments: [] });
+	};
+	for (const id of ['openai', 'gemini', 'anthropic', 'ollama']) {
+		const turn = await run(id);
+		assert.equal(turn.answer, 'Answer from ' + id + '-model');
+		history.push({ prompt: turn.prompt, answer: turn.answer });
+	}
+	assert.deepEqual(calls.map(c => [c.url, c.auth]), [
+		['https://api.openai.com/v1/chat/completions', 'Bearer first-key'],
+		['https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'Bearer second-key'],
+		['https://api.anthropic.com/v1/chat/completions', 'Bearer third-key'],
+		['http://127.0.0.1:11434/v1/chat/completions', undefined]
+	]);
+	assert.equal(calls[0].store, false);
+	assert.equal(calls[1].format.type, 'json_object');
+	assert.equal(calls[2].format, undefined);
+	assert.ok(stream.some(text => text.includes('anthropic-model')));
+	keys.delete('codenith.anthropic');
+	await assert.rejects(run('anthropic'), /credentials/);
+	await assert.rejects(run('unknown'), /credentials/);
+	await run('local');
+	assert.equal(calls.length, 4);
+});
+
+test('the source CLI uses project exclusions and rejects missing credentials without editing or running tools', async ctx => {
+	const root = await mkdtemp(join(tmpdir(), 'codenith-cli '));
+	ctx.after(() => rm(root, { recursive: true, force: true }));
+	await writeFile(join(root, 'index.js'), '// TODO: improve');
+	await writeFile(join(root, 'excluded.js'), '// TODO: private');
+	await writeFile(join(root, '.codenithignore'), 'excluded.js');
+	const cli = (...args) => promisify(execFile)(process.execPath, [join(__dirname, '../../scripts/codenith-ai.mjs'), '--root', root, ...args],
+		{ env: { ...process.env, GEMINI_API_KEY: '' } });
+	const result = JSON.parse((await cli('--json', 'Find TODOs')).stdout);
+	assert.match(result.answer, /improve/);
+	assert.doesNotMatch(result.answer, /private/);
+	await assert.rejects(cli('--provider', 'gemini', '--model', 'test', 'plan'), /GEMINI_API_KEY/);
+	await assert.rejects(cli('--provider', 'unknown', 'hello'), /Unknown provider/);
+	await assert.rejects(cli('/embed query'), /Ollama/);
+	await cli('--plan', 'replace "improve" with "done"');
+	assert.equal(await readFile(join(root, 'index.js'), 'utf8'), '// TODO: improve');
+});

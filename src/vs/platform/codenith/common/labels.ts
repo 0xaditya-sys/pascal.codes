@@ -69,7 +69,7 @@ const labels = new Map<string, string>([
 	["Read {0}", localize('codenith.60', "Read {0}")],
 	["Searched for {0}", localize('codenith.61', "Searched for {0}")],
 	["Reached the step limit. Review pending changes before continuing.", localize('codenith.62', "Reached the step limit. Review pending changes before continuing.")],
-	["Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace \"before\" with \"after\" on attached files. Choose OpenAI or Ollama for AI coding.", localize('codenith.63', "Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace \"before\" with \"after\" on attached files. Choose OpenAI or Ollama for AI coding.")],
+	["Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace \"before\" with \"after\" on attached files. Choose an AI provider in Model Settings for coding assistance.", localize('codenith.63', "Local Tools supports “Explore project”, “Find TODOs”, “Find text” and replace \"before\" with \"after\" on attached files. Choose an AI provider in Model Settings for coding assistance.")],
 	["New thread", localize('codenith.64', "New thread")],
 	["now", localize('codenith.65', "now")],
 	["Threads", localize('codenith.66', "Threads")],
@@ -254,6 +254,9 @@ const labels = new Map<string, string>([
 	["Describe a change…", localize('codenith.245', "Describe a change…")],
 	["Add to Prompt", localize('codenith.246', "Add to Prompt")],
 	["Separate local session · 1024 × 720. Only the note and selected element details are copied to the composer.", localize('codenith.247', "Separate local session · 1024 × 720. Only the note and selected element details are copied to the composer.")],
+	["Remove Provider Key", localize('codenith.248', "Remove Provider Key")],
+	["{0} receives prompts, recent conversation, file names, relevant code and attachments. API charges may apply.", localize('codenith.249', "{0} receives prompts, recent conversation, file names, relevant code and attachments. API charges may apply.")],
+	["{0} API Key", localize('codenith.250', "{0} API Key")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

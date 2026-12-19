@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-export type Provider = 'local' | 'openai' | 'ollama';
+export type Provider = 'local' | 'openai' | 'ollama' | 'anthropic' | 'gemini';
 export type Translate = (text: string, ...values: (string | number)[]) => string;
 export interface Model { provider: Provider; name: string; key?: string }
 export interface Edit {
