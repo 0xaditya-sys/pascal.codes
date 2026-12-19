@@ -36,6 +36,7 @@ import { EditReview, mergeProposal, nextPending, replacementRange } from '../../
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
+import { CloudPoint, ReviewVote, SharedThread, restoredTurns, syncDirection, threadSnapshot, validateShared } from '../../../../platform/codenith/common/threadSync.js';
 import { cloudActions, cloudArgs, installs, validBranch, validRepository, validSecret } from '../../../../platform/codenith/common/cloudEnvironment.js';
 import { SshProject, SshReview, SshSync, sshArgs, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
 import { runApplyHook } from '../../../../platform/codenith/common/applyHook.js';
@@ -133,6 +134,7 @@ for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
 	['ssh', t("SSH Projects"), 0, false],
+	['threadSync', t("Thread Sync"), 0, false],
 	['runCloudAgent', t("Run Autonomous Cloud Agent"), 0, false],
 	['environments', t("Cloud Environments"), 0, false],
 	['cloudAccount', t("Manage GitHub Account"), 0, false],
@@ -247,6 +249,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 		}));
 		this._register(toDisposable(() => this.stopSync()));
+		this._register(toDisposable(() => this.stopCloud()));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
 			this.automaticTools = false;
 			this.toolRequest?.cancel();
@@ -416,6 +419,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'threadSync': await this.cloudMenu(); break;
 				case 'runCloudAgent': await this.openCloudAgent(); break;
 				case 'environments': await this.cloudEnvironments(); break;
 				case 'cloudAccount': await this.openCloud(true); break;
@@ -485,6 +489,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private publish(): void {
+		if (this.cloudLink && (this.current !== this.cloudLink.session || this.root !== this.cloudLink.session.root || !this.trust.isWorkspaceTrusted())) { this.stopCloud(); }
 		if (this.sync && this.sync.root !== this.root) { this.stopSync(); }
 		if (!this.surfaces.size) { return; }
 		const folders = this.roots.map(folder => ({ name: folder.name, threads: this.threads
@@ -509,13 +514,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				const visible = recovery !== 'checking' && recovery !== 'unavailable';
 				const review = visible && edit.state === 'pending' ? this.proposal(edit) : undefined;
 				return {
-					path: edit.path, state: edit.state, recovery, ...lineStats({ ...edit, after: review?.candidate() ?? edit.after }),
+					path: edit.path, state: edit.state, vote: review && review.candidate() === edit.after ? this.cloudVotes.get(edit) : undefined, recovery, ...lineStats({ ...edit, after: review?.candidate() ?? edit.after }),
 					hunks: review?.preview(), version: review?.version
 				};
 			})
 		})) : [];
 		const state = {
-			type: 'state', folders, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			type: 'state', folders, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: this.current && this.cloudDrafts.get(this.current.id), sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			slots: 3 - this.delegates.size,
 			offline: this.model.provider === 'local',
@@ -539,6 +544,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 
 	private async handle(request: Request): Promise<void> {
 		switch (request?.type) {
+			case 'cloudDraft':
+				if (this.current && request.id === this.current.id && typeof request.prompt === 'string') {
+					this.cloudDrafts.set(this.current.id, request.prompt);
+				}
+				return;
 			case 'mode':
 				if (!this.activeTask && (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask' || request.mode === 'debug')) {
 					this.toolRequest?.cancel();
@@ -571,6 +581,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.select(); return;
 			case 'configure': await this.configure(); return;
+			case 'threadSync': await this.cloudMenu(); return;
 			case 'runCloudAgent': await this.openCloudAgent(); return;
 			case 'environments': await this.cloudEnvironments(); return;
 			case 'cloudAccount': await this.openCloud(true); return;
@@ -592,6 +603,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (!(await this.dialogs.confirm({ message: t("Delete thread “{0}” and its proposals?", thread.title), primaryButton: label })).confirmed) { return; }
 				if (this.applying || this.running === thread || this.delegates.has(thread) || !this.threads.includes(thread)) { return; }
 				this.threads.splice(this.threads.indexOf(thread), 1);
+				this.cloudDrafts.delete(thread.id);
+				this.storage.remove('codenith.sync.' + thread.id, StorageScope.WORKSPACE);
 				if (thread === this.current) { this.select(); }
 				this.saveHistory();
 				this.publish();
@@ -797,6 +810,214 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				this.publish();
 				break;
 			}
+		}
+	}
+
+
+	private readonly cloudTimer = this._register(new RunOnceScheduler(() => void this.pollCloud(), 6000));
+	private readonly cloudVotes = new WeakMap<Edit, ReviewVote>();
+	private readonly cloudDrafts = new Map<string, string>();
+	private cloudLink?: { session: Session; id: string; rev: number; base: string; plan: string; origin: string };
+	private cloudGeneration = 0;
+	private cloudBusy = false;
+	private cloudError = '';
+
+	private stopCloud(): void {
+		this.cloudGeneration++;
+		this.cloudLink = undefined;
+		this.cloudTimer.cancel();
+		void this.channel.call('threadSync', { relay: 'stop' }).catch(() => undefined);
+	}
+
+	private cloudCall<T>(body: Record<string, unknown>): Promise<T> {
+		return this.channel.call<T>('threadSync', { relay: 'call', body });
+	}
+
+	private localThread(session: Session, plan: string): SharedThread {
+		const doc = threadSnapshot(session, this.cloudDrafts.get(session.id) ?? '', plan, this.cloudVotes);
+		const turns = session.turns.filter(turn => !turn.check).slice(-14);
+		doc.turns.forEach((turn, index) => turn.edits.forEach((edit, i) => {
+			const localEdit = turns[index].edits[i];
+			if (edit.state === 'pending') {
+				const candidate = this.proposals.get(localEdit)?.candidate() ?? edit.after;
+				if (candidate !== edit.after) { edit.after = candidate; delete edit.vote; }
+			}
+		}));
+		return doc;
+	}
+
+	private rememberCloud(): void {
+		const link = this.cloudLink;
+		if (!link) { return; }
+		const { session, ...data } = link;
+		this.storage.store('codenith.sync.' + session.id, data, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		this.publish();
+	}
+
+	private async cloudMenu(): Promise<void> {
+		this.checkWorkspace();
+		const title = t("Thread Sync");
+		const current = this.current;
+		const link = this.cloudLink;
+		const choices = link ? [
+			{ id: 'checkpoint', label: t("Save checkpoint") },
+			{ id: 'history', label: t("Restore checkpoint as a new thread") },
+			{ id: 'plan', label: t("Edit shared plan") },
+			{ id: 'stop', label: t("Disconnect sync") }
+		] : [
+			...(current ? [{ id: 'share', label: t("Sync this thread") }] : []),
+			{ id: 'resume', label: t("Resume a cloud thread") }
+		];
+		const choice = await this.quick.pick(choices, { title, placeHolder: link ? 'Connected · revision ' + link.rev : 'Pair using your signed-in browser' });
+		if (!choice) { return; }
+		if (choice.id === 'stop') { this.stopCloud(); this.publish(); return; }
+		if (this.activeTask || this.applying || this.cloudBusy || link !== this.cloudLink || current !== this.current) { throw Error('Wait for the active operation to finish.'); }
+		if (link && choice.id === 'plan') {
+			const value = await this.quick.input({ title, prompt: 'Shared plan', value: link.plan });
+			if (value !== undefined && link === this.cloudLink) { link.plan = value; this.publish(); await this.pollCloud('Updated plan'); }
+			return;
+		}
+		if (link && choice.id === 'checkpoint') {
+			const label = await this.quick.input({ title, prompt: 'Checkpoint name', value: 'Manual checkpoint' });
+			if (label?.trim()) { await this.pollCloud(label.trim().slice(0, 80)); }
+			return;
+		}
+		this.cloudBusy = true;
+		const root = this.root;
+		const generation = ++this.cloudGeneration;
+		try {
+			const origin = link?.origin ?? (await this.quick.input({
+				title, prompt: 'Your private Codenith Cloud site',
+				value: this.storage.get('codenith.cloud.origin', StorageScope.PROFILE, 'https://codenith-cloud.aditya-shank-1160.chatgpt.site'),
+				validateInput: async input => /^https:\/\/[a-z0-9-]+\.chatgpt\.site\/?$/i.test(input.trim()) ? undefined : 'Enter the HTTPS address of your private Site.'
+			}))?.trim().replace(/\/$/, '').toLowerCase();
+			if (!origin) { return; }
+			if (!link) {
+				const confirmed = await this.dialogs.confirm({
+					message: 'Pair with ' + origin + '?',
+					detail: 'Keep the signed-in tab open. Sync shares this thread’s last 14 turns, draft, plans, file contents in diffs and review decisions with this site. They may contain secrets. No command or file write is authorized. Switching threads stops sync.',
+					primaryButton: 'Pair and sync'
+				});
+				if (!confirmed.confirmed || current !== this.current || this.root !== root) { return; }
+				const fragment = await this.channel.call<string>('threadSync', { relay: 'open', origin });
+				if (!await this.opener.open(URI.parse(origin).with({ fragment }), { openExternal: true, allowContributedOpeners: false })) { throw Error('Could not open the pairing tab.'); }
+				this.storage.store('codenith.cloud.origin', origin, StorageScope.PROFILE, StorageTarget.MACHINE);
+			}
+			const { list } = await this.cloudCall<{ list: CloudPoint[] }>({ action: link ? 'syncHistory' : 'syncList', id: link?.id });
+			if (!Array.isArray(list) || generation !== this.cloudGeneration || current !== this.current || this.root !== root) { return; }
+			this.checkWorkspace();
+			if (choice.id === 'share' && current) {
+				const saved = this.storage.getObject<{ id: string; rev: number; base: string; plan: string; origin: string }>('codenith.sync.' + current.id, StorageScope.WORKSPACE);
+				if (saved?.origin === origin && !this.cloudDrafts.has(current.id) && saved.base) {
+					const previous = validateShared(JSON.parse(saved.base));
+					this.cloudDrafts.set(current.id, previous.draft);
+					this.surfaces.forEach(surface => void surface.postMessage({ type: 'cloudDraft', id: current.id, text: previous.draft }));
+				}
+				if (saved?.origin === origin && !list.some(item => item.id === saved.id)) {
+					throw Error('This thread is missing from the paired account. Check the account before sharing again.');
+				}
+				this.cloudLink = saved?.origin === origin ? { ...saved, session: current } : { session: current, id: generateUuid(), rev: 0, plan: '', base: '', origin };
+			} else {
+				if (!list.length) { throw Error('No synced threads yet. Use Sync this thread first.'); }
+				const picked = await this.quick.pick(list.map(point => ({ point, label: point.title, description: 'r' + point.rev + ' · ' + point.label + ' · ' + new Date(point.modified).toLocaleString() })), { title });
+				if (!picked) { return; }
+				const point = await this.cloudCall<CloudPoint>({ action: 'syncRead', id: picked.point.id, rev: picked.point.rev });
+				if (generation !== this.cloudGeneration || current !== this.current || this.root !== root || this.activeTask || this.applying) { return; }
+				this.checkWorkspace();
+				this.receiveCloud(point, origin, !!link);
+			}
+			this.cloudError = '';
+			this.publish();
+			this.cloudTimer.schedule(10);
+		} finally {
+			this.cloudBusy = false;
+			if (!this.cloudLink && generation === this.cloudGeneration) { this.stopCloud(); }
+		}
+	}
+
+	private receiveCloud(point: CloudPoint, origin: string, fork: boolean): void {
+		if (!point.doc || !Number.isSafeInteger(point.rev) || point.rev < 1) { throw Error('Invalid checkpoint.'); }
+		const doc = validateShared(point.doc);
+		const previous = this.cloudLink;
+		const same = previous && !fork && this.localThread(previous.session, previous.plan);
+		const textOnly = (thread: SharedThread) => JSON.stringify(thread.turns.map(turn => ({ ...turn, edits: turn.edits.map(({ path, before, after, state }) => ({ path, before, after, state })) })));
+		let session: Session;
+		if (previous && same && textOnly(same) === textOnly(doc)) {
+			session = previous.session;
+			const turns = session.turns.filter(turn => !turn.check).slice(-14);
+			doc.turns.forEach((turn, i) => turn.edits.forEach((edit, j) => {
+				const local = turns[i].edits[j];
+				this.cloudVotes.delete(local);
+				if (edit.vote) { this.cloudVotes.set(local, edit.vote); }
+			}));
+		} else {
+			session = { id: generateUuid(), root: this.root, when: Date.now(), title: doc.title, turns: restoredTurns(doc, this.cloudVotes) };
+			for (const turn of session.turns) {
+				for (const edit of turn.edits) { if (edit.state === 'pending') { this.recovered.set(edit, 'checking'); } }
+			}
+			this.threads.unshift(session);
+			this.cloudLink = undefined;
+			this.mode = 'ask';
+			this.select(session);
+		}
+		this.cloudDrafts.set(session.id, doc.draft);
+		this.cloudLink = { session, origin, id: fork ? generateUuid() : point.id, rev: fork ? 0 : point.rev, plan: doc.plan, base: fork ? '' : JSON.stringify(this.localThread(session, doc.plan)) };
+		this.rememberCloud();
+		this.surfaces.forEach(surface => void surface.postMessage({ type: 'cloudDraft', id: session.id, text: doc.draft }));
+		this.notifications.info('Cloud revision ' + point.rev + ' received. Review changes locally before applying them.');
+	}
+
+	private async pollCloud(label?: string): Promise<void> {
+		const link = this.cloudLink;
+		if (!link) { return; }
+		const ready = () => this.cloudLink === link && this.current === link.session && this.trust.isWorkspaceTrusted() && !this.activeTask && !this.applying;
+		if (this.cloudBusy || !ready()) { this.cloudTimer.schedule(); return; }
+		this.cloudBusy = true;
+		try {
+			this.checkWorkspace();
+			const head = link.rev ? await this.cloudCall<CloudPoint>({ action: 'syncRead', id: link.id, head: true }) : { rev: 0 };
+			if (!ready()) { return; }
+			if (!Number.isSafeInteger(head.rev) || head.rev < link.rev) { throw Error('Invalid remote revision. Reconnect to resume.'); }
+			const doc = this.localThread(link.session, link.plan);
+			const text = JSON.stringify(doc);
+			let direction = syncDirection(text !== link.base, link.rev, head.rev);
+			if (direction === 'conflict') {
+				const pick = await this.quick.pick([
+					{ label: 'Keep both as separate threads', id: 'fork' },
+					{ label: 'Keep desktop as a new cloud revision', id: 'upload' },
+					{ label: 'Open cloud in a new local thread', id: 'download' }
+				], { title: 'Sync conflict · both versions changed', placeHolder: 'Previous cloud revisions remain in checkpoint history.' });
+				if (!pick) { this.stopCloud(); this.publish(); this.notifications.warn('Sync paused. Both versions are unchanged.'); return; }
+				if (!ready() || JSON.stringify(this.localThread(link.session, link.plan)) !== text) { return; }
+				if (pick.id === 'fork') {
+					link.id = generateUuid(); link.rev = 0; link.base = '';
+					direction = 'upload';
+				} else { direction = pick.id === 'download' ? 'download' : 'upload'; }
+			}
+			if (direction === 'download') {
+				const point = await this.cloudCall<CloudPoint>({ action: 'syncRead', id: link.id, rev: head.rev });
+				if (ready() && JSON.stringify(this.localThread(link.session, link.plan)) === text) {
+					if (text !== link.base) { this.cloudLink = undefined; }
+					this.receiveCloud(point, link.origin, false);
+				}
+			} else if (direction === 'upload' || label) {
+				const saved = await this.cloudCall<CloudPoint>({ action: 'syncSave', id: link.id, rev: link.rev ? head.rev : 0, doc, label: label || 'Desktop sync' });
+				if (this.cloudLink !== link) { return; }
+				if (saved.id !== link.id || saved.rev !== (link.rev ? head.rev : 0) + 1) { throw Error('Checkpoint was not acknowledged.'); }
+				link.rev = saved.rev;
+				link.base = text;
+				this.rememberCloud();
+				if (label || saved.rev === 1) { this.notifications.info('Cloud checkpoint saved · r' + saved.rev); }
+			}
+			this.cloudError = '';
+		} catch (error) {
+			if (this.cloudLink === link && this.cloudError !== String(error)) {
+				this.cloudError = String(error);
+				this.notifications.warn('Cloud sync paused. Local edits are safe. ' + this.cloudError);
+			}
+		} finally {
+			this.cloudBusy = false;
+			if (this.cloudLink) { this.cloudTimer.schedule(); }
 		}
 	}
 

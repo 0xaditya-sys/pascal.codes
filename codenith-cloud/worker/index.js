@@ -263,6 +263,87 @@ async function execute(db, user, job, files, env) {
 		await transition('running', 'failed', 'Job failed. Check the request, model configuration and workspace size before retrying.');
 	}
 }
+// A checkpoint is a single atomic insert, guarded by its predecessor revision.
+function syncDocument(data) {
+	const str=(s,n)=>{
+		requireValue(typeof s==='string' && s.length<=n && !s.includes('\0'),'Invalid or oversized thread field.');
+		return s;
+	};
+	requireValue(Array.isArray(data?.turns) && data.turns.length<=14,'Expected up to 14 turns.');
+	const turns=data.turns.map(turn=>{
+		requireValue(['ask','agent','debug','plan'].includes(turn?.mode) && Array.isArray(turn.edits) && turn.edits.length<=100,'Invalid turn.');
+		const edits=turn.edits.map(edit=>{
+			const path=str(edit?.path,512);
+			requireValue(path.split('/').every(part=>part && !/^[.]|[. ]$|[\x00-\x1f\\<>:"|?*]|^(credentials|secrets?|id_rsa|id_ed25519|service[-_]account)\b|\.(pem|pfx|key|p12|der|crt|db|sqlite)$/i.test(part)),'Invalid or sensitive file.');
+			requireValue(['pending','applied','rejected','restored'].includes(edit.state),'Invalid review state.');
+			return {path,before:edit.before===null?null:str(edit.before,262144),after:str(edit.after,262144),state:edit.state};
+		});
+		return {mode:turn.mode,prompt:str(turn.prompt,32000),answer:str(turn.answer,128000),edits};
+	});
+	return {title:str(data.title,512),draft:str(data.draft,16000),plan:str(data.plan,32000),turns};
+}
+
+async function syncAction(db,user,input) {
+	const {action,id,rev}=input;
+	const fields='id,rev,title,label,modified';
+	if(action==='syncList'){
+		const rows=await query(db,'SELECT id,title,label,modified,MAX(rev) AS rev FROM sync_points WHERE owner=? GROUP BY id ORDER BY modified DESC',user).all();
+		return json({list:rows.results});
+	}
+	requireValue(typeof id==='string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id),'Invalid thread ID.');
+	if(action==='syncHistory'){
+		return json({list:(await query(db,'SELECT '+fields+' FROM sync_points WHERE owner=? AND id=? ORDER BY rev DESC',user,id).all()).results});
+	}
+	const read=async version=>{
+		const row=await query(db,'SELECT '+fields+(input.head===true && action==='syncRead'?'':',doc')+' FROM sync_points WHERE owner=? AND id=?'+
+			(version===undefined?' ORDER BY rev DESC LIMIT 1':' AND rev=?'),user,id,...version===undefined?[]:[version]).first();
+		requireValue(row,'Checkpoint not found.',404);
+		if(row.doc){row.doc=JSON.parse(row.doc);}
+		return row;
+	};
+	if(action==='syncRead'){
+		requireValue(rev===undefined || Number.isSafeInteger(rev),'Invalid revision.');
+		return json(await read(rev));
+	}
+	requireValue(Number.isSafeInteger(rev) && rev>=0,'Missing revision.');
+	const old=rev?await read(rev):null;
+	if(action==='syncDelete' && old){
+		const result=await query(db,'DELETE FROM sync_points WHERE owner=? AND id=? AND (SELECT MAX(rev) FROM sync_points WHERE owner=? AND id=?)=?',user,id,user,id,rev).run();
+		requireValue(result.meta.changes,'A newer version exists. Refresh before deleting.',409);
+		return json({ok:true});
+	}
+	let label='Checkpoint',doc;
+	if(action==='syncVote' && old){
+		requireValue(Number.isSafeInteger(input.turn) && Number.isSafeInteger(input.edit) && ['approve','reject','clear'].includes(input.vote),'Invalid review.');
+		doc=old.doc;
+		const edit=doc.turns[input.turn]?.edits[input.edit];
+		requireValue(edit?.state==='pending','This proposal is no longer pending.',409);
+		if(input.vote==='clear'){delete edit.vote;}else{edit.vote=input.vote;}
+		label=input.vote==='approve'?'Approved for local review':input.vote==='reject'?'Changes requested':'Review withdrawn';
+	}else if(action==='syncRestore' && old){
+		requireValue(Number.isSafeInteger(input.from) && input.from<rev,'Select a previous checkpoint.');
+		doc=syncDocument((await read(input.from)).doc);
+		label='Restored revision '+input.from;
+	}else{
+		requireValue(action==='syncSave','Unknown sync operation.');
+		doc=syncDocument(input.doc);
+		label=typeof input.label==='string' && input.label.trim()?input.label.trim().slice(0,80):label;
+		// Ignore all client-supplied approvals. Carry a vote only across an identical proposal.
+		doc.turns.forEach((turn,i)=>turn.edits.forEach((edit,j)=>{
+			const previous=old?.doc.turns[i],last=previous?.edits[j];
+			if(last?.vote && previous.prompt===turn.prompt && previous.answer===turn.answer && last.state==='pending' && edit.state==='pending' &&
+				last.path===edit.path && last.before===edit.before && last.after===edit.after){edit.vote=last.vote;}
+		}));
+	}
+	const raw=JSON.stringify(doc),modified=Date.now();
+	requireValue(size(raw)<=900000,'This thread exceeds 900 KB.',413);
+	const saved=await query(db,'INSERT OR IGNORE INTO sync_points(owner,id,rev,title,label,modified,doc) SELECT ?,?,?,?,?,?,? WHERE COALESCE((SELECT MAX(rev) FROM sync_points WHERE owner=? AND id=?),0)=? AND (? > 0 OR (SELECT COUNT(DISTINCT id) FROM sync_points WHERE owner=?)<20)',
+		user,id,rev+1,doc.title,label,modified,raw,user,id,rev,rev,user).run();
+	requireValue(saved.meta.changes,'Another device saved a newer revision or the 20-thread limit was reached.',409);
+	await query(db,'DELETE FROM sync_points WHERE owner=? AND id=? AND rev<=?',user,id,rev+1-25).run();
+	return json({id,rev:rev+1,label,title:doc.title,modified});
+}
+
 async function route(request, env, ctx) {
 	const url = new URL(request.url);
 	const user = request.headers.get('oai-authenticated-user-id');
@@ -272,7 +353,7 @@ async function route(request, env, ctx) {
 	}
 	if (url.pathname === '/' && request.method === 'GET') {
 		return new Response(page, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8',
-			'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" } });
+			'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' http://127.0.0.1:*; base-uri 'none'; form-action 'none'" } });
 	}
 	const db = env.DB;
 	const key = await sessionKey(request);
@@ -302,13 +383,16 @@ async function route(request, env, ctx) {
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
-	requireValue(Number(request.headers.get('content-length') || 0) <= 70000, 'Request too large.', 413);
+	const cap=url.searchParams.has('sync')?950000:70000;
+	requireValue(Number(request.headers.get('content-length') || 0) <= cap, 'Request too large.', 413);
 	const raw = await request.text();
-	requireValue(size(raw) <= 70000, 'Request too large.', 413);
+	requireValue(size(raw) <= cap, 'Request too large.', 413);
 	let input;
 	try { input = JSON.parse(raw); } catch { throw json({ error: 'Invalid request.' }, 400); }
 	requireValue(input && typeof input.action === 'string', 'Choose an action.');
 	const { action, space, rev } = input;
+	if(action.startsWith('sync')){return syncAction(db,user,input);}
+	requireValue(size(raw)<=70000,'Request too large.',413);
 	if (action === 'threads') {
 		return json({list:(await query(db,'SELECT id,title,rev FROM threads WHERE owner=? ORDER BY modified DESC',user).all()).results});
 	}
@@ -573,12 +657,28 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 @media(max-width:690px){#home{padding:10vh 14px 22px}#tabs{gap:16px}#target{flex:1}#compose{padding:12px 8px 8px}#compose .row{gap:1px}#cloud svg{display:none}.bar{gap:4px}}
 .launchAgent{display:flex;gap:9px;border-radius:8px;align-items:center;padding:8px 11px;color:var(--ink);text-decoration:none}.launchAgent:hover{background:var(--panel)}
 #transfer{width:min(640px,94vw)}#transfer .row{margin:12px 0;justify-content:space-between}#transfer textarea,#threadList{display:block;width:100%;padding:12px;background:var(--panel);border:1px solid var(--line)}#turns{max-height:26vh;overflow:auto;padding:14px 0}#turns p{white-space:pre-wrap;overflow-wrap:anywhere}#threadStatus{font-size:14px}
+
+#syncCenter{width:min(900px,96vw);max-height:92dvh;overflow:auto}
+#syncCenter .syncHead{justify-content:space-between;gap:10px;margin-bottom:14px}
+#syncCenter strong{font-size:16px}#syncCenter select{flex:1;min-width:130px}
+#syncCenter textarea{width:100%;display:block;padding:12px;margin:6px 0 14px;border:1px solid var(--line);background:var(--panel);min-height:84px;resize:vertical}
+#syncCenter p,#syncTurns summary{white-space:pre-wrap;overflow-wrap:anywhere}
+#syncStatus,#device{font-size:14px;color:var(--dim)}#syncTurns details,#collision{padding:14px;border-radius:12px;background:var(--panel);margin:12px 0}
+#syncTurns{margin:8px 0 16px}#syncTurns article{padding:16px 0;border-top:1px solid var(--line)}
+.diffGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#syncCenter .diffGrid pre{margin:12px 0;background:var(--side);max-height:280px}
+#syncCenter .diffGrid pre:first-child{border-left:3px solid #d47773}#syncCenter .diffGrid pre:last-child{border-left:3px solid #5eae82}
+#syncCenter .diffGrid mark{color:inherit;background:#a9894f47}
+#syncTurns .row{justify-content:flex-start}#syncTurns summary{font-size:14px}#syncEvents{overflow-wrap:anywhere}
+#syncOpen.hasUpdates:after{content:"";background:#72ce9a;width:7px;height:7px;border-radius:50%;margin-left:auto}
+@media(max-width:620px){.diffGrid{grid-template-columns:minmax(0,1fr)}#syncCenter{padding:16px}#syncCenter select{width:100%}}
 </style>
 </head>
 <body>
 <aside id="rail">
  <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
  <button id="fresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8-4 1Z"/></svg> New task</button>
+ <button id="syncOpen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></svg> Thread sync</button>
  <button id="threads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg> Desktop threads</button>
  <a class="launchAgent" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml" title="Run an autonomous task in the public pascal.codes repository"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg> Cloud agents ↗</a>
  <button id="environments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Environments</button>
@@ -640,6 +740,26 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
   </section>
  </section>
 </main>
+<dialog id="syncCenter">
+ <div class="row syncHead"><strong>Thread sync</strong><button id="syncDone">Done</button></div>
+ <div class="row syncHead"><span id="device">Pair from Thread Sync in desktop Agent</span><button id="unpair" hidden>Disconnect</button><button id="pairNow" hidden>Pair desktop</button></div>
+ <p id="syncStatus" role="status"></p>
+ <div class="row syncHead"><label for="synced">Cloud thread</label><select id="synced"></select><button id="syncNew">New thread</button></div>
+ <section id="syncBody" hidden>
+  <div class="row syncHead"><label for="points">Checkpoints</label><select id="points"></select><button id="restorePoint">Restore</button><button id="syncExport">Download</button></div>
+  <div id="collision" hidden>
+   <strong>Another device saved changes</strong>
+   <p>Compare the drafts below. Your local text stays in the editor until you choose.</p>
+   <div id="compareDrafts" class="diffGrid"></div>
+   <div class="row"><button id="useCloud">Use cloud</button><button id="keepDraft">Keep my draft and plan</button><button id="bothDrafts">Merge both</button></div>
+  </div>
+  <div id="syncTurns"></div>
+  <label for="syncPlan">Shared plan</label><textarea id="syncPlan" maxlength="32000" placeholder="Write a plan or update the next steps"></textarea>
+  <label for="syncDraft">Next prompt</label><textarea id="syncDraft" maxlength="16000" placeholder="Continue on desktop…"></textarea>
+  <div class="row syncHead"><button id="deleteSync">Delete cloud history</button><button id="checkpoint" class="primary">Save checkpoint</button></div>
+ </section>
+ <details><summary>Notifications</summary><div id="syncEvents"></div></details>
+</dialog>
 <dialog id="transfer">
  <div class="row"><strong>Desktop threads</strong><button id="threadDone">Done</button></div>
  <p>Use Copy for Web in desktop Agent. Review the conversation before saving a private copy. Keep secrets out of messages.</p>
@@ -687,10 +807,10 @@ function el(tag, text, cls = '') { const e = document.createElement(tag); e.text
 function button(text, fn) { const b = el('button', text); b.onclick = fn; return b; }
 function option(text, value) { const o = el('option',text); o.value = value; return o; }
 async function request(body, id) {
- const response = await fetch('/api' + (id ? '?space=' + encodeURIComponent(id) : ''), body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
+ const response = await fetch('/api' + (body?.action?.startsWith('sync') ? '?sync=1' : id ? '?space=' + encodeURIComponent(id) : ''), body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
  if (response.status === 401) { throw Error('Sign in again to resume. Copy unsaved work first.'); }
  const value = await response.json();
- if (!response.ok) { throw Object.assign(Error(value.error || 'Please try again.'),{connect:!!value.connect}); }
+ if (!response.ok) { throw Object.assign(Error(value.error || 'Please try again.'),{status:response.status,connect:!!value.connect}); }
  return value;
 }
 function flags() {
@@ -708,6 +828,254 @@ function choose(path) {
  $('code').value = state.space.files[path];
  flags();
 }
+// Only a signed-in tab can forward an explicitly paired, loopback-only desktop session.
+const pair=/^#pair=(\d{1,5})\.([a-f0-9-]{72})$/.exec(location.hash);
+if(pair){history.replaceState(null,'',location.pathname);}
+let paired=false, bridgeTimer, syncing=false, selected=null, recent=[], conflict=null, known=null;
+const modified=()=>selected && ($('syncDraft').value!==selected.doc.draft || $('syncPlan').value!==selected.doc.plan);
+const syncNote=text=>$('syncStatus').textContent=text;
+function announce(text){
+ const box=$('syncEvents');
+ box.prepend(el('p',new Date().toLocaleTimeString()+' · '+text));
+ while(box.children.length>20){box.lastElementChild.remove();}
+ if(!$('syncCenter').open){$('syncOpen').classList.add('hasUpdates');message(text);}
+ else{syncNote(text);}
+}
+async function relay(reply){
+ const result=await fetch('http://127.0.0.1:'+pair[1]+'/',{method:'POST',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',
+  headers:{Authorization:'Bearer '+pair[2],'Content-Type':'application/json'},body:JSON.stringify(reply),signal:AbortSignal.timeout(10000)});
+ if(!result.ok){throw Error('Connection ended.');}
+ return result.status===204?{}:result.json();
+}
+function disconnectRelay(){
+ paired=false;clearTimeout(bridgeTimer);
+ $('device').textContent='Disconnected · pair again from desktop';
+ $('unpair').hidden=true;
+}
+async function exchange(reply={}){
+ if(!paired){return;}
+ try {
+  const incoming=await relay(reply);
+  if(!paired){return;}
+  $('device').textContent='Desktop connected · keep this tab open';
+  $('unpair').hidden=false;
+  if(incoming.id){
+   const {body,id}=incoming;
+   let answer;
+   try {
+    if(!['syncList','syncRead','syncHistory','syncSave'].includes(body?.action)){throw Error('Unsupported sync request.');}
+    answer={id,value:await request(body)};
+   }catch(error){answer={id,error:error.message};}
+   if(paired){bridgeTimer=setTimeout(()=>exchange(answer),10);}
+  }else{bridgeTimer=setTimeout(()=>exchange(),900);}
+ }catch{
+  disconnectRelay();
+  announce('Desktop unavailable. Allow local network access for this site, then pair again from desktop.');
+ }
+}
+$('pairNow').onclick=()=>{
+ if(!pair || paired){return;}
+ paired=true;$('pairNow').hidden=true;exchange();
+};
+$('unpair').onclick=()=>{disconnectRelay();relay({stop:true}).catch(()=>{});};
+function downloadText(name,text){
+ const link=el('a','');
+ link.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));link.download=name;link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),1500);
+}
+function comparison(before,after){
+ const grid=el('div','','diffGrid');
+ let first=0,last=0;
+ while(first<Math.min(before.length,after.length) && before[first]===after[first]){first++;}
+ while(last<Math.min(before.length,after.length)-first && before.at(-1-last)===after.at(-1-last)){last++;}
+ for(const [name,text] of [['Before',before],['After',after]]){
+  const box=el('pre','');
+  box.append(el('strong',name),'\n\n',text.slice(0,first),el('mark',text.slice(first,text.length-last)),last?text.slice(-last):'');
+  grid.append(box);
+ }
+ return grid;
+}
+function drawPoint(point){
+ selected=point;conflict=null;
+ $('collision').hidden=true;$('syncBody').hidden=!point;
+ $('syncTurns').replaceChildren();
+ if(!point){return;}
+ const historic=point.rev!==recent[0]?.rev;
+ $('restorePoint').disabled=!historic;
+ $('checkpoint').disabled=$('syncDraft').readOnly=$('syncPlan').readOnly=$('deleteSync').disabled=historic;
+ $('syncDraft').value=point.doc.draft;$('syncPlan').value=point.doc.plan;
+ $('points').value=String(point.rev);
+ point.doc.turns.forEach((turn,i)=>{
+  const article=el('article','');
+  article.append(el('small',turn.mode==='plan'?'Plan':'Turn '+(i+1)),el('p',turn.prompt),el('strong','Codenith'),el('p',turn.answer));
+  turn.edits.forEach((edit,j)=>{
+   const details=el('details','');
+   details.open=edit.state==='pending';
+   details.append(el('summary',edit.path+' · '+(edit.vote==='approve'?'approved for local review':edit.vote==='reject'?'changes requested':edit.state)));
+   details.append(comparison(edit.before??'',edit.after));
+   const row=el('div','','row');
+   row.append(button('Download proposal',()=>downloadText(edit.path.split('/').pop()+'.txt',edit.after)));
+   if(!historic && edit.state==='pending'){
+    for(const [value,label] of [['approve','Approve'],['reject','Request changes'],['clear','Withdraw']]){
+     if(value==='clear' && !edit.vote){continue;}
+     row.append(button(label,()=>{
+      if(modified()){syncNote('Save your draft and plan first.');return;}
+      if(!confirm(label+' for '+edit.path+' at revision '+point.rev+'? Applying files still requires a desktop review.')){return;}
+      savePoint('syncVote',{turn:i,edit:j,vote:value});
+     }));
+    }
+   }
+   details.append(row);article.append(details);
+  });
+  $('syncTurns').append(article);
+ });
+}
+function selectCloud(list,id){
+ $('synced').replaceChildren(option('Choose a synced thread',''),...list.map(x=>option(x.title+' · r'+x.rev,x.id)));
+ $('synced').value=id||'';
+}
+async function openPoint(id,rev){
+ if(!id){drawPoint(null);return;}
+ const {list}=await request({action:'syncHistory',id});
+ if(!list.length){throw Error('Cloud thread no longer exists.');}
+ const beforeDraft=$('syncDraft').value,beforePlan=$('syncPlan').value;
+ const point=await request({action:'syncRead',id,rev:rev??list[0].rev});
+ if(beforeDraft!==$('syncDraft').value || beforePlan!==$('syncPlan').value){
+  if(selected?.id===id){showCollision(point);}
+  else{syncNote('Local text changed. Finish editing before switching threads.');}
+  return;
+ }
+ recent=list;
+ $('points').replaceChildren(...list.map(x=>option('r'+x.rev+' · '+x.label+' · '+new Date(x.modified).toLocaleString(),String(x.rev))));
+ drawPoint(point);
+}
+function showCollision(remote){
+ conflict=remote;
+ $('collision').hidden=false;
+ $('compareDrafts').replaceChildren(el('pre','Local\n'+$('syncPlan').value+'\n'+$('syncDraft').value),el('pre','Cloud\n'+remote.doc.plan+'\n'+remote.doc.draft));
+ syncNote('Both copies changed. No edits were overwritten.');
+}
+async function syncGuard(fn){
+ if(syncing){return;}
+ syncing=true;
+ try{await fn();}
+ catch(err){syncNote(err.message);}
+ finally{syncing=false;}
+}
+async function savePoint(action,data){
+ await syncGuard(async()=>{
+  const id=selected.id;
+  const draft=$('syncDraft').value,plan=$('syncPlan').value;
+  try{
+   const ack=await request({action,id,rev:selected.rev,...data});
+   const list=(await request({action:'syncList'})).list;
+   selectCloud(list,id);
+   const pendingDraft=$('syncDraft').value,pendingPlan=$('syncPlan').value;
+   await openPoint(id);
+   if(pendingDraft!==draft){$('syncDraft').value=pendingDraft;}
+   if(pendingPlan!==plan){$('syncPlan').value=pendingPlan;}
+   announce(ack.label+' · r'+ack.rev);
+  }catch(err){
+   if(err.status===409){showCollision(await request({action:'syncRead',id}));return;}
+   throw err;
+  }
+ });
+}
+function resolveCollision(mode){
+ if(!conflict || syncing){return;}
+ const localPlan=$('syncPlan').value,localDraft=$('syncDraft').value;
+ const point=conflict;
+ syncGuard(async()=>{
+  await openPoint(point.id,point.rev);
+  if(mode!=='cloud'){
+   const merge=(a,b)=>mode==='both' && a!==b?[a,b].filter(Boolean).join('\n\n'):b;
+   $('syncPlan').value=merge(point.doc.plan,localPlan);
+   $('syncDraft').value=merge(point.doc.draft,localDraft);
+   syncNote('Review the merged text and save a new checkpoint.');
+  }else{syncNote('Using cloud version.');}
+ });
+}
+$('useCloud').onclick=()=>resolveCollision('cloud');
+$('keepDraft').onclick=()=>resolveCollision('local');
+$('bothDrafts').onclick=()=>resolveCollision('both');
+$('syncNew').onclick=()=>{
+ if(modified() || syncing){syncNote('Save the current draft first.');return;}
+ const name=prompt('New thread name')?.trim();
+ if(!name){return;}
+ syncGuard(async()=>{
+  const id=crypto.randomUUID();
+  await request({action:'syncSave',id,rev:0,label:'New web thread',doc:{title:name,draft:'',plan:'',turns:[]}});
+  selectCloud((await request({action:'syncList'})).list,id);await openPoint(id);
+  $('syncDraft').focus();
+ });
+};
+$('syncExport').onclick=()=>{
+ if(selected){downloadText('codenith-r'+selected.rev+'.json',JSON.stringify({...selected.doc,draft:$('syncDraft').value,plan:$('syncPlan').value},null,2));}
+};
+$('deleteSync').onclick=()=>{
+ if(!selected || !confirm('Delete all cloud checkpoints for this thread? Local copies stay on your devices.')){return;}
+ syncGuard(async()=>{
+  await request({action:'syncDelete',id:selected.id,rev:selected.rev});
+  drawPoint(null);selectCloud((await request({action:'syncList'})).list);syncNote('Cloud history removed.');
+ });
+};
+$('checkpoint').onclick=()=>{
+ if(!selected || conflict){syncNote('Resolve the conflict before saving.');return;}
+ savePoint('syncSave',{doc:{...selected.doc,draft:$('syncDraft').value,plan:$('syncPlan').value},label:'Web checkpoint'});
+};
+$('restorePoint').onclick=()=>{
+ if(!selected || !confirm('Restore this checkpoint as a new revision? Review approvals will be cleared.')){return;}
+ const from=selected.rev;
+ syncGuard(async()=>{
+  await request({action:'syncRestore',id:selected.id,rev:recent[0].rev,from});
+  await openPoint(selected.id);announce('Restored r'+from+' as a new revision.');
+ });
+};
+$('synced').onchange=$('points').onchange=e=>{
+ if(syncing || modified() && !confirm('Discard your unsaved draft and plan?')){
+  $('synced').value=selected?.id||'';$('points').value=String(selected?.rev||'');return;
+ }
+ const id=$('synced').value;
+ syncGuard(()=>openPoint(id,e.target===$('points')?Number($('points').value):undefined));
+};
+$('syncOpen').onclick=()=>{
+ $('rail').classList.remove('show');$('syncOpen').classList.remove('hasUpdates');
+ $('syncCenter').showModal();
+ syncGuard(async()=>{
+  const {list}=await request({action:'syncList'});
+  const id=list.some(x=>x.id===selected?.id)?selected.id:list[0]?.id;
+  known=new Map(list.map(x=>[x.id,x.rev]));
+  selectCloud(list,id);await openPoint(id);
+ });
+};
+$('syncDone').onclick=()=>{if(!syncing && (!modified() || confirm('Discard the unsaved draft and plan?'))){drawPoint(null);$('syncCenter').close();}};
+$('syncCenter').oncancel=e=>{e.preventDefault();$('syncDone').click();};
+async function watchPoints(){
+ if(!state || syncing || document.hidden && !paired){return;}
+ await syncGuard(async()=>{
+  const {list}=await request({action:'syncList'});
+  if(known){
+   const changes=list.filter(row=>known.get(row.id)!==row.rev);
+   if(changes.length){announce(changes[0].title+' · '+changes[0].label+' · r'+changes[0].rev);}
+   if($('syncCenter').open){
+    const current=list.find(row=>row.id===selected?.id);
+    if(!selected && changes.length){selectCloud(list,changes[0].id);await openPoint(changes[0].id);}
+    else if(current && current.rev!==recent[0]?.rev && !conflict){
+     if(modified()){showCollision(await request({action:'syncRead',id:current.id}));}
+     else{await openPoint(current.id,selected.rev===recent[0]?.rev?undefined:selected.rev);}
+    }
+    if(!current && selected){syncNote('Thread removed on another device. Download any unsaved text.');}
+    selectCloud(list,selected?.id);
+   }
+  }
+  known=new Map(list.map(x=>[x.id,x.rev]));
+ });
+}
+if(pair){
+ $('pairNow').hidden=false;
+ $('device').textContent='Only pair if you just started Thread Sync from your desktop. Allow local network access if prompted.';
+}
+
 let thread, moving=false;
 const changedDraft=()=>thread && thread.thread.draft!==$('threadDraft').value;
 const leaveThread=()=>!moving && (!changedDraft() || confirm('Discard the unsaved draft?'));
@@ -1156,9 +1524,14 @@ $('run').onclick=()=>{
 $('menu').onclick=()=>matchMedia('(max-width:690px)').matches?$('rail').classList.toggle('show'):document.body.classList.toggle('compact');
 $('rail').onclick=event=>{ if(event.target.tagName!=='BUTTON') { $('rail').classList.remove('show'); } };
 $('title').onclick=()=>$('rail').classList.remove('show');
-window.addEventListener('beforeunload',event=>{if(dirty || changedDraft()){event.preventDefault();event.returnValue='';}});
+window.addEventListener('beforeunload',event=>{if(dirty || changedDraft() || modified()){event.preventDefault();event.returnValue='';}});
 $('kind').onchange();
 load().then(()=>{
+ if(state){
+  if(pair){$('syncOpen').click();}
+  watchPoints();setInterval(watchPoints,8500);
+ }
+ if (location.hash==='#sync' && state) { $('syncOpen').click(); }
  if (location.hash==='#account' && state) { $('settingsButton').click(); }
  const code=new URLSearchParams(location.search).get('github');
  if (code) { history.replaceState(null,'','/');message(code==='linked'?'GitHub connected.':code==='cancelled'?'Connection cancelled.':'GitHub authorization failed. Try again from Account.',code==='failed'); }

@@ -325,3 +325,55 @@ test('desktop handoff round trips text only and refuses stale edits or cross-acc
 		assert.equal((await call({action:'transfer',thread:bad})).status,400);
 	}
 });
+
+function samplePoint() {
+	return {action:'syncSave',id:crypto.randomUUID(),rev:0,label:'Desktop',doc:{title:'Build',draft:'Check',plan:'Review',
+		turns:[{mode:'plan',prompt:'Plan',answer:'Add tests',edits:[{path:'src/main.ts',state:'pending',before:'old',after:'new',vote:'approve'}]}]}};
+}
+test('checkpoint revision guards, isolation and exact-proposal approval',async ctx=>{
+	const {call}=fixture(ctx);
+	const point=samplePoint(),id=point.id;
+	point.doc.privateKey='never';
+	assert.equal((await call(point)).rev,1);
+	assert.equal((await call(point)).status,409);
+	assert.deepEqual((await call({action:'syncList'},'other')).list,[]);
+	const read=()=>call({action:'syncRead',id});
+	assert.equal((await call({action:'syncRead',id},'other')).status,404);
+	const first=await read();
+	assert.equal(first.doc.privateKey,undefined);
+	assert.equal(first.doc.turns[0].edits[0].vote,undefined);
+	const vote={action:'syncVote',id,rev:1,turn:0,edit:0,vote:'approve'};
+	assert.equal((await call(vote,'other')).status,404);
+	assert.equal((await call(vote)).rev,2);
+	assert.equal((await call(vote)).status,409);
+	assert.equal((await read()).doc.turns[0].edits[0].vote,'approve');
+	const results=await Promise.all(['one','two'].map(draft=>call({...point,rev:2,doc:{...first.doc,draft}})));
+	assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+	assert.equal((await read()).doc.turns[0].edits[0].vote,'approve');
+	point.doc.turns[0].edits[0].after='different';
+	assert.equal((await call({...point,rev:3})).rev,4);
+	assert.equal((await read()).doc.turns[0].edits[0].vote,undefined);
+	assert.equal((await call({action:'syncRestore',id,rev:4,from:2})).rev,5);
+	const restored=await read();
+	assert.equal(restored.doc.turns[0].edits[0].after,'new');
+	assert.equal(restored.doc.turns[0].edits[0].vote,undefined);
+	assert.deepEqual((await call({action:'syncHistory',id})).list.map(r=>r.rev),[5,4,3,2,1]);
+	assert.equal((await call({action:'syncRead',id,head:true})).doc,undefined);
+	assert.equal((await call({action:'syncDelete',id,rev:4})).status,409);
+	assert.equal((await call({action:'syncDelete',id,rev:5})).status,200);
+	assert.equal((await read()).status,404);
+});
+test('sync preserves 25 checkpoints and rejects unsafe paths or invalid payloads',async ctx=>{
+	const {call}=fixture(ctx);
+	const point=samplePoint();
+	for(const path of ['../a','.env','tests/id_rsa','/tmp','keys/private.pem','x\\y']){
+		const bad=structuredClone(point);
+		bad.doc.turns[0].edits[0].path=path;
+		assert.equal((await call(bad)).status,400);
+	}
+	for(let rev=0;rev<27;rev++){assert.equal((await call({...point,rev})).rev,rev+1);}
+	const history=(await call({action:'syncHistory',id:point.id})).list;
+	assert.equal(history.length,25);
+	assert.equal(history.at(-1).rev,3);
+	assert.equal((await call({action:'syncList'})).list[0].rev,27);
+});

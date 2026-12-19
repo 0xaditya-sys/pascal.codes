@@ -526,6 +526,13 @@ const labels = new Map<string, string>([
 	["Choose a trusted repository. Remote code can run and access its environment secrets. GitHub compute and storage charges may apply.", localize('codenith.517', "Choose a trusted repository. Remote code can run and access its environment secrets. GitHub compute and storage charges may apply.")],
 	["Continue", localize('codenith.518', "Continue")],
 	["Run Autonomous Cloud Agent", localize('codenith.519', "Run Autonomous Cloud Agent")],
+	["Thread Sync", localize('codenith.520', "Thread Sync")],
+	["Save checkpoint", localize('codenith.521', "Save checkpoint")],
+	["Restore checkpoint as a new thread", localize('codenith.522', "Restore checkpoint as a new thread")],
+	["Disconnect sync", localize('codenith.523', "Disconnect sync")],
+	["Sync this thread", localize('codenith.524', "Sync this thread")],
+	["Resume a cloud thread", localize('codenith.525', "Resume a cloud thread")],
+	["Edit shared plan", localize('codenith.526', "Edit shared plan")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

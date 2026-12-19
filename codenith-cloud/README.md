@@ -4,6 +4,14 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Thread sync
+
+Apply the sync_points migration to the existing private deployment. Use Thread Sync from a trusted desktop project and confirm pairing in the signed-in browser on the same computer. Confirm only sessions you initiated. The bridge is bound to 127.0.0.1, checks Host and the exact private Site origin and accepts only the random session bearer. It relays list, read, save and history operations. Site cookies remain in the browser. No inbound firewall rule or public port is needed. Use the JSON handoff if local network access is unavailable. An active tab is required and background throttling may delay updates.
+
+Each account can have 20 synchronized threads. Each stores the latest 25 revisions, up to 900 KB per revision and 14 non-command turns. Draft and plan limits are 16,000 and 32,000 characters. Full proposed before and after text is synced for eligible files, including new files. Command output, credentials from settings, screenshots, binary files, live partial generations, tool grants and workspace paths are excluded. Text and diffs may contain sensitive information. Download checkpoints and individual proposals privately. Delete cloud history explicitly when needed. Deleting a local thread does not erase remote copies.
+
+The dashboard can create threads, save prompts and plans, download a checkpoint, show changed text, record or withdraw a decision on the current diff and restore old content as a fresh revision. Notifications are in-app while connected. Concurrent saves use an atomic revision check. A stale tab keeps its draft and offers a comparison. A changed proposal or restored web checkpoint clears its approval. Desktop import never runs a prompt, writes a file, inherits an approval to run tools or enables undo of a remote file write. It checks pending edits against both the local editor and disk. Recovering different conversation history opens a separate thread in Ask mode. Switch to Agent and review locally to apply.
+
 ## Desktop threads
 
 Preview 5 development adds explicit import and download of codenith.thread.v1 conversations. The importer accepts six turns and a follow-up draft up to 16,000 characters, subject to the API request limit of 70,000 bytes. Keep at most 30 threads per account. Saves and deletions require the current revision. Downloads include text and unsaved edits to the draft. A downloaded thread carries no permission to run tools or apply edits.

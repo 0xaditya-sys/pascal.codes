@@ -2,11 +2,13 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
-## 0.8.0 Preview 5 in development
+## 0.8.0 Preview 5
 
-The first increment adds manual thread transfer to the cloud dashboard. Use **Copy for Web** in desktop Agent, then **Desktop threads** in a deployment with the new migration. Review the JSON before import. Up to six conversation turns and a draft transfer as text. Files, tool calls, credentials from session metadata and approval records are excluded. Never put secrets in a message. Draft saves detect conflicting revisions. Download the draft before reloading a conflict. Open its JSON in the offline companion or copy the prompt to desktop Agent.
+Choose **Thread Sync** in desktop Agent or the Command Palette in a trusted project. Select **Sync this thread** or **Resume a cloud thread**, confirm your private Codenith Cloud address and click **Pair desktop** in the signed-in tab. Allow this Site to connect to the local device if your browser asks. Keep that tab open while using sync. Use **Thread sync** in another browser signed into the same account to update a plan or draft, compare proposals, request changes and approve a specific diff.
 
-The hosted page currently serves Preview 4. Automatic synchronization, checkpoints and approval handoff are still planned.
+After pairing, completed turns, plans, prompt drafts and reviewable files sync automatically. A changing desktop thread or active operation pauses transfers. The desktop checks again roughly every six seconds. The web dashboard shows updates in its notification history. The session ends on disconnect, a thread switch or after eight hours. Restart pairing to reconnect. A browser on another device can edit stored checkpoints but only the paired local tab connects to desktop.
+
+A web approval records a review decision. It grants no filesystem or tool access. Inspect each proposal locally before applying. A changed file requires another review. Resolve simultaneous edits by preserving both threads, choosing a revision or merging the drafts. Checkpoints can be downloaded or restored. Review [capacity and privacy limits](codenith-cloud/README.md#thread-sync) before sharing sensitive projects. The offline ZIP still uses explicit JSON transfer.
 
 ## 0.8.0 Preview 4
 

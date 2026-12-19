@@ -119,6 +119,7 @@
 		const review = button(label('reviewFile') + ' ' + edit.path, 'file-name', () => action('review'), 'file');
 		review.append(node('span', '', edit.path), node('span', 'plus', '+' + edit.added), node('span', 'minus', '−' + edit.removed));
 		row.append(review);
+		if (edit.vote) { row.append(node('span', 'recovery-note', edit.vote === 'approve' ? 'Approved on web · confirm locally' : 'Changes requested')); }
 		if (edit.recovery && edit.recovery !== 'ready') {
 			review.disabled = edit.recovery !== 'changed';
 			if (edit.state === 'pending' && edit.recovery === 'changed') {
@@ -366,6 +367,9 @@
 		}
 		if (changed || !next.trusted) { hideAssignments(true); }
 		state = next;
+		if (changed && typeof state.cloudDraft === 'string') { prompt.value = state.cloudDraft; }
+		$('threadSync').classList.toggle('enabled', state.cloudRev !== undefined);
+		$('threadSync').title = state.cloudRev !== undefined ? 'Sync active · r' + state.cloudRev : 'Pair or resume a cloud thread';
 		$('ssh').classList.toggle('enabled', !!state.sshStatus);
 		$('ssh').title = state.sshStatus || $('ssh').textContent;
 		$('skills').disabled = !state.trusted || !state.root || state.busy;
@@ -420,6 +424,7 @@
 		const atEnd = changed || messages.scrollTop + messages.clientHeight > messages.scrollHeight - 50;
 		$('nextEdit').hidden = (state.turns || []).flatMap(turn => turn.edits).filter(edit => edit.state === 'pending').length < 2;
 		$('conversation').replaceChildren();
+		if (state.cloudPlan) { $('conversation').append(node('div', 'question', 'Shared plan\n' + state.cloudPlan)); }
 		for (const [index, turn] of (state.turns || []).entries()) {
 			const section = node('div', 'turn');
 			section.append(node('div', 'question', turn.prompt));
@@ -502,6 +507,7 @@
 			return;
 		}
 		submitting = true;
+		if (state.id) { send('cloudDraft', { id: state.id, prompt: '' }); }
 		send('send', { prompt: prompt.value });
 	}
 
@@ -778,6 +784,7 @@
 		event.stopImmediatePropagation();
 	}, true);
 	prompt.oninput = () => {
+		if (state?.id) { send('cloudDraft', { id: state.id, prompt: prompt.value }); }
 		resize();
 		if (menuKind !== 'files') { paths = undefined; }
 		showFiles();
@@ -816,6 +823,10 @@
 		if (event.data?.type === 'capture') { showCapture(event.data); }
 		if (event.data?.type === 'captureDone') { capturing = false; $('inspector').setAttribute('aria-busy', 'false'); }
 		if (event.data?.type === 'focus') { prompt.focus(); }
+		if (event.data?.type === 'cloudDraft' && state?.id === event.data.id) {
+			prompt.value = event.data.text;
+			resize();
+		}
 		if (event.data?.type === 'steered' && state?.id === event.data.id && prompt.value === event.data.text) {
 			prompt.value = '';
 			resize();
