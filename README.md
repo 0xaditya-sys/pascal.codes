@@ -2,6 +2,16 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
+## 0.8.0 Preview 1 in development
+
+The browser companion lets you read and draft a follow-up to a desktop conversation offline. Open [codenith-web/index.html](codenith-web/index.html) from a local checkout in a browser. The Windows desktop and browser companion are packaged separately in CI.
+
+1. In the Preview 1 desktop app, open a completed Agent conversation and choose **Copy for Web**. Confirm only after reviewing your messages. Clipboard history can retain private text.
+2. Paste into the browser companion and choose **Import thread**. The handoff includes up to six exchanges, capped at 16,000 characters per prompt and 12,000 per response. Messages may contain code. Attachments, credentials stored by the app, tool logs and edit records are excluded.
+3. Draft a follow-up, choose **Copy prompt**, then paste it into the desktop Agent and review it before sending. **Save thread** stores a private JSON file with the messages and draft. **Open JSON file** restores it.
+
+The page keeps threads in memory for this tab only. It makes no model requests. Hosted accounts, repository access and background jobs remain upcoming.
+
 ## Codenith 0.7.0
 
 [Download Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.7.0/Codenith-0.7.0-windows-x64.zip) · [Release and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.7.0)

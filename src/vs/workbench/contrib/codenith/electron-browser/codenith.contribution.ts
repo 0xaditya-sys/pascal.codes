@@ -7,6 +7,8 @@ import './codenith.css';
 import { mainWindow } from '../../../../base/browser/window.js';
 import * as dom from '../../../../base/browser/dom.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
+import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
+import { webHandoff } from '../../../../platform/codenith/common/webHandoff.js';
 import { ITerminalService } from '../../terminal/browser/terminal.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
@@ -129,6 +131,7 @@ for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
 	['ssh', t("SSH Projects"), 0, false],
+	['webHandoff', t("Copy for Web"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
 	['nextEdit', t("Review Next Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketRight, false],
@@ -192,6 +195,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@IEditorService private readonly editors: IEditorService,
 		@IViewsService private readonly views: IViewsService,
 		@IWebviewService private readonly webviews: IWebviewService,
+		@IClipboardService private readonly clipboard: IClipboardService,
 		@ITerminalService private readonly terminals: ITerminalService,
 		@IPathService private readonly paths: IPathService,
 		@IFileService private readonly fileService: IFileService,
@@ -405,6 +409,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'webHandoff': await this.copyForWeb(); break;
 				case 'ssh': await this.sshProjects(); break;
 				case 'toggle': this.switchMode(this.overlay.hidden); break;
 				case 'newThread': this.select(); this.switchMode(true); break;
@@ -555,6 +560,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.select(); return;
 			case 'configure': await this.configure(); return;
+			case 'webHandoff': await this.copyForWeb(); return;
 			case 'ssh': await this.sshProjects(); return;
 			case 'openFolder': await this.commands.executeCommand('workbench.action.files.openFolder'); return;
 			case 'trust': await this.commands.executeCommand('workbench.trust.manage'); return;
@@ -777,6 +783,25 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				break;
 			}
 		}
+	}
+
+	private async copyForWeb(): Promise<void> {
+		this.checkWorkspace();
+		const thread = this.current;
+		const text = thread && webHandoff(thread.turns);
+		if (!thread || !text || this.activeTask) {
+			this.warn(t("Choose a thread with a completed reply first."));
+			return;
+		}
+		const result = await this.dialogs.confirm({
+			message: t("Copy this conversation for Codenith Web?"),
+			detail: t("Up to six recent prompts and replies will go to your system clipboard. They may contain private code or secrets. Review the conversation before sharing it. Attachments, edit records and tool logs are excluded."),
+			primaryButton: t("Copy for Web")
+		});
+		if (!result.confirmed || this.current !== thread || this.root !== thread.root || this.activeTask || webHandoff(thread.turns) !== text) { return; }
+		this.checkWorkspace();
+		await this.clipboard.writeText(text);
+		this.notifications.info(t("Conversation copied. Paste it into Codenith Web."));
 	}
 
 	private stopSync(): void {

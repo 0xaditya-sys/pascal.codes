@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codenith Web · Threads</title>
+<style>
+:root{color-scheme:dark;--line:#333536;--muted:#aaaead;--mint:#a3edcd;font:14px/1.55 system-ui,-apple-system,sans-serif;color:#f2f3f1;background:#1b1c1d}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;display:grid;grid-template-columns:244px minmax(0,1fr);height:100dvh}
+aside,main{min-height:0;display:flex;flex-direction:column}
+aside{background:#141516;border-right:1px solid var(--line);padding:20px 12px 14px}
+header,.brand,.row,button,.status{display:flex;align-items:center;gap:10px}
+header{height:57px;flex:none;border-bottom:1px solid var(--line);padding:0 24px}
+.brand{font-size:16px;font-weight:650;letter-spacing:-.5px;padding-left:8px;margin-bottom:28px}
+.logo{width:24px;height:24px;fill:none;stroke:var(--mint);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.brand small{font-size:11px;color:var(--mint);font-weight:500;padding:2px 6px;background:#20352e;border-radius:5px;letter-spacing:.3px}
+button,textarea{font:inherit;color:inherit;border-radius:9px}
+button{border:1px solid transparent;background:transparent;padding:8px 12px;cursor:pointer;text-align:left}
+button:hover{background:#303232}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--mint);outline-offset:1px}
+.primary{background:#ecf0ee;color:#171918;font-weight:600;white-space:nowrap}
+.primary:enabled:hover{background:var(--mint)}
+.outline{border-color:#3b3d3d}
+.muted,.status,p,small{color:var(--muted)}
+.status{font-size:12px;margin-left:auto;white-space:nowrap}
+.status:before{content:"";width:7px;height:7px;background:var(--mint);border-radius:50%}
+#new{width:100%;background:#242627;border-color:var(--line)}
+#new:hover{background:#303232}
+#new span{font-size:20px;line-height:18px}
+h2{margin:28px 10px 8px;font-size:11px;font-weight:550;letter-spacing:1.3px;text-transform:uppercase;color:#929593}
+#threads{overflow:auto;flex:1}
+#threads button,#threads small{display:block;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:9px}
+#threads button[aria-current=true]{background:#292b2b;color:var(--mint)}
+aside footer{padding:12px 9px 0;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+#body{flex:1;overflow:auto}
+.center{width:min(720px,calc(100% - 48px));margin:0 auto}
+#start{width:min(530px,calc(100% - 40px));min-height:100%;display:grid;align-content:center;padding:32px 0;margin:auto}
+#start .logo{width:49px;height:49px}
+h1{font-size:clamp(25px,3vw,33px);line-height:1.2;font-weight:550;margin:18px 0 0;letter-spacing:-1.2px}
+p{margin:10px 0 22px}
+strong{font-weight:580;color:#e4e6e5}
+textarea{display:block;resize:vertical;min-height:86px;max-height:35vh;padding:14px 16px;background:#242627;border:1px solid #424545;width:100%}
+#paste{min-height:130px;font:13px/1.6 ui-monospace,monospace}
+.row{margin-top:14px;justify-content:space-between}
+#message{min-height:30px;font-size:13px;color:#ecac91;margin:12px 0 0}
+#transcript{padding:18px 0 24px}
+article{padding:20px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:15px}
+article.user{background:#2b2d2d;border-radius:16px 16px 3px 16px;margin:12px 0 4px auto;padding:12px 18px;width:fit-content;max-width:86%}
+article.agent:before{content:"Codenith";display:block;color:var(--mint);margin-bottom:10px;font-size:13px;font-weight:600}
+#composer{padding:12px 0 20px;border-top:1px solid var(--line)}
+#composer .row{flex-wrap:wrap}
+#note{font-size:12px;color:var(--muted);margin-top:8px}
+#menu{display:none}
+@media(max-width:720px){
+	body{display:block}
+	main{height:100dvh}
+	aside{display:none;position:fixed;inset:57px auto 0 0;width:min(300px,92%);z-index:1;box-shadow:8px 20px 44px #0006}
+	aside.visible{display:flex}
+	header{padding:0 10px;gap:5px}
+	#menu{display:block;font-size:19px}
+	.center{width:calc(100% - 32px)}
+	#composer{padding-bottom:12px}
+	button{padding:8px 10px}
+	textarea{font-size:16px}
+}
+</style>
+</head>
+<body>
+<aside id="rail">
+	<div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <small>WEB</small></div>
+	<button id="new"><span aria-hidden="true">＋</span> Import thread</button>
+	<h2>Threads</h2>
+	<nav id="threads" aria-label="Imported threads"><small>No threads in this tab</small></nav>
+	<footer>0.8.0 Preview 1<br>Threads stay in this tab. Save a file to keep your draft.</footer>
+</aside>
+<main>
+	<header><button id="menu" aria-label="Toggle threads" aria-expanded="false" aria-controls="rail">☰</button><strong id="heading">Import thread</strong><span class="status">Local session</span></header>
+	<div id="body">
+		<section id="start">
+			<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><use href="#mark"/></svg>
+			<h1>Continue a desktop thread</h1>
+			<p>In Codenith Agent, choose <strong>Copy for Web</strong>. Paste the conversation here to review it and draft your next prompt.</p>
+			<textarea aria-label="Conversation from desktop" id="paste" spellcheck="false" placeholder="Paste a Codenith conversation…" maxlength="1100000"></textarea>
+			<div class="row"><button id="open" class="outline">Open JSON file</button><button id="import" class="primary">Import thread →</button></div>
+			<input id="file" type="file" accept=".json,application/json" hidden>
+			<div role="alert" id="message"></div>
+		</section>
+		<section class="center" id="transcript" aria-label="Conversation" hidden></section>
+	</div>
+	<section class="center" id="composer" hidden>
+		<textarea id="draft" maxlength="16000" spellcheck="false" aria-label="Next prompt" placeholder="Draft your follow-up…"></textarea>
+		<div class="row"><button id="save" class="outline">Save thread</button><button id="copy" class="primary" disabled>Copy prompt ↗</button></div>
+		<div role="status" id="note"></div>
+	</section>
+</main>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const threads = [];
+let active;
+function rail(show) {
+	get('rail').classList.toggle('visible', show);
+	get('menu').setAttribute('aria-expanded', String(show));
+}
+function select(thread) {
+	active = thread;
+	rail(false);
+	get('heading').textContent = thread ? 'Thread review' : 'Import thread';
+	get('start').hidden = !!thread;
+	get('composer').hidden = get('transcript').hidden = !thread;
+	get('message').textContent = '';
+	if (threads.length) {
+		get('threads').replaceChildren(...threads.map(item => {
+			const button = document.createElement('button');
+			button.textContent = item.messages[0].prompt;
+			button.setAttribute('aria-current', String(item === active));
+			button.onclick = () => select(item);
+			return button;
+		}));
+	}
+	get('transcript').replaceChildren();
+	if (!thread) { get('paste').focus(); return; }
+	for (const { prompt, answer } of thread.messages) {
+		for (const [role, text] of [['user', prompt], ['agent', answer]]) {
+			const el = document.createElement('article');
+			el.className = role;
+			el.setAttribute('aria-label', role === 'user' ? 'You' : 'Codenith');
+			el.textContent = text;
+			get('transcript').append(el);
+		}
+	}
+	get('draft').value = thread.draft;
+	get('note').textContent = 'Copy your prompt into desktop Agent to send it.';
+	get('copy').disabled = !thread.draft.trim();
+	get('body').scrollTop = get('body').scrollHeight;
+}
+function importThread(text) {
+	try {
+		if (text.length > 1100000) { throw Error(); }
+		const data = JSON.parse(text);
+		if (data.format !== 'codenith.thread.v1' || !Array.isArray(data.messages) || !data.messages.length || data.messages.length > 6) { throw Error(); }
+		const field = (value, max, empty = false) => {
+			if (typeof value !== 'string' || value.length > max || (!empty && !value.trim())) { throw Error(); }
+			return value;
+		};
+		const messages = data.messages.map(m => ({ prompt: field(m.prompt,16000), answer: field(m.answer,12000) }));
+		const thread = { format: data.format, messages, draft: field(data.draft ?? '',16000,true) };
+		threads.unshift(thread);
+		get('paste').value = '';
+		select(thread);
+	} catch {
+		get('message').textContent = 'Could not open this thread. Use Copy for Web or a saved Codenith JSON file.';
+	}
+}
+get('menu').onclick = () => rail(!get('rail').classList.contains('visible'));
+get('new').onclick = () => select();
+get('import').onclick = () => importThread(get('paste').value);
+get('open').onclick = () => get('file').click();
+get('file').onchange = async event => {
+	const file = event.target.files[0];
+	event.target.value = '';
+	if (!file) { return; }
+	try {
+		if (file.size > 1200000) { throw Error(); }
+		importThread(await file.text());
+	} catch { get('message').textContent = 'Choose a readable Codenith JSON file under 1.2 MB.'; }
+};
+get('draft').oninput = event => {
+	active.draft = event.target.value;
+	get('copy').disabled = !active.draft.trim();
+	get('note').textContent = 'Draft in this tab only. Save the thread before closing.';
+};
+get('copy').onclick = async () => {
+	try {
+		await navigator.clipboard.writeText(active.draft);
+		get('note').textContent = 'Copied. Paste into desktop Agent and review before sending.';
+	} catch {
+		get('draft').select();
+		get('note').textContent = 'Clipboard unavailable. Copy the selected prompt with Ctrl+C or ⌘C.';
+	}
+};
+get('save').onclick = () => {
+	const url = URL.createObjectURL(new Blob([JSON.stringify(active)], { type: 'application/json' }));
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = 'codenith-thread.json';
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+	get('note').textContent = 'The file includes the conversation and your draft. Keep it private.';
+};
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { rail(false); } });
+</script>
+</body>
+</html>

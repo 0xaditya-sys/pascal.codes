@@ -481,6 +481,11 @@ const labels = new Map<string, string>([
 	["Local: {0}\\nRemote: {1}\\n\\nEvery 15 seconds, saved changes can overwrite the other copy without another prompt. Both sides must be trusted. Deletions and conflicts are skipped. Stops when you switch projects or close this window.", localize('codenith.472', "Local: {0}\\nRemote: {1}\\n\\nEvery 15 seconds, saved changes can overwrite the other copy without another prompt. Both sides must be trusted. Deletions and conflicts are skipped. Stops when you switch projects or close this window.")],
 	["Start Continuous Sync", localize('codenith.473', "Start Continuous Sync")],
 	["Connecting…", localize('codenith.474', "Connecting…")],
+	["Copy for Web", localize('codenith.475', "Copy for Web")],
+	["Choose a thread with a completed reply first.", localize('codenith.476', "Choose a thread with a completed reply first.")],
+	["Copy this conversation for Codenith Web?", localize('codenith.477', "Copy this conversation for Codenith Web?")],
+	["Up to six recent prompts and replies will go to your system clipboard. They may contain private code or secrets. Review the conversation before sharing it. Attachments, edit records and tool logs are excluded.", localize('codenith.478', "Up to six recent prompts and replies will go to your system clipboard. They may contain private code or secrets. Review the conversation before sharing it. Attachments, edit records and tool logs are excluded.")],
+	["Conversation copied. Paste it into Codenith Web.", localize('codenith.479', "Conversation copied. Paste it into Codenith Web.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {
