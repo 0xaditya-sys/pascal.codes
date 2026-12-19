@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '2b4eb41dd4d5a387df521fb0328b1f8d492e4980'
+          ref: '380777b410e463c1b46f281cdac8707aab72ba29'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -29,7 +29,8 @@ jobs:
         run: |
           npm run gulp compile-client
           docker pull node:22-bookworm-slim
-          CODENITH_DOCKER_TEST=1 node --test test/codenith/*.test.cjs
+          if [ ! -x /usr/sbin/sshd ]; then sudo apt-get update -qq && sudo apt-get install -y openssh-server; fi
+          CODENITH_SSH_TEST=1 CODENITH_DOCKER_TEST=1 node --test test/codenith/*.test.cjs
       - name: Live inference with Ollama in a disposable project
         timeout-minutes: 8
         run: |
@@ -475,6 +476,20 @@ jobs:
                 await until(async()=>!(await page.locator('.quick-input-list .monaco-list-row').filter({hasText:'Remove Provider Key'}).count()),'remove picker');
                 await page.locator('.quick-input-list .monaco-list-row').filter({hasText:label}).first().click();
                 await until(async()=> (await agent.locator('#provider').innerText()).includes('Local Tools'),'offline after key removal');
+              }
+              {
+                await agent.locator('#ssh').evaluate(el=>el.click());
+                await page.locator('.quick-input-list .monaco-list-row:visible').filter({hasText:'Open SSH Project'}).first().click();
+                await input.fill('codenith-test.invalid');
+                await input.press('Enter');
+                await page.locator('.quick-input-widget').filter({hasText:'Absolute project directory'}).first().waitFor();
+                await input.fill('/srv/test-project');
+                await input.press('Enter');
+                await dialog.locator('.monaco-button').filter({hasText:'Download and Open'}).first().waitFor();
+                assert((await dialog.innerText()).includes('/srv/test-project'));
+                await dialog.locator('.monaco-button').filter({hasText:'Cancel'}).first().click();
+                await dialog.waitFor({state:'hidden'});
+                console.log('PASS - Windows SSH project flow displayed the destination and respected cancellation before connecting');
               }
               console.log('PASS - Windows switched Gemini and Claude profiles in one existing thread and returned to Local Tools after removing each dummy key');
               {
