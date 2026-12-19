@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '43bbcf80f0fff47cd63888d7148698cf050ed14a'
+          ref: '412f499db662aefd8b3b4d2988bc0305c8f51cd3'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -282,7 +282,18 @@ jobs:
                 streams++;
                 res.writeHead(200,{'Content-Type':'text/event-stream'});
                 const delta = content=>res.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\r\n\r\n');
-                if(streams>7) {
+                if(streams>=10) {
+                  const data=JSON.parse(input.messages[1].content);
+                  assert.equal(data.skill.name,'Check Sample');
+                  assert.equal(data.skill.instructions,'Consult the echo tool.');
+                  assert.deepEqual(data.tools.map(t=>t.name),['echo_sample']);
+                  if(streams===10){
+                    delta(JSON.stringify({action:'mcp',index:0,args:{sample:'approved'}}));
+                  }else{
+                    assert.equal(JSON.parse(input.messages.at(-1).content).result.text,'Echoed approved');
+                    delta(JSON.stringify({action:'finish',message:'Workflow completed from verified result'}));
+                  }
+                }else if(streams>7) {
                   const task=JSON.parse(input.messages[1].content).task;
                   assert(input.messages[0].content.includes('Do not edit'));
                   delta(JSON.stringify({action:'finish',message:'Completed '+task}));
@@ -453,7 +464,7 @@ jobs:
                 assert.equal(await agent.locator('.thread .row .info span').filter({hasText:'Research · Review TODOs'}).count(),1);
                 assert.equal(git('worktree','list','--porcelain').match(/^worktree /gm).length,1);
                 assert.equal(fs.readFileSync(tracked,'utf8'),initial.replace('small','large'));
-                fixtureServer.close();
+
                 console.log('PASS - Windows automatic delegation split a goal, enforced read-only, ran two workers and combined both reports');
                 const rowFor=text=>page.locator('.quick-input-list .monaco-list-row:visible').filter({hasText:text}).first();
                 const tools=agent.locator('#mcp[aria-label="MCP Tools"]');
@@ -494,6 +505,42 @@ jobs:
                 assert.equal(fs.readFileSync(callsFile,'utf8').trim(),'{"sample":"demo"}');
                 assert.equal(streams,9);
                 console.log('PASS - Windows MCP server discovery, denied call, one approved call, text review and unsent attachment');
+                fs.writeFileSync(path.join(workspace,'sample.codenith.json'),JSON.stringify({name:'Fixture Pack',skills:[{name:'Check Sample',instructions:'Consult the echo tool.',tools:['preview-fixture/echo_sample']}]}));
+                const skills=agent.locator('#skills');
+                const approve=async title=>dialog.locator('.monaco-button').filter({hasText:title}).first().click();
+                await skills.click();
+                await rowFor('Install Plugin from Project').click();
+                await rowFor('sample.codenith.json').click();
+                await approve('Install');
+                await agent.locator('#toast').filter({hasText:'Updated project skills'}).waitFor();
+                await skills.click();
+                await rowFor('Check Sample').click();
+                await agent.locator('.skill-chip').filter({hasText:'Check Sample'}).waitFor();
+                await tools.click();
+                await rowFor('Enable Automatic Selection').click();
+                await approve('Enable');
+                await agent.locator('#mcp.enabled').waitFor();
+                await ask('Use the echo tool for the approved sample');
+                await dialog.filter({hasText:'Allow the agent'}).waitFor();
+                assert.equal(fs.readFileSync(callsFile,'utf8').trim().split('\n').length,1);
+                await approve('Run Tool');
+                await dialog.filter({hasText:'Echoed approved'}).waitFor();
+                assert.equal(streams,10);
+                await approve('Share Result');
+                await agent.locator('.answer').filter({hasText:'Workflow completed from verified result'}).waitFor();
+                assert.equal(streams,11);
+                assert.equal(fs.readFileSync(callsFile,'utf8').trim().split('\n').length,2);
+                assert.equal(await agent.locator('.skill-chip').count(),0);
+                await skills.click();
+                await rowFor('Manage Skills and Plugins').click();
+                await rowFor('Fixture Pack').click();
+                await rowFor('Disable').click();
+                await skills.click();
+                await rowFor('Create Skill').waitFor();
+                assert.equal(await rowFor('Check Sample').count(),0);
+                await page.keyboard.press('Escape');
+                fixtureServer.close();
+                console.log('PASS - Windows installed and disabled a plugin, applied its skill, selected a live MCP tool and shared the reviewed response');
               }
               console.log('PASS - real desktop showed a draft from a held SSE fixture before completion and rejected the proposal without writing');
             } catch (err) {
