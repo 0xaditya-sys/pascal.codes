@@ -215,7 +215,7 @@
 			const passed = check.exitCode === 0;
 			const details = node('details', 'check-output' + (passed ? '' : ' failed'));
 			details.open = !passed;
-			const summary = node('summary', '', label('localLog'));
+			const summary = node('summary', '', label(check.isolated ? 'isolatedLog' : 'localLog'));
 			summary.append(node('span', '', label(passed ? 'passed' : 'failed') + (check.exitCode === null ? '' : ' · ' + check.exitCode)));
 			details.append(summary, node('pre', '', check.output));
 			section.append(details);
@@ -224,13 +224,23 @@
 		if (!command || !['agent', 'debug'].includes(state.mode) || state.busy) { return; }
 		const actions = node('div', 'check-buttons');
 		const caption = turn.check ? label('retry') : label('test') + ' · ' + command;
-		const run = button(command, 'rerun', () => send('verify', { command }), 'terminal');
+		const run = button(command, 'rerun', () => send(turn.check?.isolated ? 'isolate' : 'verify', { command }), 'terminal');
 		run.append(node('span', '', caption));
 		actions.append(run);
 		if (turn.check && turn.check.exitCode !== 0) {
 			const diagnose = button(label('diagnose'), 'diagnose', () => send('diagnose', { id: state.id, index }), 'model');
 			diagnose.append(node('span', '', label('diagnose')));
 			actions.append(diagnose);
+			if (state.mode === 'agent' && !turn.check.trial) {
+				const repair = button(label('repair'), 'repair rerun', () => send('repair', { id: state.id, index }), 'model');
+				repair.append(node('span', '', label('repair')));
+				actions.append(repair);
+			}
+		}
+		if (turn.check?.exitCode === 0) {
+			const review = button(label('reviewGit'), 'rerun', () => send('reviewGit'), 'file');
+			review.append(node('span', '', label('reviewGit')));
+			actions.append(review);
 		}
 		section.append(actions);
 	}
@@ -242,6 +252,16 @@
 			prompt.value = drafts.get(next.id || next.root) || '';
 		}
 		if (changed || !next.trusted || next.mode !== state?.mode) { paths = undefined; closeMenu(); }
+		if (!next.trusted || (state && (next.root !== state.root || (state.id && next.id !== state.id)))) {
+			stopInspecting();
+			iframe.removeAttribute('src');
+			iframe.hidden = true;
+			$('blank').hidden = false;
+			history.length = 0;
+			pointer = -1;
+			address.value = '';
+			updateNav();
+		}
 		state = next;
 		$('mode').disabled = state.busy;
 		$('mode').dataset.mode = state.mode;
@@ -341,11 +361,11 @@
 		if (!state.trusted) { send('trust'); return; }
 		if (!prompt.value.trim() || submitting) { return; }
 		closeMenu();
-		const test = prompt.value.trim().match(/^\/test(?:\s+(.+))?$/);
+		const test = prompt.value.trim().match(/^\/(test|isolate)(?:\s+(.+))?$/);
 		if (test) {
 			if (!['agent', 'debug'].includes(state.mode)) { toast(label('checkHint')); return; }
-			if (test[1] && !state.checks.includes(test[1])) { $('checks').click(); return; }
-			send('verify', { command: test[1] });
+			if (test[2] && !state.checks.includes(test[2])) { $('checks').click(); return; }
+			send(test[1] === 'isolate' ? 'isolate' : 'verify', { command: test[2] });
 			prompt.value = '';
 			resize();
 			return;
@@ -363,7 +383,7 @@
 		document.body.classList.toggle('collapsed', narrow());
 		renderThreads();
 		if (show) { address.focus(); address.select(); }
-		else { prompt.focus(); }
+		else { stopInspecting(); prompt.focus(); }
 	}
 
 	function navigate(value, remember) {
@@ -378,6 +398,7 @@
 				history.push(url.href);
 			}
 			address.value = url.href;
+			stopInspecting();
 			iframe.src = url.href;
 			iframe.hidden = false;
 			$('blank').hidden = true;
@@ -392,6 +413,86 @@
 		$('back').disabled = pointer < 1;
 		$('forward').disabled = pointer >= history.length - 1;
 		$('refresh').disabled = pointer < 0;
+		$('inspect').disabled = pointer < 0;
+	}
+	let inspecting = false;
+	let capturing = false;
+	let target;
+	let point;
+	let paint;
+	let interaction = false;
+	function stopInspecting() {
+		if (!inspecting) { return; }
+		inspecting = false;
+		capturing = false;
+		$('inspect').setAttribute('aria-pressed', 'false');
+		$('inspector').hidden = true;
+		$('annotation').hidden = $('outline').hidden = $('console').hidden = true;
+		$('shot').removeAttribute('src');
+		$('note').value = '';
+		iframe.hidden = pointer < 0;
+		if (state?.trusted) { send('preview', { preview: { action: 'close' } }); }
+	}
+	function capture(action, details = {}) {
+		if (!inspecting || capturing || !state?.trusted || !history[pointer]) { return; }
+		capturing = true;
+		$('inspector').setAttribute('aria-busy', 'true');
+		send('preview', { preview: { action, url: history[pointer], ...details } });
+	}
+	$('inspect').onclick = () => {
+		if (inspecting) { stopInspecting(); return; }
+		if (!state?.trusted || pointer < 0) { return; }
+		inspecting = true;
+		iframe.hidden = true;
+		$('inspector').hidden = false;
+		$('inspect').setAttribute('aria-pressed', 'true');
+		$('pick').click();
+		capture('open');
+	};
+	$('capture').onclick = () => capture('capture');
+	for (const id of ['pick', 'interact']) {
+		$(id).onclick = () => {
+			interaction = id === 'interact';
+			$('interact').setAttribute('aria-pressed', String(interaction));
+			$('pick').setAttribute('aria-pressed', String(!interaction));
+			$('shot').classList.toggle('interact', interaction);
+		};
+	}
+	$('shot').onclick = event => {
+		if (capturing) { return; }
+		const bounds = $('shot').getBoundingClientRect();
+		point = { x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height };
+		paint = undefined;
+		$('note').value = '';
+		capture(interaction ? 'click' : 'inspect', point);
+	};
+	$('paint').onchange = () => {
+		if (capturing || !target) { return; }
+		paint = $('paint').value;
+		capture('style', { ...point, color: paint });
+	};
+	$('annotate').onclick = () => {
+		if (!target || capturing) { return; }
+		const note = [label('element') + ' · ' + target.selector, JSON.stringify(target.text),
+			paint && label('style') + ' ' + paint, $('note').value.trim()].filter(Boolean).join('\n');
+		prompt.value = [prompt.value.trim(), note].filter(Boolean).join('\n\n');
+		if (window.innerWidth <= 680) { switchPreview(false); }
+		resize();
+		prompt.focus();
+	};
+	function showCapture(data) {
+		if (!inspecting) { return; }
+		$('shot').src = data.image;
+		$('console').textContent = data.logs.join('\n');
+		$('console').hidden = !data.logs.length;
+		target = data.element;
+		$('annotation').hidden = $('outline').hidden = !target;
+		if (!target) { return; }
+		$('selector').textContent = target.selector;
+		$('description').textContent = target.text + ' · ' + target.color;
+		for (const [prop, key] of [['left', 'x'], ['top', 'y'], ['width', 'width'], ['height', 'height']]) {
+			$('outline').style[prop] = (100 * target[key]) + '%';
+		}
 	}
 	$('previewToggle').onclick = () => switchPreview(!split);
 	$('closePreview').onclick = () => switchPreview(false);
@@ -524,9 +625,9 @@
 	$('checks').onclick = () => {
 		if (menuKind === 'checks') { closeMenu(); return; }
 		if (!['agent', 'debug'].includes(state.mode)) { toast(label('checkHint')); return; }
-		choices('checks', label('test'), state.checks.map(command => ({
+		choices('checks', label('test'), [{ name: label('isolated'), hint: 'Docker', icon: 'terminal', choose: () => send('isolate') }, ...state.checks.map(command => ({
 			name: command, icon: 'terminal', choose: () => send('verify', { command })
-		})));
+		}))]);
 	};
 	document.addEventListener('pointerdown', event => {
 		if (!menu.hidden && !event.target.closest('#choices,#mode,#checks')) { closeMenu(); }
@@ -580,6 +681,8 @@
 			paths = event.data.choices;
 			showFiles();
 		}
+		if (event.data?.type === 'capture') { showCapture(event.data); }
+		if (event.data?.type === 'captureDone') { capturing = false; $('inspector').setAttribute('aria-busy', 'false'); }
 		if (event.data?.type === 'focus') { prompt.focus(); }
 		if (event.data?.type === 'steered' && state?.id === event.data.id && prompt.value === event.data.text) {
 			prompt.value = '';

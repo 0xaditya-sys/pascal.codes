@@ -17,6 +17,8 @@
 		data-selected="[[selected]]" data-line="[[Line]]" data-hunks="[[Select changes]]" data-reject="[[Reject Edit]]"
 		data-checking="[[Checking file…]]" data-unavailable="[[File unavailable or excluded]]" data-changed="[[File changed since this checkpoint]]" data-recheck="[[Recheck Files]]" data-recovered="[[Recovered from this device. Review changes before continuing.]]" data-expired="[[Some edits could not be recovered. Check the files before continuing.]]"
 		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
+		data-element="[[Selected element]]" data-style="[[Set text color to]]" data-note="[[Visual note]]"
+		data-repair="[[Repair and Test]]" data-isolated="[[Run Isolated]]" data-isolated-log="[[Docker · Offline]]" data-review-git="[[Review Git Changes]]"
 		data-test="[[Run Check]]" data-passed="[[Passed]]" data-failed="[[Failed]]" data-retry="[[Run Again]]" data-diagnose="[[Diagnose]]"
 		data-no-files="[[No matching files]]" data-loading="[[Finding files…]]" data-files="[[Project Files]]" data-local-log="[[Output is local]]"
 		data-agent-hint="[[Edit files and run approved checks]]" data-plan-hint="[[Plan a change without editing]]" data-read-hint="[[Explore the code in read-only mode]]"
@@ -115,8 +117,30 @@
 			<button id="forward" aria-label="[[Forward]]" title="[[Forward]]"><svg class="reverse"><use href="#arrow"/></svg></button>
 			<button id="refresh" aria-label="[[Reload]]" title="[[Reload]]"><svg><use href="#reload"/></svg></button>
 			<input id="address" type="url" placeholder="http://localhost:3000" aria-label="[[Local Preview URL]]" spellcheck="false">
+			<button id="inspect" title="[[Inspect in a separate local browser]]" aria-pressed="false">[[Inspect]]</button>
 			<button id="closePreview" title="[[Close Preview]]" aria-label="[[Close Preview]]"><svg><use href="#panel"/></svg></button>
 		</div>
+		<section id="inspector" hidden>
+			<div class="inspect-controls">
+				<button id="pick" aria-pressed="true">[[Select]]</button>
+				<button id="interact" aria-pressed="false">[[Click]]</button>
+				<div class="spacer"></div>
+				<button id="capture" title="[[Refresh Screenshot]]"><svg><use href="#reload"/></svg>[[Capture]]</button>
+			</div>
+			<div id="snapshot"><img id="shot" alt="[[Local page screenshot]]"><div id="outline" hidden></div></div>
+			<div id="annotation" hidden>
+				<div class="inspect-controls"><code id="selector"></code><div class="spacer"></div>
+					<label>[[Text color]] <input type="color" id="paint" value="#7247ed"></label>
+				</div>
+				<div id="description"></div>
+				<div class="inspect-controls">
+					<input id="note" type="text" maxlength="600" aria-label="[[Visual note]]" placeholder="[[Describe a change…]]">
+					<button id="annotate">[[Add to Prompt]]</button>
+				</div>
+			</div>
+			<pre id="console" hidden></pre>
+			<p>[[Separate local session · 1024 × 720. Only the note and selected element details are copied to the composer.]]</p>
+		</section>
 		<div id="blank"><svg><use href="#local"/></svg><h2>[[Local preview]]</h2><p>[[Start your development server in the editor. Enter its localhost URL above and press Enter.]]</p></div>
 		<iframe title="[[Local Development Preview]]" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" hidden></iframe>
 	</section>

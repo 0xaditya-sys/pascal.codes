@@ -26,6 +26,22 @@ Codenith compares recovered changes with the file and open editor. If the file c
 
 Checkpoints are stored in local, machine-scoped workspace storage. Pending changes take priority within a 4 MiB budget for file contents. Older checkpoints can expire. Keep important work in version control. Earlier versions saved text only, so their expired edits cannot be recovered.
 
+### Isolated checks and repair in 0.6.0 Preview 3
+
+Run `/isolate node --test` or choose **Run Isolated** in the checks menu. Review the project, image, command and pending files before granting one run. Each isolated run copies eligible UTF-8 project files and selected proposals into a disposable Linux container with networking disabled. The project folder is never mounted. Checks have two minutes, one CPU, 768 MiB of RAM and a limit of 128 processes. The copy is limited to 2,000 files and 32 MiB in total. The normal project exclusions and 256 KiB file limit apply. A passing result describes that snapshot only.
+
+Install a local Docker engine with Linux containers. Preload the image for the tool you use. Node uses `node:22-bookworm-slim`, Go uses `golang:1-bookworm`, Rust uses `rust:1-bookworm`, and Python uses a locally prepared `codenith-pytest:3.12` image with pytest installed. Provide required dependencies in your local image. Codenith does not install them or fall back to host execution. The separate `/test` command still runs on your computer with approval.
+
+After a failed test or lint check, choose **Repair and Test** in Agent with a configured model. Inspect the output before sharing it. Codenith asks for a minimal repair and offers to rerun the same command against the proposed changes in Docker. Review the diff before accepting. Run the check again after saving, then choose **Review Git Changes** to open Source Control. Committing remains a manual step.
+
+### Inspect a local web app
+
+Open a localhost or 127.0.0.1 page in Preview and click **Inspect**. The inspector opens a separate, temporary 1024 × 720 browser session for that origin. It permits same-origin requests and blocks popups and downloads. Navigation, sessions that require external resources and authenticated flows may behave differently from the live iframe.
+
+- Use **Click** to activate an element in the local app. This can cause real changes on your local server. Choose **Capture** to refresh the screenshot after asynchronous work.
+- Use **Select** to mark an element, inspect its text and selector, and try a temporary text color. Add a note and click **Add to Prompt**. Review the text before sending. The screenshot and console log stay in the inspector.
+- Review and save any source changes through the normal file review. Reload Preview and repeat the action to verify the fix. Reopen Inspect after two idle minutes.
+
 ### Editor and preview
 
 To see an app next to its conversation, run your development server in the terminal and enter its localhost or 127.0.0.1 URL in Preview. Servers can block framing.

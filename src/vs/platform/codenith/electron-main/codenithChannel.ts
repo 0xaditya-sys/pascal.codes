@@ -8,15 +8,27 @@ import { Emitter, Event } from '../../../base/common/event.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { t } from '../common/labels.js';
-import { AgentProgress, AgentRequest, InlineRequest, Turn } from '../common/codenith.js';
+import { AgentProgress, AgentRequest, Edit, InlineRequest, Turn } from '../common/codenith.js';
 import { namedImport } from './workspaceFiles.js';
 import { SemanticIndex } from './semanticIndex.js';
+import type { PreviewBrowser } from './previewBrowser.js';
+import { PreviewAction } from '../common/preview.js';
 import { verify } from './verification.js';
 import { Completion, connect, listFiles, resolveFile, runTask, source } from './agent.js';
 
 
 /** Host local project tools and model requests outside the renderer. Only the workbench can apply changes. */
 export class CodenithChannel extends Disposable implements IServerChannel {
+	private readonly browsers = new Map<string, PreviewBrowser>();
+
+	constructor(private readonly createBrowser?: () => PreviewBrowser) { super(); }
+
+	override dispose(): void {
+		for (const browser of this.browsers.values()) { browser.dispose(); }
+		this.browsers.clear();
+		super.dispose();
+	}
+
 	private readonly steering = new Map<string, (context: string, note: string) => boolean>();
 	private readonly index = new SemanticIndex();
 	private readonly progress = this._register(new Emitter<AgentProgress>());
@@ -26,13 +38,23 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: AgentRequest | InlineRequest | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
 		try {
 			if (token.isCancellationRequested) { controller.abort(); }
 			signal.throwIfAborted();
+			if (command === 'preview' && 'preview' in data && this.createBrowser) {
+				if (data.preview.action === 'close') {
+					this.browsers.get(_ctx)?.dispose();
+					this.browsers.delete(_ctx);
+					return undefined as T;
+				}
+				const browser = this.browsers.get(_ctx) ?? this.createBrowser();
+				this.browsers.set(_ctx, browser);
+				return await browser.run(data.preview) as T;
+			}
 			if (command === 'steer' && 'steerId' in data) {
 				const note = typeof data.note === 'string' ? data.note.trim() : '';
 				return (!!note && note.length <= 4000 && !!this.steering.get(data.steerId)?.(_ctx, note)) as T;
@@ -41,7 +63,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				const requestId = data.progressId;
 				return await verify(data.root, data.command, signal, undefined, requestId ? draft => {
 					this.progress.fire({ requestId, step: '', draft });
-				} : undefined) as T;
+				} : undefined, data.trial) as T;
 			}
 			if (command === 'mentions') { return await listFiles(data.root, signal, true) as T; }
 			if (command === 'list') {

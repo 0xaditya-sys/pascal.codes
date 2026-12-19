@@ -28,6 +28,8 @@ import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
 import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
+import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
+import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
 import { loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
@@ -71,6 +73,7 @@ const autoKey = 'codenith.inlineAutomatic';
 const modelKey = 'codenith.model';
 const local = (): Model => ({ provider: 'local', name: t("Local Tools") });
 interface Request {
+	preview?: PreviewAction;
 	type: string;
 	id?: string;
 	prompt?: string;
@@ -127,6 +130,7 @@ for (const [name, label, keybinding, editor] of [
 
 /** Desktop-owned controller. Lives for the window lifetime, independently of the extension host. */
 class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
+	private previewSequence = 0;
 	private readonly channel: IChannel;
 	private readonly surfaces = new Set<IWebviewElement>();
 	private readonly extra = new Map<string, ContextItem>();
@@ -209,7 +213,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.publish();
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
-			if (!trusted) { this.controller?.cancel(); this.completion?.cancel(); }
+			if (!trusted) { this.closePreview(); this.controller?.cancel(); this.completion?.cancel(); }
 			else { void this.validateRecovery(); }
 			this.publish();
 		}));
@@ -284,6 +288,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this._register(toDisposable(() => {
 			this.controller?.cancel();
 			this.completion?.cancel();
+			this.closePreview();
 			this.switcher.remove();
 			this.overlay.remove();
 		}));
@@ -367,7 +372,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		} catch (error) { this.notifications.error(error); }
 	}
 
+	private closePreview(): void {
+		this.previewSequence++;
+		void this.channel.call('preview', { root: this.root, preview: { action: 'close' } }).catch(() => undefined);
+	}
+
 	private select(thread?: Session): void {
+		this.closePreview();
 		this.current = thread;
 		if (thread) { this.root = thread.root; }
 		this.files.clear();
@@ -497,6 +508,21 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		this.checkWorkspace();
 		switch (request.type) {
+			case 'preview': {
+				const preview = request.preview;
+				if (!preview) { return; }
+				if (preview.action === 'close') { this.closePreview(); return; }
+				const sequence = ++this.previewSequence;
+				try {
+					const capture = await this.channel.call<PreviewCapture>('preview', { root: this.root, preview });
+					if (sequence === this.previewSequence && this.trust.isWorkspaceTrusted()) {
+						void this.agent?.postMessage({ type: 'capture', ...capture });
+					}
+				} finally {
+					if (sequence === this.previewSequence) { void this.agent?.postMessage({ type: 'captureDone' }); }
+				}
+				return;
+			}
 			case 'recheck':
 				if (this.current && request.id === this.current.id) { await this.validateRecovery(); }
 				return;
@@ -578,6 +604,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				return;
 			}
 			case 'verify': await this.runCheck(request.command); break;
+			case 'isolate': await this.runCheck(request.command, true); break;
+			case 'reviewGit':
+				this.switchMode(false);
+				await this.commands.executeCommand('workbench.view.scm');
+				break;
+			case 'repair':
+				if (this.mode === 'agent') { await this.diagnose(request, true); }
+				break;
 			case 'diagnose': await this.diagnose(request); break;
 			case 'attach': {
 				const folder = this.root;
@@ -837,17 +871,21 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		});
 	}
 
-	private async runCheck(requested?: string): Promise<void> {
+	private async runCheck(requested?: string, isolated = false): Promise<void> {
 		this.checkWorkspace();
 		const root = this.root;
 		const mode = this.mode;
 		const session = this.current;
+		const pending = () => session?.turns.flatMap(turn => turn.edits).filter(edit => edit.state === 'pending') ?? [];
+		const proposals = pending().map(edit => ({ edit, version: this.proposal(edit).version }));
 		const validate = () => {
 			this.checkWorkspace();
 			if (root !== this.root || session !== this.current || this.running || this.applying || mode !== this.mode || !canRunChecks(mode)) {
 				throw Error(t("Choose Agent or Debug and finish the current task before running a check."));
 			}
-			if (session?.turns.some(turn => turn.edits.some(edit => edit.state === 'pending'))) {
+			const edits = pending();
+			if (edits.length !== proposals.length || proposals.some(({ edit, version }, index) => edit !== edits[index] || version !== this.proposal(edit).version)
+				|| (edits.length && (!isolated || mode !== 'agent'))) {
 				throw Error(t("Review the pending edits before continuing."));
 			}
 			if (this.models.getModels().some(doc => doc.uri.scheme === 'file' && this.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath === root && this.textFiles.isDirty(doc.uri))) {
@@ -859,7 +897,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			(await this.quick.pick(checks.map(label => ({ label })), { title: t("Run Project Check"), placeHolder: root }))?.label;
 		if (!command) { return; }
 		validate();
-		const approval = await this.dialogs.confirm({
+		const trial = isolated ? proposals.map(({ edit }) => ({ ...edit, after: this.proposal(edit).candidate() })).filter(edit => edit.after !== edit.before) : undefined;
+		const approval = await this.dialogs.confirm(isolated ? {
+			message: t("Run {0} in Docker?", command),
+			detail: t("Project: {0}\nImage: {1}\nSelected proposals: {2}\n\nRuns a temporary copy of eligible text files offline for up to two minutes. The image must already be installed.", root, checkImage(command), trial?.map(edit => edit.path).join(', ') || '0'),
+			primaryButton: t("Run Isolated")
+		} : {
 			message: t("Run {0}?", command),
 			detail: t("Folder: {0}\n\nProject scripts run as your user and can change files or access the network. Output stays local unless you share it. Timeout: 2 minutes.", root),
 			primaryButton: t("Run Check")
@@ -876,9 +919,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.surfaces.forEach(surface => void surface.postMessage({ type: 'draft', id: thread.id, text: update.draft }));
 		});
 		try {
-			const result = await this.channel.call<CheckResult>('verify', { root, command, progressId }, controller.token);
+			const result = await this.channel.call<CheckResult>('verify', { root, command, progressId, trial }, controller.token);
 			turn.check = result;
-			turn.answer = result.exitCode === 0 ? t("Check passed") : t("Check failed");
+			turn.answer = result.trial
+				? (result.exitCode === 0 ? t("Proposed changes passed in Docker. Review before applying.") : t("Proposed changes failed in Docker. Workspace unchanged."))
+				: result.exitCode === 0 ? t("Check passed") : t("Check failed");
 			turn.steps = [];
 		} catch (error) {
 			turn.steps = [];
@@ -890,22 +935,27 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
-	private async diagnose(request: Request): Promise<void> {
+	private async diagnose(request: Request, repair = false): Promise<void> {
 		const session = this.current;
 		const check = session && session.id === request.id && Number.isInteger(request.index) && session.turns[request.index!]?.check;
 		const mode = this.mode;
-		if (!check || this.running || !canRunChecks(mode)) { return; }
+		if (!session || !check || this.running || !canRunChecks(mode) || (repair && (check.exitCode === 0 || check.trial))) { return; }
 		if (this.model.provider === 'local') { await this.configure(); }
 		const model = this.model;
 		if (model.provider === 'local' || session !== this.current) { return; }
 		const decision = await this.dialogs.confirm({
 			message: t("Share this output with {0}?", model.name),
 			detail: t("The displayed output may contain sensitive information. It will be included in the next model request with project context."),
-			primaryButton: t("Diagnose")
+			primaryButton: repair ? t("Repair and Test") : t("Diagnose")
 		});
 		if (decision.confirmed && session === this.current && model === this.model && this.mode === mode) {
-			const prompt = mode === 'debug' ? t("Diagnose the failure from {0} and suggest a verification step.", check.command) : t("Diagnose the failure from {0} and propose a fix.", check.command);
+			const before = session.turns.length;
+			const prompt = repair ? t("Repair the cause of the failure in {0}. Make minimal changes. Preserve test assertions and verification settings. I will review the proposed patch after an isolated rerun.", check.command) : mode === 'debug' ? t("Diagnose the failure from {0} and suggest a verification step.", check.command) : t("Diagnose the failure from {0} and propose a fix.", check.command);
 			await this.send(prompt, check);
+			if (repair && this.current === session && this.mode === 'agent' && session.turns.length === before + 1 &&
+				session.turns[before].edits.some(edit => edit.state === 'pending')) {
+				await this.runCheck(check.command, true);
+			}
 		}
 	}
 

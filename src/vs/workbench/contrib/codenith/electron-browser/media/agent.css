@@ -246,3 +246,20 @@ body.dock footer { font-size: 11px; }
 
 .plan-editor { box-sizing: border-box; width: 100%; min-height: 160px; padding: 10px; background: var(--surface); color: var(--ink); font: inherit; line-height: 1.5; border: 1px solid var(--edge); border-radius: 8px; resize: vertical; }
 .plan-editor:focus { outline: 1px solid #8fb9ae; }
+
+#inspector { overflow: auto; min-height: 0; padding: 0 12px 12px; }
+#inspector[aria-busy=true] #snapshot { opacity: .6; }
+#inspector p, #description { color: var(--muted); font-size: .87rem; overflow-wrap: anywhere; }
+.inspect-controls { display: flex; align-items: center; gap: 4px; padding: 8px 0; }
+.inspect-controls button { background: var(--surface); font-size: .87rem; }
+.inspect-controls button[aria-pressed=true], #annotate { background: #e2e1d8; color: #242422; }
+#snapshot { position: relative; overflow: hidden; border-radius: 6px; }
+#shot { display: block; width: 100%; cursor: crosshair; }
+#shot.interact { cursor: pointer; }
+#outline { position: absolute; pointer-events: none; outline: 2px solid #499dff; background: #499dff26; }
+#annotation { background: var(--surface); padding: 2px 10px; border-radius: 8px; margin-top: 10px; }
+#selector { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#annotation label { white-space: nowrap; color: var(--soft); font-size: .86rem; }
+#paint { width: 29px; height: 23px; vertical-align: middle; cursor: pointer; }
+#note { flex: 1; min-width: 0; background: var(--canvas); border-radius: 6px; padding: 5px 7px; }
+#console { color: #efb89b; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .87rem; }

@@ -22,6 +22,8 @@ export function canRunChecks(mode: AgentMode): boolean {
 }
 
 export interface CheckResult {
+	isolated?: boolean;
+	trial?: boolean;
 	command: CheckCommand;
 	exitCode: number | null;
 	output: string;

@@ -34,6 +34,7 @@ import { IDiagnosticsService } from '../../platform/diagnostics/common/diagnosti
 import { DiagnosticsMainService, IDiagnosticsMainService } from '../../platform/diagnostics/electron-main/diagnosticsMainService.js';
 import { DialogMainService, IDialogMainService } from '../../platform/dialogs/electron-main/dialogMainService.js';
 import { codenithChannel } from '../../platform/codenith/common/codenith.js';
+import { PreviewBrowser } from '../../platform/codenith/electron-main/previewBrowser.js';
 import { CodenithChannel } from '../../platform/codenith/electron-main/codenithChannel.js';
 import { IEncryptionMainService } from '../../platform/encryption/common/encryptionService.js';
 import { EncryptionMainService } from '../../platform/encryption/electron-main/encryptionMainService.js';
@@ -1164,7 +1165,7 @@ export class CodeApplication extends Disposable {
 		// Encryption
 		const encryptionChannel = ProxyChannel.fromService(accessor.get(IEncryptionMainService), disposables);
 		mainProcessElectronServer.registerChannel('encryption', encryptionChannel);
-		mainProcessElectronServer.registerChannel(codenithChannel, this._register(new CodenithChannel()));
+		mainProcessElectronServer.registerChannel(codenithChannel, this._register(new CodenithChannel(() => new PreviewBrowser())));
 
 		// Browser Elements
 		const browserElementsChannel = ProxyChannel.fromService(accessor.get(INativeBrowserElementsMainService), disposables);

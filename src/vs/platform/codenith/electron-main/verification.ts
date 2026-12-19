@@ -7,17 +7,32 @@ import { spawn } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { CheckResult, checks } from '../common/codenith.js';
+import { CheckResult, checks, Edit } from '../common/codenith.js';
+import { checkImage } from '../common/checkImage.js';
+import { isolatedCheck } from './isolatedCheck.js';
 import { t } from '../common/labels.js';
 
 /** The workbench asks before each run. Never interpolate user or model strings into a shell. */
-export async function verify(root: string, requested: string, signal: AbortSignal, timeout = 120000, onOutput?: (text: string) => void): Promise<CheckResult> {
+export async function verify(root: string, requested: string, signal: AbortSignal, timeout = 120000, onOutput?: (text: string) => void, trial?: Edit[]): Promise<CheckResult> {
 	const command = checks.find(item => item === requested);
 	if (!command) { throw Error(t("Unsupported verification command.")); }
 	const cwd = await realpath(root);
 	signal.throwIfAborted();
-	const windows = process.platform === 'win32';
+	if (trial) {
+		return isolatedCheck(cwd, command, trial, signal, (tool, args, directory) =>
+			execute(tool, args, directory, command, signal, timeout, onOutput)).catch(error => {
+			signal.throwIfAborted();
+			if (error.code === 'ENOENT') { throw Error(t("Install Docker and load {0} before running an isolated check.", checkImage(command))); }
+			throw error;
+		});
+	}
 	const [tool, ...args] = command.split(' ');
+	return execute(tool, args, cwd, command, signal, timeout, onOutput);
+}
+
+function execute(tool: string, args: string[], cwd: string, command: CheckResult['command'], signal: AbortSignal, timeout: number, onOutput?: (text: string) => void): Promise<CheckResult> {
+	signal.throwIfAborted();
+	const windows = process.platform === 'win32';
 	const env: NodeJS.ProcessEnv = { ...process.env, CI: 'true', NO_COLOR: '1' };
 	for (const key of Object.keys(env)) {
 		if (/^(?:VSCODE_|ELECTRON_|NODE_OPTIONS$|NODE_TEST_)|(?:SECRET|TOKEN|API_KEY|PASSWORD)/i.test(key)) { delete env[key]; }
