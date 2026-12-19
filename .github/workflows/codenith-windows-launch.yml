@@ -1,4 +1,4 @@
-name: Codenith Windows launch test
+name: Codenith Preview 1 verified release
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 22
     permissions:
       contents: read
@@ -51,7 +51,7 @@ jobs:
           for n in {1..30}; do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
           for n in {1..3}; do docker exec test-model ollama pull qwen2.5-coder:1.5b >/tmp/pull.log 2>&1 && break; tail -c 500 /tmp/pull.log; sleep 3; done
           docker exec test-model ollama list
-          AGENT_PATH=codenith-cloud/package.json AGENT_TASK='Read the attached package.json. What is the value of name? Finish with the literal name in message.' node scripts/codenith-cloud-agent.mjs
+          AGENT_PATH=codenith-cloud/package.json AGENT_TASK='Read the attached package.json. What is the exact value of name? Answer now with JSON {"action":"finish","message":"the value"} and put the actual value in message.' node scripts/codenith-cloud-agent.mjs
           tail -n +4 "$RUNNER_TEMP/review.txt" | grep -i 'codenith-cloud' >/dev/null
           node --input-type=module <<'JS'
           import { connect } from './out/vs/platform/codenith/electron-main/agent.js';
@@ -162,7 +162,7 @@ jobs:
 
   launch:
     needs: build
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/download-artifact@v4
@@ -890,3 +890,59 @@ jobs:
           }).finally(stop).then(()=>process.exit(0),e=>{console.error(e);process.exit(1)});
           '@ | Set-Content -Encoding utf8 recovery.cjs
           node recovery.cjs
+
+  publish:
+    needs: [build, launch]
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/codenith-windows-launch' && github.event.before == '227184ea0eec8feb4e9a7a47f1a3a42994b07850'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable
+          path: release-0.8.0-preview.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: Codenith-Web-0.8.0-preview.1
+          path: release-0.8.0-preview.1/web
+      - name: Publish tested Windows and offline web apps as version 0.8.0-preview.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release-0.8.0-preview.1
+          archive=Codenith-0.8.0-preview.1-windows-x64.zip
+          sha256sum -c SHA256SUMS.txt
+          digest=$(sha256sum "$archive" | cut -d' ' -f1)
+          web=Codenith-Web-0.8.0-preview.1.zip
+          test -s web/index.html
+          zip -qj "$web" web/index.html
+          sha256sum "$archive" "$web" > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## Codenith 0.8.0 Preview 1
+
+          **Windows x64** — Extract the whole portable ZIP to a new folder and run **Codenith.exe**. This preview is unsigned and updates manually. Check both downloads against SHA256SUMS.txt.
+
+          **Cloud workspaces** — Choose **Open Cloud Workspace** and enter your own private deployment address. Sign in with ChatGPT to save small text projects, run background scans and replacements, review proposed changes and apply them to the matching revision. This preview supports short tasks, up to 24 files and 48 KiB per workspace. No shared hosted account or shell is included. Gemini reviews require server configuration.
+
+          **GitHub AI reviews** — Repository maintainers can run Codenith Cloud Agent in Actions to review one public source file with Ollama on a hosted runner. Inputs and results may be public. Never submit secrets.
+
+          **Offline web** — Extract the smaller Web ZIP and open index.html. Choose **Copy for Web** on a desktop thread to review or draft a follow-up offline. Check clipboard contents before sharing.
+
+          [Cloud setup and limits](https://github.com/0xaditya-sys/pascal.codes/blob/8489b8154188b19b92dff995c60a85d1279c062f/codenith-cloud/README.md) · [Source](https://github.com/0xaditya-sys/pascal.codes/commit/8489b8154188b19b92dff995c60a85d1279c062f) · [Windows verification](https://github.com/0xaditya-sys/pascal.codes/actions/runs/${{ github.run_id }})
+          NOTES
+          gh release create v0.8.0-preview.1 "$archive" "$web" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target 8489b8154188b19b92dff995c60a85d1279c062f --prerelease --latest=false --title "Codenith 0.8.0 Preview 1 · Windows x64 and Web" --notes-file notes.md
+          gh release view v0.8.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets --jq '{isPrerelease,url,assets:[.assets[]|{url,size,digest}]}'
+
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.7.0
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.8.0-preview.1/$archive" -o downloaded.zip
+          echo "$digest  downloaded.zip" | sha256sum -c -
+
+          mkdir fetched
+          cd fetched
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.8.0-preview.1/$web" -o "$web"
+          mv ../downloaded.zip "$archive"
+          sha256sum -c ../SHA256SUMS.txt
+          test "$(gh release view v0.8.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true
