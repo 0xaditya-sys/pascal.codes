@@ -32,7 +32,7 @@ Before chat, Tab, planning, or worker requests, Codenith reserves an estimated i
 
 This is a local estimate. Prices, tokenization and provider fees can differ. It cannot guarantee your invoice or cover external services, MCP charges, Ollama or other API clients. Set provider-side limits separately if available. The ledger stores totals and model rates, without credentials or prompts.
 
-For one read-only CLI invocation, supply `--budget-usd`, `--input-rate` and `--output-rate`. The CLI has its own per-run allowance and reports `estimatedUSD` with `--json`. Rates use USD per million tokens.
+For one CLI invocation, supply `--budget-usd`, `--input-rate` and `--output-rate`. The CLI has its own per-run allowance and reports `estimatedUSD` with `--json`. Rates use USD per million tokens.
 
 ### Executable plugins
 
@@ -80,14 +80,30 @@ Select a provider from the composer between requests. The thread stays open. You
 
 Claude and Gemini use the providers’ Chat Completions compatibility endpoints. Model support for streaming, structured responses and images varies. Test with a small, non-sensitive project first.
 
-### Read-only CLI from a source build
+### CLI from a source build
 
-Once the desktop sources are compiled into `out`, run these commands in the checkout. The CLI uses Local Tools by default and shares the desktop project filters. It can answer questions or draft plans. It cannot apply changes, execute checks or access keys saved by the desktop app.
+Once the desktop sources are compiled into `out`, run these commands in the checkout. The CLI uses Local Tools by default and shares the desktop project filters. Questions and plans are read-only. Pipe a question through `--stdin` or add context with `--attach PATH`. The CLI cannot execute checks or access keys saved by the desktop app.
 
 ```sh
 node scripts/codenith-ai.mjs --root ./my-project --json "Find TODOs"
 node scripts/codenith-ai.mjs --root ./my-project --provider ollama --model qwen2.5-coder:7b --plan "Plan the refactor"
 ```
+
+#### Parallel tasks and conflict resolution in 0.7.0 Preview 5
+
+Use a trusted Git project with a commit. The following example assumes a tracked `app.js` containing `draft`. Keep the new review file private and outside your project. It contains prompts, answers and full file contents. Each agent uses its own temporary worktree and request limit. All agents share the invocation's optional dollar allowance.
+
+```sh
+node scripts/codenith-ai.mjs --root ../project --attach app.js --agent 'replace "draft" with "ready"' --agent 'replace "draft" with "final"' --progress --json --save-review review.json
+node scripts/codenith-ai.mjs --root ../project --review review.json --select 1 --file app.js
+node scripts/codenith-ai.mjs --root ../project --review review.json --select 1 --file app.js --apply APPROVAL
+```
+
+Inspect the full current and proposed text first. Substitute the returned `approval` digest to write that one file. Save editor buffers beforehand. The CLI can only see disk changes. Repeating the second command with `--select 2` after applying the first reports overlapping edits and exits with status 2. Choose `--resolve current` or `--resolve proposed` for all overlaps in that file, review the new result and repeat the same flags with its approval. Independent changes are preserved. Changed content invalidates a previous approval. Failed tasks exit with status 1 and successful siblings remain available.
+
+Repeat `--agent` up to three times. Use `--progress` for JSON events on stderr and `--controls` to send `stop 2` on stdin to cancel just the second task. Ctrl+C stops the batch.
+
+In desktop Agent mode, save local changes, then use **Resolve** on a stale proposal. Choose **Keep Current** or **Use Proposal** per overlapping region. Large rewrites and competing new files can require a whole-file choice. Check the merged diff before applying. Keeping the entire current file dismisses the proposal. This workflow resolves agent edits and leaves Git branch merges to source control.
 
 For cloud requests, provide the correct environment variable to the CLI process. The identifiers are `openai` with `OPENAI_API_KEY`, `gemini` with `GEMINI_API_KEY`, and `anthropic` with `ANTHROPIC_API_KEY`. Select the provider and model explicitly. Avoid placing secrets in command arguments.
 

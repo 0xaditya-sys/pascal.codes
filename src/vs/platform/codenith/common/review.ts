@@ -19,13 +19,13 @@ function lines(text: string): string[] {
 	return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 }
 
-function changes(before: string | null, after: string): Hunk[] {
-	if (!before || !after || before === after) { return []; }
+function changes(before: string | null, after: string, single = false): Hunk[] {
+	if (!before || (!after && !single) || before === after) { return []; }
 	const a = lines(before), b = lines(after);
 	// Bound work in the renderer. Large rewrites stay available as a single file diff.
 	if (a.length * b.length > 1_000_000 || a.length + b.length > 8000) { return []; }
 	const diff = new LcsDiff({ getElements: () => a }, { getElements: () => b }).ComputeDiff(false);
-	if (diff.quitEarly || diff.changes.length < 2 || diff.changes.length > 60) { return []; }
+	if (diff.quitEarly || diff.changes.length < (single ? 1 : 2) || diff.changes.length > 60) { return []; }
 	const offsets = [0];
 	for (const line of a) { offsets.push(offsets[offsets.length - 1] + line.length); }
 	return diff.changes.map(c => {
@@ -37,13 +37,66 @@ function changes(before: string | null, after: string): Hunk[] {
 	});
 }
 
+export interface MergeConflict {
+	line: number;
+	base: string;
+	current: string;
+	proposed: string;
+}
+
+/** Compute both line diffs against the identical base. Leave overlapping regions for review. */
+export function mergeProposal(base: string | null, current: string, proposed: string): (string | MergeConflict)[] {
+	if (current === proposed || proposed === base) { return [current]; }
+	if (base === current) { return [proposed]; }
+	const fallback = [{ line: 1, base: base ?? '', current, proposed }];
+	if (!base) { return fallback; }
+	const mine = changes(base, current, true);
+	const theirs = changes(base, proposed, true);
+	if (!mine.length || !theirs.length) { return fallback; }
+	const hunks = [...mine.map(h => ({ ...h, local: true })), ...theirs.map(h => ({ ...h, local: false }))]
+		.sort((a, b) => a.start - b.start || a.end - b.end);
+	const parts: (string | MergeConflict)[] = [];
+	let pos = 0;
+	for (let index = 0; index < hunks.length;) {
+		const first = hunks[index++];
+		const group = [first];
+		let end = first.end;
+		while (index < hunks.length) {
+			const next = hunks[index];
+			if (next.start >= end && !(first.start === end && next.start === end && next.end === end)) { break; }
+			group.push(next);
+			end = Math.max(end, next.end);
+			index++;
+		}
+		parts.push(base.slice(pos, first.start));
+		const side = (local: boolean) => {
+			let cursor = first.start;
+			let value = '';
+			for (const change of group) {
+				if (change.local !== local) { continue; }
+				value += base.slice(cursor, change.start) + change.added;
+				cursor = change.end;
+			}
+			return value + base.slice(cursor, end);
+		};
+		const left = side(true), right = side(false), original = base.slice(first.start, end);
+		if (left === right || right === original) { parts.push(left); }
+		else if (left === original) { parts.push(right); }
+		else { parts.push({ line: first.line, base: original, current: left, proposed: right }); }
+		pos = end;
+	}
+	parts.push(base.slice(pos));
+	return parts;
+}
+
 /** Webviews supply choices only. Reconstruct the candidate from the original proposal. */
 export class EditReview {
 	private readonly hunks: Hunk[];
 	private readonly omitted = new Set<number>();
-	private revision = 0;
+	private revision: number;
 
-	constructor(private readonly edit: Edit) {
+	constructor(private readonly edit: Edit, version = 0) {
+		this.revision = version;
 		this.hunks = changes(edit.before, edit.after);
 	}
 

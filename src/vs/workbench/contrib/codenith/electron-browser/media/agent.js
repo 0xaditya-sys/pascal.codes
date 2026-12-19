@@ -121,6 +121,12 @@
 		row.append(review);
 		if (edit.recovery && edit.recovery !== 'ready') {
 			review.disabled = edit.recovery !== 'changed';
+			if (edit.state === 'pending' && edit.recovery === 'changed') {
+				const resolve = button(label('resolve'), 'resolve', () => action('resolve'));
+				resolve.textContent = label('resolve');
+				resolve.disabled = state.busy || state.mode !== 'agent';
+				row.append(resolve);
+			}
 			if (edit.recovery !== 'checking') {
 				row.append(button(label('recheck'), 'restore', () => action('recheck'), 'reload'));
 			}

@@ -297,3 +297,5 @@ body.dock #skills span, body.split #skills span { display: none; }
 .model-result { min-width: 0; padding: 11px 13px; background: var(--surface); border: 1px solid var(--edge); border-radius: 10px; }
 .model-result .model-open { max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-weight: 600; background: var(--hover); }
 .model-result .answer { max-height: 40vh; overflow-y: auto; line-height: 1.55; }
+
+.change .resolve { color: var(--ink); background: var(--hover); }

@@ -27,7 +27,7 @@ import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
 import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn, validRequestLimit } from '../../../../platform/codenith/common/codenith.js';
-import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
+import { EditReview, mergeProposal, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
@@ -720,6 +720,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					await this.send(request.prompt.trim().slice(0, 16000));
 				}
 				break;
+			case 'resolve':
 			case 'chooseHunk':
 			case 'restore':
 			case 'review':
@@ -740,7 +741,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				}
 				if (edit.state !== 'pending') { return; }
 				const review = this.proposal(edit);
-				if (request.type === 'chooseHunk') {
+				if (request.type === 'resolve') {
+					if (request.version !== review.version || this.mode !== 'agent' || this.running) { return; }
+					this.applying = true;
+					try { await this.resolveProposal(edit, review); } finally { this.applying = false; this.publish(); }
+				} else if (request.type === 'chooseHunk') {
+					if (request.version !== review.version) { return; }
 					if (typeof request.hunk !== 'number' || typeof request.chosen !== 'boolean') { return; }
 					review.choose(request.hunk, request.chosen);
 				} else if (request.type === 'apply') {
@@ -1598,10 +1604,63 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		} finally { ref?.dispose(); }
 	}
 
+	/** Rebase only the selected hunks. Updating a proposal never writes to disk. */
+	private async resolveProposal(edit: Edit, review: EditReview): Promise<void> {
+		const session = this.current;
+		const root = this.root;
+		const valid = () => this.current === session && this.root === root && this.trust.isWorkspaceTrusted() && this.mode === 'agent' && edit.state === 'pending';
+		const read = async () => {
+			const { text, path } = await this.channel.call<{ text: string | null; path: string }>('check', { root, path: edit.path });
+			const uri = URI.file(path);
+			const doc = this.models.getModel(uri);
+			if (!valid() || this.textFiles.isDirty(uri) || doc && doc.getValue() !== text?.replace(/^\uFEFF/, '')) {
+				throw Error(t("This file has newer or unsaved edits. Save or revert it before retrying."));
+			}
+			if (text === null) { throw Error(t("The file was removed. Restore it or request a new proposal.")); }
+			return text;
+		};
+		const current = await read();
+		if (current === edit.before) { this.recovered.delete(edit); this.warn(t("No newer changes to merge.")); return; }
+		const parts = mergeProposal(edit.before, current, review.candidate());
+		const display = (value: string) => value.length > 900 ? value.slice(0, 900) + '…' : value || t("(empty)");
+		let result = '';
+		for (const part of parts) {
+			if (typeof part === 'string') { result += part; continue; }
+			const pick = await this.dialogs.prompt<'current' | 'proposed'>({
+				message: t("Resolve {0} · base line {1}", edit.path, part.line),
+				detail: t("Original\n{0}\n\nCurrent file\n{1}\n\nProposal\n{2}\n\nReview the merged diff before applying.", display(part.base), display(part.current), display(part.proposed)),
+				buttons: [
+					{ label: t("Keep Current"), run: () => 'current' },
+					{ label: t("Use Proposal"), run: () => 'proposed' }
+				],
+				cancelButton: true
+			});
+			if (!pick.result || !valid()) { return; }
+			result += part[pick.result];
+		}
+		if (await read() !== current) { throw Error(t("The file changed again. Resolve against the latest version.")); }
+		if (result === current) {
+			edit.state = 'rejected';
+			this.warn(t("Kept the current file. No changes were written."));
+		} else {
+			if (new TextEncoder().encode(result).length > 262144) { throw Error(t("Merged text exceeds 256 KiB.")); }
+			edit.before = current;
+			edit.after = result;
+			this.proposals.set(edit, new EditReview(edit, review.version + 1));
+			this.warn(t("Merged proposal ready. Review and apply it separately."));
+		}
+		this.recovered.delete(edit);
+	}
+
 	private async apply(edit: Edit, after: string): Promise<void> {
 		const root = this.root;
 		const session = this.current;
 		const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: edit.path });
+		if (text !== edit.before && session === this.current && this.trust.isWorkspaceTrusted()) {
+			this.recovered.set(edit, 'changed');
+			this.publish();
+			throw Error(t("This file changed. Resolve the proposal before applying."));
+		}
 		if (text !== edit.before || session !== this.current || this.mode !== 'agent' || this.root !== root || !this.trust.isWorkspaceTrusted()) {
 			throw Error(t("The file or project changed. Reject this suggestion and try again."));
 		}

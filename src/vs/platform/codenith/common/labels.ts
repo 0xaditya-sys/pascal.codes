@@ -411,6 +411,19 @@ const labels = new Map<string, string>([
 	["Configure both providers in Model Settings before comparing.", localize('codenith.402', "Configure both providers in Model Settings before comparing.")],
 	["Comparison stopped.", localize('codenith.403', "Comparison stopped.")],
 	["Open either model thread to inspect its response.", localize('codenith.404', "Open either model thread to inspect its response.")],
+	["The file was removed. Restore it or request a new proposal.", localize('codenith.405', "The file was removed. Restore it or request a new proposal.")],
+	["No newer changes to merge.", localize('codenith.406', "No newer changes to merge.")],
+	["(empty)", localize('codenith.407', "(empty)")],
+	["Resolve {0} · base line {1}", localize('codenith.408', "Resolve {0} · base line {1}")],
+	["Original\n{0}\n\nCurrent file\n{1}\n\nProposal\n{2}\n\nReview the merged diff before applying.", localize('codenith.409', "Original\n{0}\n\nCurrent file\n{1}\n\nProposal\n{2}\n\nReview the merged diff before applying.")],
+	["Keep Current", localize('codenith.410', "Keep Current")],
+	["Use Proposal", localize('codenith.411', "Use Proposal")],
+	["The file changed again. Resolve against the latest version.", localize('codenith.412', "The file changed again. Resolve against the latest version.")],
+	["Kept the current file. No changes were written.", localize('codenith.413', "Kept the current file. No changes were written.")],
+	["Merged text exceeds 256 KiB.", localize('codenith.414', "Merged text exceeds 256 KiB.")],
+	["Merged proposal ready. Review and apply it separately.", localize('codenith.415', "Merged proposal ready. Review and apply it separately.")],
+	["This file changed. Resolve the proposal before applying.", localize('codenith.416', "This file changed. Resolve the proposal before applying.")],
+	["Resolve", localize('codenith.417', "Resolve")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {
