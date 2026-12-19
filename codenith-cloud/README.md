@@ -77,8 +77,24 @@ For estimates, set each provider's INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILL
 
 The model_usage migration stores an account ID, UTC day and request count. Set CODENITH_DAILY_MODEL_LIMIT to an integer from 0 through 99999999 to cap hosted model calls per account per UTC day. Omit it to count requests without imposing a daily cap. An invalid value blocks hosted model requests. The server reserves a slot just before dispatch, including retries and provider failures. Built-in jobs and desktop requests do not consume this quota. The limit counts requests regardless of their price.
 
-## Stable preparation · account archive
+## Account archive
 
-Choose Settings, then Export account data. The download contains a JSON Lines header with format codenith-account-v1 followed by records tagged by section. It covers the profile, saved workspaces, task drafts, environment shortcuts, manual threads, retained sync checkpoints, jobs and model usage. Sign-in sessions, provider keys and active cloud machines are excluded. Private material contained in prompts or files remains in the archive. Store it securely.
+Choose Account, then Export account data. The download contains a JSON Lines header with format codenith-account-v1 followed by records tagged by section. It covers the profile, saved workspaces, task drafts, environment shortcuts, manual threads, retained sync checkpoints, jobs and model usage. Sign-in sessions, provider keys and active cloud machines are excluded. Private material contained in prompts or files remains in the archive. Store it securely.
 
 Each page is scoped to the signed-in owner. The archive reads saved data in batches and does not lock projects, so avoid changing records on other devices while it runs. Large histories can take several minutes. The existing workspace-only JSON download remains available.
+
+## Deployment health and recovery
+
+Open Account and select Check now. The dashboard checks the authenticated /health endpoint every minute while visible and on reconnect. The endpoint returns release, database readiness, current account job counts and the check time. A 503 indicates storage or schema failure. It does not contact paid providers. For unattended monitoring, poll with a trusted service identity. Do not expose the database or trust client-supplied identity headers on a public server.
+
+- If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
+- If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
+- Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
+- Apply migrations through 0016 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
+
+### Delete a Codenith Cloud account
+
+Export first. Under Account, expand Delete Codenith account, type DELETE and confirm. This clears workspace data, jobs, threads, checkpoints, drafts, environment shortcuts, profile, usage and GitHub sessions in one database transaction. A minimal record with the Site-scoped user identifier, random account version and closed flag persists to block delayed writes. Reopening creates a fresh account version and restores no data.
+
+This action leaves local files, external accounts, provider records, remote Codespaces and independently downloaded copies untouched. Revoke external grants separately if needed. A request already transmitted to an external provider cannot be recalled.

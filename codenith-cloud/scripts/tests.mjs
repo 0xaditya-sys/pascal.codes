@@ -538,3 +538,76 @@ test('account export paginates only the signed-in user data and excludes credent
 	assert.deepEqual(all.sync_points.map(p=>p.doc.draft),['rev1','rev2','rev3']);
 	assert.doesNotMatch(JSON.stringify(all),/excluded|somebody else|"owner"/);
 });
+
+test('deletion is atomic, owner scoped, revokes previous tabs and needs explicit recreation',async ctx=>{
+	const {env,call,create}=fixture(ctx);
+	const db=env.DB;
+	const id=await create();
+	await call({action:'create',name:'Other',files:{'other.js':'keep'}},'other');
+	await call({action:'profile',nickname:'Delete me'});
+	await db.prepare("INSERT INTO github_sessions (id,owner,handle,expires,secret) VALUES(?,?,?,?,?)").bind('id','me','demo',1,'secret').run();
+	const deletion={action:'deleteAccount',confirmation:'DELETE',owner:'other'};
+	assert.equal((await call({...deletion,confirmation:'no'})).status,400);
+	assert.equal((await call(deletion,'me','https://other.test')).status,403);
+	assert.equal((await call(deletion,'')).status,401);
+	await db.prepare("CREATE TRIGGER fail_delete BEFORE DELETE ON profiles BEGIN SELECT RAISE(ABORT,'unavailable'); END").bind().run();
+	assert.equal((await call(deletion)).status,500);
+	assert.equal((await call()).space.id,id);
+	assert.equal((await db.prepare("SELECT COUNT(*) n FROM github_sessions").bind().first()).n,1);
+	await db.prepare('DROP TRIGGER fail_delete').bind().run();
+	assert.equal((await call(deletion)).deleted,true);
+	for(const name of ['spaces','profiles','tasks','environments','jobs','sync_points','threads','github_sessions','model_usage','model_cost']){
+		assert.equal((await db.prepare('SELECT COUNT(*) n FROM '+name+' WHERE owner=?').bind('me').first()).n,0);
+	}
+	assert.equal((await call({action:'profile',nickname:'Stale tab'})).status,410);
+	assert.equal((await call(null,'other')).space.name,'Other');
+	const reopen=async epoch=>worker.fetch(new Request('https://example.test/reopen',{method:'POST',headers:{
+		origin:'https://example.test','oai-authenticated-user-id':'me','x-codenith-epoch':epoch,'x-codenith-reopen':'create'
+	}}),env,{});
+	const epoch=async()=> (await db.prepare("SELECT epoch FROM account_epochs WHERE owner='me'").bind().first()).epoch;
+	assert.equal((await reopen('bad')).status,410);
+	assert.equal((await reopen(await epoch())).status,200);
+	assert.equal((await call(deletion)).status,410);
+	const fresh=await worker.fetch(new Request('https://example.test/api',{headers:{'oai-authenticated-user-id':'me','x-codenith-epoch':await epoch()}}),env,{});
+	assert.deepEqual((await fresh.json()).spaces,[]);
+});
+test('late provider receipts cannot recreate data after deletion',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	const space=await create();
+	providers(env);
+	let release,started;
+	const ready=new Promise(r=>started=r);
+	const hold=new Promise(r=>release=r);
+	ctx.mock.method(globalThis,'fetch',async()=>{started();await hold;return answer();});
+	await call({action:'run',space,rev:1,kind:'gemini',task:'Review'});
+	await ready;
+	assert.equal((await call({action:'deleteAccount',confirmation:'DELETE'})).status,200);
+	release();
+	await Promise.allSettled(pending);
+	for(const name of ['model_cost','model_usage','jobs']){
+		assert.equal((await env.DB.prepare('SELECT COUNT(*) n FROM '+name).bind().first()).n,0);
+	}
+});
+test('health rejects anonymous reads, detects missing schema and recovers interrupted work across projects',async ctx=>{
+	const {env,create,call}=fixture(ctx);
+	const health=async(user='me')=>worker.fetch(new Request('https://example.test/health',{headers:{'oai-authenticated-user-id':user}}),env,{});
+	assert.equal((await health('')).status,401);
+	const space=await create();
+	const second=(await call({action:'create',name:'Second',files:{a:'x'}})).id;
+	await env.DB.prepare("INSERT INTO jobs(id,owner,space,rev,kind,task,status,created) VALUES (?,?,?,?,?,?,?,?)").bind('lost','me',space,1,'tidy','','running',Date.now()-46000).run();
+	await env.DB.prepare("INSERT INTO jobs(id,owner,space,rev,kind,task,status,created) VALUES (?,?,?,?,?,?,?,?)").bind('live','me',second,1,'audit','','running',Date.now()).run();
+	assert.equal((await (await health('other')).json()).active,0);
+	const state=await (await health()).json();
+	assert.equal(state.interrupted,1);
+	assert.equal(state.active,2);
+	assert.equal((await call({action:'recoverInterrupted'},'other')).recovered,0);
+	const recovered=await call({action:'recoverInterrupted'});
+	assert.equal(recovered.recovered,1);
+	assert.equal(recovered.spaces[0].id,space);
+	assert.equal((await call({action:'recoverInterrupted'})).recovered,0);
+	assert.equal((await (await health()).json()).active,1);
+	await env.DB.prepare('ALTER TABLE sync_points RENAME TO unavailable').bind().run();
+	assert.equal((await health()).status,503);
+	await env.DB.prepare('ALTER TABLE unavailable RENAME TO sync_points').bind().run();
+	assert.equal((await (await health()).json()).ready,true);
+});

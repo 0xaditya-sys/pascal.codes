@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
 		for await (const chunk of req) { input.push(chunk); }
 		const origin = 'http://127.0.0.1:' + port;
 		const request = new Request(new URL(req.url,origin), {
-			method:req.method, headers:{ cookie:req.headers.cookie || '', 'oai-authenticated-user-id':'local-test','oai-authenticated-user-email':'local@preview.test',
+			method:req.method, headers:{ 'x-codenith-epoch':req.headers['x-codenith-epoch']||'', 'x-codenith-reopen':req.headers['x-codenith-reopen']||'',cookie:req.headers.cookie || '', 'oai-authenticated-user-id':'local-test','oai-authenticated-user-email':'local@preview.test',
 				'content-type':req.headers['content-type'] || '', origin },body:req.method==='POST'?Buffer.concat(input):undefined
 		});
 		const response = await app.fetch(request,{DB:db},{props:{CONNECTORS:preview},waitUntil:job=>job.catch(console.error)});

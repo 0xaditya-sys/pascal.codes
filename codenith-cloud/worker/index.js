@@ -477,6 +477,57 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
+const release = '0.8.0';
+const ownedTables = ['github_sessions', ...sections.keys()];
+
+// D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
+// callback or background job cannot write after the account has changed.
+function guardEpoch(db,user,epoch) {
+	return query(db,`INSERT INTO account_epochs(owner,epoch,closed)
+		SELECT ?,?,2 WHERE COALESCE((SELECT epoch FROM account_epochs WHERE owner=? AND closed=0),'')<>?
+		OR EXISTS(SELECT 1 FROM account_epochs WHERE owner=? AND closed=1)`,user,epoch,user,epoch,user);
+}
+function scopedDatabase(db,user,epoch) {
+	return {
+		prepare(sql) {
+			if (/^\s*SELECT\b/i.test(sql)) { return db.prepare(sql); }
+			return { bind(...values) {
+				const execute = async () => {
+					const results = await db.batch([guardEpoch(db,user,epoch),query(db,sql,...values)]);
+					return results[1];
+				};
+				return { run:execute, first:async()=> (await execute()).results[0] ?? null };
+			} };
+		}
+	};
+}
+async function closeAccount(db,user,epoch,input) {
+	requireValue(input.confirmation==='DELETE','Type DELETE to permanently delete your Codenith account.');
+	const next=crypto.randomUUID();
+	await db.batch([
+		guardEpoch(db,user,epoch),
+		...ownedTables.map(table=>query(db,'DELETE FROM '+table+' WHERE owner=?',user)),
+		query(db,`INSERT INTO account_epochs(owner,epoch,closed) VALUES(?,?,1)
+			ON CONFLICT(owner) DO UPDATE SET closed=1, epoch=excluded.epoch`,user,next)
+	]);
+	return Response.json({deleted:true},{headers:{...headers,'Set-Cookie':cookie('',0)}});
+}
+
+async function health(db,user) {
+	try {
+		// A missing migration or incompatible column should fail readiness.
+		const columns = [...sections, ['github_sessions',['handle,secret']], ['account_epochs',['epoch']]];
+		const probes = columns.map(([table,[names]]) => 'EXISTS(SELECT '+names+' FROM '+table+' LIMIT 0)');
+		const counts = await query(db,`SELECT
+			COUNT(CASE WHEN created<=? THEN 1 END) AS interrupted,
+			COUNT(*) AS active, ${probes.join(', ')}
+			FROM jobs WHERE owner=? AND status IN ('queued','running')`,Date.now()-45000,user).first();
+		return json({release,ready:true,active:counts.active,interrupted:counts.interrupted,checked:Date.now()});
+	} catch {
+		return json({release,ready:false,error:'Storage unavailable or migrations incomplete.'},503);
+	}
+}
+
 async function route(request, env, ctx) {
 	const url = new URL(request.url);
 	const user = request.headers.get('oai-authenticated-user-id');
@@ -484,11 +535,27 @@ async function route(request, env, ctx) {
 		if (url.pathname === '/') { return Response.redirect(url.origin + '/signin-with-chatgpt?return_to=%2F'); }
 		return json({ error: 'Sign in to use this workspace.' }, 401);
 	}
+	const rawDB = env.DB;
+	if (url.pathname === '/health' && request.method === 'GET') { return health(rawDB,user); }
+	const accountState=await query(rawDB,'SELECT epoch,closed FROM account_epochs WHERE owner=?',user).first();
+	const epoch=accountState?.epoch ?? '';
 	if (url.pathname === '/' && request.method === 'GET') {
-		return new Response(page, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8',
+		const html=accountState?.closed ? closedPage : page;
+		return new Response(html.replace('__ACCOUNT_EPOCH__',epoch), { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8',
 			'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' http://127.0.0.1:*; base-uri 'none'; form-action 'none'" } });
 	}
-	const db = env.DB;
+	if (url.pathname !== '/github/callback') {
+		requireValue((request.headers.get('x-codenith-epoch') ?? '')===epoch,'Account changed. Reload this tab.',410);
+	}
+	if (accountState?.closed) {
+		requireValue(url.pathname==='/reopen' && request.method==='POST' && request.headers.get('origin')===url.origin &&
+			request.headers.get('x-codenith-reopen')==='create','Account deleted. Reload to start again.',410);
+		const changed=await query(rawDB,'UPDATE account_epochs SET epoch=?,closed=0 WHERE owner=? AND epoch=? AND closed=1',crypto.randomUUID(),user,epoch).run();
+		requireValue(changed.meta.changes,'Account changed. Reload this tab.',409);
+		return json({created:true});
+	}
+	const db=scopedDatabase(rawDB,user,epoch);
+	env=Object.create(env,{DB:{value:db}});
 	const key = await sessionKey(request);
 	if (url.pathname === '/github/callback' && request.method === 'GET') {
 		return completeGitHub(request,env,user,key);
@@ -527,6 +594,12 @@ async function route(request, env, ctx) {
 	const { action, space, rev } = input;
 	if(action.startsWith('sync')){return syncAction(db,user,input);}
 	requireValue(size(raw)<=70000,'Request too large.',413);
+	if (action === 'deleteAccount') { return closeAccount(rawDB,user,epoch,input); }
+	if (action === 'recoverInterrupted') {
+		const changed=await query(db,"UPDATE jobs SET status='failed',report='Worker interrupted. Review the saved revision before retrying.' WHERE owner=? AND status IN ('queued','running') AND created<=?",user,Date.now()-45000).run();
+		const spaces=(await query(db,"SELECT DISTINCT s.name,s.id FROM spaces s JOIN jobs j ON j.space=s.id WHERE s.owner=? AND j.owner=? AND j.status='failed' AND j.report LIKE 'Worker interrupted.%' ORDER BY s.name",user,user).all()).results;
+		return json({recovered:changed.meta.changes,spaces});
+	}
 	if (action === 'threads') {
 		return json({list:(await query(db,'SELECT id,title,rev FROM threads WHERE owner=? ORDER BY modified DESC',user).all()).results});
 	}
@@ -686,6 +759,19 @@ export default {
 	}
 };
 
+const closedPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codenith · Account deleted</title><style>body{background:#151515;color:white;font:16px/1.6 system-ui;margin:16vh auto;max-width:36rem;padding:24px}button{font:inherit;padding:10px 16px;border:0;border-radius:9px;cursor:pointer}</style>
+<h1>Account deleted</h1><p>Your saved Codenith Cloud data has been removed. Local projects and external services are unchanged.</p>
+<button>Create a new account</button><p role="status"></p><script>
+document.querySelector('button').onclick=async()=>{
+ try {
+  const result=await fetch('/reopen',{method:'POST',headers:{'x-codenith-epoch':'__ACCOUNT_EPOCH__','x-codenith-reopen':'create'}});
+  if(!result.ok){throw Error();}
+  location.replace('/');
+ } catch {document.querySelector('[role=status]').textContent='Unable to create an account. Reload and try again.';}
+};
+</script></html>`;
+
 const page = String.raw`<!doctype html>
 <html lang="en">
 <head>
@@ -751,6 +837,13 @@ h1{font-size:clamp(1.55rem,3vw,2rem);font-weight:550;letter-spacing:-1px;line-he
 #settings strong,#importer strong{font-size:1.1rem}
 #settings .row{margin:12px 0;justify-content:space-between}
 #settings h2{margin-left:0}
+#healthBadge{font-size:.85rem;color:var(--dim)}
+#removeAccount{margin-top:24px;padding-top:18px;border-top:1px solid var(--line)}
+#removeAccount summary{cursor:pointer;color:#e66757}
+#deleteAccount{background:#a33225;color:white;margin-top:12px}
+#deleteAccount:disabled{opacity:.55}
+#restoreForm input,#restoreForm select,#backup{display:block;width:100%;margin:8px 0 14px}
+#settings{max-height:86vh;overflow:auto}
 #settings [role=status],#repoMessage{color:var(--mint);font-size:.86rem}
 #repositories{display:grid;gap:4px;max-height:24vh;overflow:auto}
 #repositories button{justify-content:flex-start;overflow-wrap:anywhere;text-align:left}
@@ -825,7 +918,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <button id="environments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Environments</button>
  <button id="new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11Z"/></svg> New workspace</button>
  <h2>Workspaces</h2><nav id="spaces"></nav>
- <footer><button id="settingsButton"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 21a8 7 0 0 1 16 0M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/></svg> Account</button><div id="account"></div><a id="signout" target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
+ <footer><div id="healthBadge">Checking cloud…</div><button id="settingsButton"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 21a8 7 0 0 1 16 0M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/></svg> Account</button><div id="account"></div><a id="signout" target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
 </aside>
 <main>
  <div class="bar"><button id="menu" aria-label="Toggle workspaces"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg></button><strong id="title">New task</strong><button id="theme" aria-label="Toggle theme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"/></svg></button><small id="rev"></small><button id="save" class="primary" hidden>Save</button></div>
@@ -927,6 +1020,25 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <div role="status" id="accountMessage"></div><a hidden target="_top" id="reauth" href="/signin-with-chatgpt?return_to=%2F">Authorize GitHub access</a>
  <h2>Workspace data</h2><button id="export">Download saved workspaces</button>
  <button id="accountExport">Export account data</button>
+ <h2>Deployment health</h2>
+ <p id="healthInfo" role="status">Checking storage…</p>
+ <div class="row"><button id="recheck">Check now</button><button id="recover" hidden>Recover interrupted jobs</button></div>
+ <div id="recoveredJobs"></div>
+ <h2>Restore a workspace</h2>
+ <p>Choose a saved workspaces JSON file. Restore a copy under a new name. Existing projects stay unchanged.</p>
+ <input type="file" accept=".json,application/json" aria-label="Workspace backup" id="backup">
+ <div id="restoreForm" hidden>
+  <label for="restoreItem">Saved workspace</label><select id="restoreItem"></select>
+  <label for="copyName">New name</label><input id="copyName" maxlength="60">
+  <button id="restoreCopy">Restore copy</button>
+ </div>
+ <div id="restoreInfo" role="status"></div>
+ <details id="removeAccount"><summary>Delete Codenith account</summary>
+  <p>This permanently removes your cloud workspaces, jobs, drafts, checkpoints, sessions and usage history. An account marker prevents old devices from writing. Local files, GitHub, ChatGPT and external services stay unchanged. Export first.</p>
+  <label for="deletePhrase">Type DELETE to confirm</label><input id="deletePhrase" autocomplete="off">
+  <button id="deleteAccount" disabled>Delete my account</button>
+  <div id="deleteInfo" role="status"></div>
+ </details>
 </dialog>
 <dialog id="importer"><form id="repoform">
  <strong>Import from GitHub</strong>
@@ -949,8 +1061,10 @@ function message(text, error = false) { $('notice').textContent = text; $('notic
 function el(tag, text, cls = '') { const e = document.createElement(tag); e.textContent = text; e.className = cls; return e; }
 function button(text, fn) { const b = el('button', text); b.onclick = fn; return b; }
 function option(text, value) { const o = el('option',text); o.value = value; return o; }
+const epoch='__ACCOUNT_EPOCH__';
 async function request(body, id) {
- const response = await fetch('/api' + (body?.action?.startsWith('sync') ? '?sync=1' : id ? '?space=' + encodeURIComponent(id) : ''), body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
+ const response = await fetch('/api' + (body?.action?.startsWith('sync') ? '?sync=1' : id ? '?space=' + encodeURIComponent(id) : ''), body ? {method:'POST',headers:{'Content-Type':'application/json','x-codenith-epoch':epoch},body:JSON.stringify(body)} : {headers:{'x-codenith-epoch':epoch}});
+ if(response.status===410){disconnectRelay();throw Error('Account changed. Reload before continuing.');}
  if (response.status === 401) { throw Error('Sign in again to resume. Copy unsaved work first.'); }
  const value = await response.json();
  if (!response.ok) { throw Object.assign(Error(value.error || 'Please try again.'),{status:response.status,connect:!!value.connect}); }
@@ -1574,7 +1688,87 @@ async function manage(fn) {
  catch(error) { output.textContent=error.message; if(error.connect){ $('reauth').hidden=false; } }
  finally { busy=false;flags(); }
 }
+let lastReady='',checking=false,unhealthy=false,backups=[];
+async function checkHealth(){
+ if(checking){return;}
+ checking=true;
+ try{
+  const response=await fetch('/health',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+  const data=await response.json();
+  if(!response.ok || !data.ready){throw Error();}
+  lastReady=new Date(data.checked).toLocaleTimeString();
+  $('healthBadge').textContent=data.interrupted?data.interrupted+' interrupted':'Cloud online';
+  $('healthInfo').textContent='Codenith '+data.release+' · Database ready · '+data.active+' active, '+data.interrupted+' interrupted · '+lastReady;
+  $('recover').hidden=!data.interrupted;
+  if(unhealthy && state?.space){refresh();}
+  unhealthy=false;
+ }catch{
+  unhealthy=true;
+  $('healthBadge').textContent='Cloud unavailable';
+  $('healthInfo').textContent='Unable to verify storage. Keep unsaved changes in this tab.'+(lastReady?' Last ready at '+lastReady:'');
+ }finally{checking=false;}
+}
+$('recheck').onclick=checkHealth;
+window.addEventListener('online',checkHealth);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkHealth();}});
+setInterval(()=>{if(!document.hidden){checkHealth();}},60000);
+checkHealth();
+$('recover').onclick=()=>manage(async()=>{
+ const data=await request({action:'recoverInterrupted'});
+ $('recoveredJobs').replaceChildren(el('p',data.recovered+' interrupted jobs marked failed. Open the workspace and choose Retry to run again.'));
+ for(const item of data.spaces){
+  $('recoveredJobs').append(button(item.name,()=>{if(!dirty){$('settings').close();load(item.id);}else{message('Save your changes before switching workspaces.',true);}}));
+ }
+ await checkHealth();
+});
+$('restoreItem').onchange=()=>{
+ const item=backups[Number($('restoreItem').value)];
+ $('copyName').value=(item?.name || 'Workspace').slice(0,48)+' (restored)';
+};
+$('backup').onchange=async()=>{
+ $('restoreForm').hidden=true;
+ $('restoreInfo').textContent='';
+ backups=[];
+ const file=$('backup').files[0];
+ if(!file){return;}
+ try{
+  if(file.size>2000000){throw Error();}
+  const items=JSON.parse(await file.text()).workspaces;
+  if(!Array.isArray(items)||!items.length||items.length>10||items.some(w=>typeof w?.name!=='string'||!w.files)){throw Error();}
+  backups=items;
+  $('restoreItem').replaceChildren(...items.map((w,i)=>option(w.name,String(i))));
+  $('restoreItem').onchange();
+  $('restoreForm').hidden=false;
+ }catch{$('restoreInfo').textContent='Choose a valid, nonempty Codenith workspace backup.';}
+};
+$('restoreCopy').onclick=()=>manage(async()=>{
+ const backup=backups[Number($('restoreItem').value)];
+ if(!backup || !consent()){return;}
+ try{
+  const result=await request({action:'create',name:$('copyName').value,files:backup.files});
+  update(await request(null,result.id));
+  $('settings').close();
+  $('backup').value='';backups=[];$('restoreForm').hidden=true;
+  message('Restored a separate copy.');
+ }catch(error){$('restoreInfo').textContent=error.message;}
+});
+$('deletePhrase').oninput=()=>{$('deleteAccount').disabled=$('deletePhrase').value!=='DELETE';};
+$('settings').addEventListener('close',()=>{
+ $('deletePhrase').value='';$('deleteAccount').disabled=true;$('removeAccount').open=false;
+});
+$('deleteAccount').onclick=()=>manage(async()=>{
+ if($('deletePhrase').value!=='DELETE' || !confirm('Permanently delete this Codenith Cloud account and all its saved data? This cannot be undone.')){return;}
+ try{
+  await request({action:'deleteAccount',confirmation:$('deletePhrase').value});
+  disconnectRelay();clearTimeout(timer);
+  dirty=false;
+  window.removeEventListener('beforeunload',protectDrafts);
+  try{localStorage.removeItem('codenith.route');}catch{}
+  location.replace('/');
+ }catch(error){$('deleteInfo').textContent=error.message;}
+});
 $('settingsButton').onclick=()=>{
+ checkHealth();
  if (busy || !state) { return; }
  $('settings').showModal();
  showProfile(state.profile);
@@ -1713,7 +1907,8 @@ $('run').onclick=()=>{
 $('menu').onclick=()=>matchMedia('(max-width:690px)').matches?$('rail').classList.toggle('show'):document.body.classList.toggle('compact');
 $('rail').onclick=event=>{ if(event.target.tagName!=='BUTTON') { $('rail').classList.remove('show'); } };
 $('title').onclick=()=>$('rail').classList.remove('show');
-window.addEventListener('beforeunload',event=>{if(dirty || changedDraft() || modified()){event.preventDefault();event.returnValue='';}});
+function protectDrafts(event){if(dirty || changedDraft() || modified()){event.preventDefault();event.returnValue='';}}
+window.addEventListener('beforeunload',protectDrafts);
 $('kind').onchange();
 load().then(()=>{
  if(state){

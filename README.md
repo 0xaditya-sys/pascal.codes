@@ -4,13 +4,13 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 ## Downloads
 
-[Windows x64 portable ZIP](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-0.8.0-preview.6-windows-x64.zip) · [Offline web companion](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-Web-0.8.0-preview.6.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/SHA256SUMS.txt)
+[Windows x64 and offline web downloads](https://codenith.aditya-shank-1160.chatgpt.site) · [All GitHub releases and checksums](https://github.com/0xaditya-sys/pascal.codes/releases)
 
-Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. This Windows preview is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
+Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 0.8.0 stable preparation
+## 0.8.0
 
-The first release candidate is in development. The hosted dashboard adds an account archive under Settings. Release downloads above stay on Preview 6 during validation. Stable still needs deployment recovery testing, account deletion, monitoring and repeated end-to-end verification.
+Open Account in your private Codenith Cloud dashboard to check deployment health, recover interrupted jobs, export account data or restore saved workspaces as separate copies. Deleting a Codenith Cloud account is permanent. Export first. [Recovery and support guide](codenith-cloud/README.md#deployment-health-and-recovery).
 
 ## 0.8.0 Preview 6
 
