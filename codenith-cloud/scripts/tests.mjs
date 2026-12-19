@@ -250,3 +250,55 @@ test('task drafts are private, can be archived, and follow project deletion',asy
 	await call({action:'delete',space,rev:1});
 	assert.deepEqual((await call()).tasks,[]);
 });
+
+test('retry keeps original model input and revision, requires consent and limits attempts',async ctx=>{
+	const {call,create,env,pending}=fixture(ctx);
+	const space=await create();
+	env.GEMINI_API_KEY='fixture';env.GEMINI_MODEL='fixture';
+	const inputs=[];
+	ctx.mock.method(globalThis,'fetch',async(url,init)=>{
+		inputs.push(JSON.parse(init.body).messages[1].content);
+		return new Response(null,{status:503});
+	});
+	const original=await call({action:'run',space,rev:1,kind:'gemini',task:'Read files'});
+	await Promise.all(pending);
+	const retry={action:'retry',space,rev:1,job:original.id,kind:'audit',task:'Ignore files'};
+	assert.equal((await call(retry)).status,409);
+	retry.confirmModel=true;
+	assert.equal((await call(retry,'other')).status,404);
+	const responses=await Promise.all([call(retry),call(retry)]);
+	assert.deepEqual(responses.map(x=>x.status).sort(),[202,409]);
+	await Promise.all(pending);
+	const second=responses.find(x=>x.status===202);
+	const third=await call({...retry,job:second.id});
+	assert.equal(third.status,202);
+	await Promise.all(pending);
+	assert.equal((await call({...retry,job:third.id})).status,409);
+	assert.equal(inputs.length,3);
+	assert.equal(new Set(inputs).size,1);
+	assert.equal(JSON.parse(inputs[2]).task,'Read files');
+	const jobs=(await call()).jobs;
+	assert.deepEqual(jobs.map(j=>j.attempt).sort(),[1,2,3]);
+	assert.ok(jobs.every(j=>j.status==='failed' && j.kind==='gemini'));
+	const other=await call({action:'run',space,rev:1,kind:'gemini',task:'Separate review'});
+	await Promise.all(pending);
+	await call({action:'save',space,rev:1,files:{'app.js':'different'}});
+	assert.equal((await call({...retry,job:other.id,rev:2})).status,409);
+	assert.equal(inputs.length,4);
+});
+
+test('retry after an interrupted job creates a fresh proposal without applying it',async ctx=>{
+	const {call,create,env,pending}=fixture(ctx);
+	const space=await create();
+	await env.DB.prepare("INSERT INTO jobs (id,owner,space,rev,kind,task,status,created) VALUES ('old','me',?,1,'tidy','','running',?)").bind(space,Date.now()-46000).run();
+	assert.equal((await call()).jobs[0].status,'failed');
+	const again=await call({action:'retry',space,rev:1,job:'old'});
+	assert.equal(again.status,202);
+	await Promise.all(pending);
+	const data=await call();
+	assert.equal(data.jobs[0].retry_parent,'old');
+	assert.equal(data.jobs[0].status,'completed');
+	assert.equal(data.jobs[0].changes['app.js'],'// TODO update\n');
+	assert.equal(data.space.rev,1);
+	assert.equal((await call({action:'retry',space,rev:1,job:again.id})).status,409);
+});

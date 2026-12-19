@@ -2,6 +2,10 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
+## 0.8.0 Preview 4 in development
+
+The first change adds retry controls to the cloud job history. A failed job can run up to two more times against the same saved revision. A model retry prompts before sending the original files and task again. Each attempt keeps its own result. Concurrent clicks cannot submit duplicate retries. Long-running autonomous jobs, browser verification and pull request creation remain planned.
+
 ## 0.8.0 Preview 3
 
 Open **Codenith → Cloud Environments** from Agent or the command palette. Install GitHub CLI and OpenSSH, then use **Authorize GitHub CLI**. Access depends on the signed-in GitHub account and organization policy. GitHub bills Codespaces compute and storage beyond included allowances. Use trusted projects and stop machines when finished.

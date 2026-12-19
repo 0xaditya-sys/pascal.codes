@@ -285,7 +285,7 @@ async function route(request, env, ctx) {
 		const jobs = [];
 		if (space) {
 			space.files = JSON.parse(space.files);
-			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
+			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
 			for (const row of rows.results) {
 				if (['running','queued'].includes(row.status) && Date.now() - row.created > 45000) {
 					await query(db, "UPDATE jobs SET status='failed',report='Worker interrupted. Run again.' WHERE owner=? AND id=? AND status=?", user, row.id, row.status).run();
@@ -390,26 +390,34 @@ async function route(request, env, ctx) {
 		requireValue(saved.meta.changes, 'Workspace changed. Reload first.', 409);
 		return json({ rev: rev + 1 });
 	}
-	requireValue(action === 'run' && checks.includes(input.kind), 'Unknown task.');
-	const kind = input.kind;
-	let task = '';
-	if (kind === 'replace') {
+	let parent = null;
+	if (action === 'retry') {
+		parent = await query(db, "SELECT id,kind,task,attempt FROM jobs WHERE owner=? AND space=? AND id=? AND rev=? AND status='failed' AND attempt<3",user,space,String(input.job),rev).first();
+		requireValue(parent, 'Retry only a failed job on its original revision, up to two times.',409);
+		if (parent.kind === 'gemini') {
+			requireValue(modelEnabled(env) && input.confirmModel === true,'Confirm resending the saved files and prompt to Gemini.',409);
+		}
+	}
+	const kind = parent?.kind ?? input.kind;
+	requireValue((action === 'run' || parent) && checks.includes(kind), 'Unknown task.');
+	let task = parent?.task ?? '';
+	if (!parent && kind === 'replace') {
 		requireValue(typeof input.from === 'string' && input.from && input.from.length <= 200 && typeof input.to === 'string' && input.to.length <= 500, 'Choose text to find and replace.');
 		task = JSON.stringify([input.from,input.to]);
 	}
-	if (kind === 'gemini') {
+	if (!parent && kind === 'gemini') {
 		requireValue(modelEnabled(env), 'The model is not configured.', 409);
 		requireValue(typeof input.task === 'string' && input.task.trim() && input.task.length <= 2000, 'Use a prompt of up to 2,000 characters.');
 		task = input.task;
 	}
 	const id = crypto.randomUUID();
 	const created = Date.now();
-	const inserted = await query(db, `INSERT INTO jobs (id,owner,space,rev,kind,task,status,created)
-		SELECT ?,?,?,?,?,?,'queued',? WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=?)
+	const inserted = await query(db, `INSERT OR IGNORE INTO jobs (id,owner,space,rev,kind,task,status,created,retry_parent,attempt)
+		SELECT ?,?,?,?,?,?,'queued',?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=?)
 		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>? AND status IN ('running','queued'))<3
 		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>?)<20`,
-	id,user,space,rev,kind,task,created,space,user,rev,user,created-45000,user,created-60000).run();
-	requireValue(inserted.meta.changes, 'Workspace changed or job limit reached. Reload and retry later.', 409);
+	id,user,space,rev,kind,task,created,parent?.id ?? null,(parent?.attempt ?? 0)+1,space,user,rev,user,created-45000,user,created-60000).run();
+	requireValue(inserted.meta.changes, 'Workspace changed, retry already submitted or job limit reached. Refresh the job list.', 409);
 	ctx.waitUntil(execute(db,user,{ id,kind,task },files,env).then(() =>
 		query(db, 'DELETE FROM jobs WHERE owner=? AND space=? AND id NOT IN (SELECT id FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 50)', user,space,user,space).run()));
 	return json({ id }, 202);
@@ -795,10 +803,10 @@ function post(action, data = {}) {
   const s = state?.space;
   const result = await request({action,space:s?.id,rev:s?.rev,...data});
   const id = action === 'create' ? result.id : action === 'delete' ? undefined : s.id;
-  if (action === 'run' || action === 'cancel') {
+  if (action === 'run' || action === 'retry' || action === 'cancel') {
    const data = await request(null,id);
    state.jobs = data.jobs; jobs();
-   message(action === 'run' ? 'Job submitted. You can close this tab and return later.' : 'Job cancelled. Any result will be discarded.');
+   message(action !== 'cancel' ? 'Job submitted. You can close this tab and return later.' : 'Job cancelled. Any result will be discarded.');
   } else {
    update(await request(null,id),active,action==='delete');
    message(({save:'Saved to cloud.',create:'Workspace created.',apply:'Changes applied.',delete:'Workspace deleted.'})[action] || '');
@@ -813,6 +821,15 @@ function jobs() {
   const card = el('div','','entry');
   const row = el('div','','row');
   row.append(el('strong',labels[job.kind]),el('span',job.status)); card.append(row,el('small','Rev ' + job.rev + ' · ' + new Date(job.created).toLocaleString()));
+  if(job.attempt>1){card.append(el('small','Attempt '+job.attempt+' of 3'));}
+  if(job.status==='failed' && job.rev===state.space.rev && job.attempt<3 && !state.jobs.some(row=>row.retry_parent===job.id)){
+   card.append(button('Retry',()=>{
+    if(dirty){message('Save or discard your edits first.',true);return;}
+    const confirmModel=job.kind==='gemini';
+    if(confirmModel && !confirm('Send the original prompt and all saved files to Gemini again? This may incur another charge.')){return;}
+    post('retry',{job:job.id,confirmModel});
+   }));
+  }
   if (job.report) { card.append(el('pre',job.report)); }
   if (['running','queued'].includes(job.status)) { card.append(button('Cancel',()=>post('cancel',{job:job.id}))); }
   if (Object.keys(job.changes).length) {
