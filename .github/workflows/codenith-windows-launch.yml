@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '34e011783841e73caea56902ce116eec0d61f310'
+          ref: '00ea57e490b90497a2d7a4678a9e471be492451c'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -255,11 +255,24 @@ jobs:
                   res.end(JSON.stringify({embeddings}));
                   return;
                 }
+                if(req.url==='/v1/chat/completions' && !input.stream && input.messages[0].content.includes('Divide the user')) {
+                  const plan=JSON.parse(input.messages[1].content);
+                  assert.equal(plan.goal,'Analyze greeting and review TODOs');
+                  assert.equal(plan.researchOnly,true);
+                  res.writeHead(200,{'Content-Type':'application/json'});
+                  const tasks=[{role:'research',prompt:'Analyze greeting'},{role:'implement',prompt:'Review TODOs'}];
+                  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({tasks})}}]}));
+                  return;
+                }
                 if(req.url!=='/v1/chat/completions' || !input.stream){res.writeHead(400);res.end();return}
                 streams++;
                 res.writeHead(200,{'Content-Type':'text/event-stream'});
                 const delta = content=>res.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\r\n\r\n');
-                if(streams===3) {
+                if(streams>7) {
+                  const task=JSON.parse(input.messages[1].content).task;
+                  assert(input.messages[0].content.includes('Do not edit'));
+                  delta(JSON.stringify({action:'finish',message:'Completed '+task}));
+                }else if(streams===3) {
                   delta('{"action":"finish","message":"Plan the initial refactor"}');
                 }else if(streams===4){
                   delta('{"action":"write","path":"forbidden.ts","content":"blocked"}');
@@ -359,7 +372,7 @@ jobs:
               assert(!fs.existsSync(path.join(workspace,'stale.ts')));
               assert.equal(await agent.locator('.accept').count(),0);
               console.log('PASS - steering interrupted the active reply without applying the stale draft');
-              fixtureServer.close();
+              fixtureServer.unref();
               const pickProvider=async label=>{
                 await agent.locator('#provider').click();
                 await page.locator('.quick-input-list .monaco-list-row').filter({hasText:label}).first().click();
@@ -411,6 +424,23 @@ jobs:
                 await agent.locator('.accept').first().click();
                 await until(async()=>fs.readFileSync(tracked,'utf8')===initial.replace('small','large'),'approved worktree proposal');
                 console.log('PASS - Windows parallel research, returning context, temporary worktree cleanup and explicit edit approval');
+                await pickProvider('Ollama');
+                await until(async()=> (await input.inputValue({timeout:500})).includes('qwen'),'Ollama auto planner');
+                await input.press('Enter');
+                await until(async()=> (await agent.locator('#provider').innerText()).includes('qwen'),'planner selected');
+                await agent.locator('#parallel').click();
+                await agent.locator('#autoMode').click();
+                await agent.locator('#goal').fill('Analyze greeting and review TODOs');
+                await agent.locator('#researchOnly').check();
+                await agent.locator('#autoDispatch').click();
+                await page.locator('.monaco-dialog-box .monaco-button').filter({hasText:'Auto Delegate'}).first().click();
+                await agent.locator('.answer').filter({hasText:'Completed Analyze greeting'}).filter({hasText:'Completed Review TODOs'}).waitFor();
+                assert.equal(streams,9);
+                assert.equal(await agent.locator('.thread .row .info span').filter({hasText:'Research · Review TODOs'}).count(),1);
+                assert.equal(git('worktree','list','--porcelain').match(/^worktree /gm).length,1);
+                assert.equal(fs.readFileSync(tracked,'utf8'),initial.replace('small','large'));
+                fixtureServer.close();
+                console.log('PASS - Windows automatic delegation split a goal, enforced read-only, ran two workers and combined both reports');
               }
               console.log('PASS - real desktop showed a draft from a held SSE fixture before completion and rejected the proposal without writing');
             } catch (err) {
