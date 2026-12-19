@@ -1,4 +1,4 @@
-name: Codenith Windows preview releases
+name: Codenith Windows launch test
 
 on:
   push:
@@ -7,90 +7,572 @@ on:
 permissions: {}
 
 jobs:
-  publish:
-    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/codenith-windows-launch' && github.event.before == '6a8414cb80da50721ebdd8ad013a9523c337dd94'
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 14
     permissions:
-      actions: read
-      contents: write
+      contents: read
     steps:
-      - name: Confirm the exact build and editor runs passed
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          ref: '34e011783841e73caea56902ce116eec0d61f310'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install locked client build dependencies
         run: |
-          for run in 50441329305; do
-            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
+          for root in . build build/vite; do
+            npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
           done
+      - name: Typecheck client and run desktop tests
+        run: |
+          npm run gulp compile-client
+          docker pull node:22-bookworm-slim
+          CODENITH_DOCKER_TEST=1 node --test test/codenith/*.test.cjs
+      - name: Bundle English preview
+        run: |
+          mv out out-build
+          echo '[]' > out-build/nls.messages.json
+          echo '[]' > out-build/nls.keys.json
+          npm run gulp bundle-vscode
+          test -s out-vscode/main.js
+          test -s out-vscode/vs/workbench/workbench.desktop.main.js
+      - name: Package Windows x64 with the verified portable runtime
+        run: |
+          archive=Codenith-0.7.0-preview.2-windows-x64.zip
+          curl --fail --location --silent --show-error --retry 2 -o base.zip https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.2/Codenith-0.4.0-preview.2-windows-x64.zip
+          echo '7c16f9592216a504e6727ba588de176faecd10711d3ff0df485659cc6d413798  base.zip' | sha256sum -c -
+          unzip -q base.zip -x 'Codenith/resources/app/out/*'
+          app=Codenith/resources/app
+          find out-vscode -type f -name '*.map' -delete
+          mv out-vscode "$app/out"
+          node build/codenith/prepare-policy-watcher.cjs "$app"
+          grep -Fq 'Review Next Pending Edit' "$app/out/vs/workbench/workbench.desktop.main.js"
+          grep -Fq 'nomic-embed-text' "$app/out/main.js"
+          grep -Fq 'chooseHunk' "$app/out/vs/workbench/contrib/codenith/electron-browser/media/agent.js"
+          python3 -m pip install --target "$RUNNER_TEMP/pe" pefile==2024.8.26
+          PYTHONPATH="$RUNNER_TEMP/pe" python3 - <<'PY'
+          from pathlib import Path
+          import json, subprocess, datetime
+          root = Path('Codenith')
+          app = root/'resources/app'
+          path = app/'product.json'
+          base = json.loads(path.read_text())
+          src = json.loads(Path('product.json').read_text())
+          assert src['codenithVersion'] == '0.7.0-preview.2'
+          commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
+          for file in (root/'bin').glob('codenith*'):
+              file.write_bytes(file.read_bytes().replace(base['commit'].encode(),commit.encode()))
+          base.update(src)
+          base.update(commit=commit, date=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'))
+          assert not base.get('updateUrl')
+          path.write_text(json.dumps(base, indent=2)+'\n')
+          import pefile
+          exe = root/'Codenith.exe'
+          pe = pefile.PE(str(exe), fast_load=True)
+          pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
+          version = pe.VS_FIXEDFILEINFO[0]
+          version.FileVersionMS = version.ProductVersionMS = 7
+          version.FileVersionLS = version.ProductVersionLS = 2
+          for group in pe.FileInfo:
+              for item in group:
+                  if item.Key == b'StringFileInfo':
+                      for table in item.StringTable:
+                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'0.7.0.2'
+          updated = pe.write()
+          pe.close()
+          assert '0.7.0.2'.encode('utf-16le') in updated
+          exe.write_bytes(updated)
+          notice = app/'COMPONENTS.txt'
+          notice.write_text(notice.read_text().replace('0.4.0-preview.2',src['codenithVersion']).replace('0.4.0',src['codenithVersion']))
+          PY
+          zip -4qr "$archive" Codenith
+          sha256sum "$archive" | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable
+          path: |
+            Codenith-0.7.0-preview.2-windows-x64.zip
+            SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  launch:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
       - uses: actions/download-artifact@v4
         with:
           name: portable
-          path: release-0.6.0-preview.3
-          run-id: 50441329305
-          github-token: ${{ github.token }}
-      - name: Publish the same tested Windows ZIP as version 0.6.0-preview.3
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify the candidate desktop preview
+        shell: pwsh
         run: |
-          cd release-0.6.0-preview.3
-          archive=Codenith-0.6.0-preview.3-windows-x64.zip
-          echo "ff9966d1dc9f7f8f443df2b9d59e58c98d47300a9777f14e427ac39a430e304c  $archive" | sha256sum -c -
-          sha256sum "$archive" > SHA256SUMS.txt
-          cat > notes.md <<'NOTES'
-          ## Codenith 0.6.0 Preview 3 for Windows x64
-
-          Extract the entire ZIP into a new folder, then start **Codenith.exe**. This unsigned portable preview uses manual updates. [0.5.0](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.5.0) remains the stable release.
-
-          - Run approved checks against a disposable offline copy with **Run Isolated**. Install Docker and preload the requested Linux image first. Regular /test commands still run on your computer.
-          - **Repair and Test** proposes a fix for a failed check and offers to test the changes in Docker before you apply them.
-          - **Inspect** captures a local page, shows console diagnostics, lets you click or select elements and preview a text color. Add a note to the composer for review.
-          - Open Source Control with **Review Git Changes**.
-
-          61 automated tests passed, including a Docker repair trial. Windows checks covered startup, forced restart recovery and reproducing and fixing a broken local web flow. Model responses were simulated.
-
-          [Source](https://github.com/0xaditya-sys/pascal.codes/commit/1b30122d344778a95e1c1618b9a0126492598cec) · [Windows verification](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50441329305)
-          NOTES
-          gh release create v0.6.0-preview.3 "$archive" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target 1b30122d344778a95e1c1618b9a0126492598cec --prerelease --latest=false --title "Codenith 0.6.0 Preview 3 · Windows x64" --notes-file notes.md
-          gh release view v0.6.0-preview.3 --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets --jq '{isPrerelease,url,assets:[.assets[]|{url,size,digest}]}'
-
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.6.0-preview.3/$archive" -o downloaded.zip
-          echo "ff9966d1dc9f7f8f443df2b9d59e58c98d47300a9777f14e427ac39a430e304c  downloaded.zip" | sha256sum -c -
-      - name: Confirm the exact build and editor runs passed
-        env:
-          GH_TOKEN: ${{ github.token }}
+          Rename-Item 'Codenith-0.7.0-preview.2-windows-x64.zip' preview.zip
+          if ((Get-FileHash preview.zip).Hash -ne (Get-Content SHA256SUMS.txt).Split(' ')[0]) { throw 'Windows archive checksum mismatch' }
+          New-Item -ItemType Directory 'Desktop Preview' | Out-Null
+          tar.exe -xf preview.zip -C 'Desktop Preview'
+          if ($LASTEXITCODE) { throw 'Failed to extract' }
+      - name: Check the packaged runtime
+        shell: pwsh
         run: |
-          for run in 50442113618; do
-            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
-          done
-      - uses: actions/download-artifact@v4
-        with:
-          name: portable
-          path: release-0.7.0-preview.1
-          run-id: 50442113618
-          github-token: ${{ github.token }}
-      - name: Publish the same tested Windows ZIP as version 0.7.0-preview.1
-        env:
-          GH_TOKEN: ${{ github.token }}
+          Set-Location 'Desktop Preview/Codenith'
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          & .\Codenith.exe -e 'console.log(process.versions)' | Out-Host
+          Write-Host "Runtime exit $LASTEXITCODE"
+          & .\Codenith.exe resources/app/out/cli.js --version | Out-Host
+          Write-Host "CLI exit $LASTEXITCODE"
+          if ($LASTEXITCODE) { throw 'CLI startup failed' }
+      - name: Start the actual desktop process with a fresh profile
+        shell: pwsh
         run: |
-          cd release-0.7.0-preview.1
-          archive=Codenith-0.7.0-preview.1-windows-x64.zip
-          echo "ed10179652aee5f9b20db077f2f622737d9663b9a89bf65d31b3499b71530986  $archive" | sha256sum -c -
-          sha256sum "$archive" > SHA256SUMS.txt
-          cat > notes.md <<'NOTES'
-          ## Codenith 0.7.0 Preview 1 for Windows x64
-
-          Extract the entire ZIP into a new folder, then start **Codenith.exe**. This unsigned portable preview uses manual updates. [0.5.0](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.5.0) remains the stable release.
-
-          - Choose Gemini, Claude, OpenAI or Ollama in one conversation. The next request can share recent conversation and selected project context with the new provider.
-          - Manage separate keys with **Model Settings** and **Remove Provider Key**. Cloud API charges may apply.
-          - A read-only CLI is available from a compiled source checkout. See the source README for usage.
-
-          63 automated tests passed. Windows checks covered provider switching, removing dummy credentials, restart recovery and browser debugging. Live paid inference has not been verified. Regular /test commands run on your computer. Docker and preloaded images are required for isolated checks.
-
-          [Source](https://github.com/0xaditya-sys/pascal.codes/commit/ae16246504b79a125b618ee9caef0a8280a63ed1) · [Windows verification](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50442113618)
-          NOTES
-          gh release create v0.7.0-preview.1 "$archive" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target ae16246504b79a125b618ee9caef0a8280a63ed1 --prerelease --latest=false --title "Codenith 0.7.0 Preview 1 · Windows x64" --notes-file notes.md
-          gh release view v0.7.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets --jq '{isPrerelease,url,assets:[.assets[]|{url,size,digest}]}'
-
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.7.0-preview.1/$archive" -o downloaded.zip
-          echo "ed10179652aee5f9b20db077f2f622737d9663b9a89bf65d31b3499b71530986  downloaded.zip" | sha256sum -c -
+          $profilePath = Join-Path $env:APPDATA 'Codenith'
+          $app = (Resolve-Path 'Desktop Preview/Codenith/Codenith.exe').Path
+          $p = Start-Process -FilePath $app -WorkingDirectory (Split-Path $app) -PassThru -RedirectStandardOutput stdout.txt -RedirectStandardError stderr.txt
+          try {
+            for ($i = 0; $i -lt 6; $i++) {
+              Start-Sleep -Seconds 3
+              $p.Refresh()
+              if ($p.HasExited) { throw "Desktop exited with $($p.ExitCode) (0x$($p.ExitCode.ToString('X8')))" }
+              Write-Host "PID $($p.Id) window $($p.MainWindowHandle) title '$($p.MainWindowTitle)' responsive $($p.Responding)"
+            }
+            if ($p.MainWindowHandle -eq [IntPtr]::Zero -or !$p.Responding -or $p.MainWindowTitle -notmatch 'Codenith') { throw 'No responsive Codenith window' }
+            $rendererLog = Get-ChildItem $profilePath -Filter renderer.log -Recurse | Select-Object -First 1
+            if (!$rendererLog) { throw 'Workbench renderer did not start logging' }
+            $log = Get-ChildItem $profilePath -Filter main.log -Recurse | Select-Object -First 1
+            if (!$log) { throw 'Missing main log' }
+            $lines = Get-Content $log.FullName -Raw
+            if ($lines -match 'Failed to set path|uncaught exception|Win32UpdateService.*initialize' -or (Select-String -Path stdout.txt,stderr.txt -Pattern 'Failed to set path|uncaught exception')) { throw 'Updater or main process error' }
+            if ($lines -notmatch 'updates are disabled as there is no update URL') { throw 'Missing portable updater state' }
+            Write-Host 'PASS - skipped updater cleanly'
+            Write-Host 'PASS - Codenith opened and stayed responsive'
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-Content stdout.txt,stderr.txt -Tail 55 -ErrorAction SilentlyContinue
+            Get-ChildItem $profilePath -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'main.log','renderer.log','sharedprocess.log' } | ForEach-Object { Write-Host $_.Name; Get-Content $_.FullName -Tail 30 }
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -Match 'Codenith.exe' | Select-Object -First 3 -ExpandProperty Message
+          }
+      - name: Check Agent, Plan, Debug, steering, scoped check approval and live logs on a disposable project
+        shell: pwsh
+        run: |
+          npm install --no-fund --no-audit --ignore-scripts playwright-core@1.56.1
+          @'
+          const { chromium } = require('playwright-core');
+          const fs = require('node:fs'), path = require('node:path'), {spawn} = require('node:child_process');
+          const assert = require('node:assert/strict');
+          const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+          async function until(fn, name) {
+            for (let i=0; i<80; i++) {
+              const value = await fn().catch(()=>null);
+              if (value) return value;
+              await sleep(250);
+            }
+            throw Error('Timeout waiting for ' + name);
+          }
+          async function run() {
+            const workspace = path.resolve('fixture');
+            const profile = path.resolve('isolated-profile');
+            const files = ['api.ts', 'a.ts', 'b.ts'];
+            const old = 'export function oldApi() {}\r\n// separate changes\r\n// oldApi';
+            fs.mkdirSync(workspace);
+            fs.writeFileSync(path.join(workspace,'guard.ts'),'export function authenticateCredentials() { return true; }');
+            for (const file of files) fs.writeFileSync(path.join(workspace,file), file==='api.ts'?old:'oldApi();\r\n');
+            fs.mkdirSync(path.join(profile,'User'),{recursive:true});
+            fs.writeFileSync(path.join(profile,'User','settings.json'),JSON.stringify({'files.autoSave':'afterDelay','files.autoSaveDelay':200,'workbench.startupEditor':'none','window.restoreWindows':'none','window.dialogStyle':'custom'}));
+            const app = path.resolve('Desktop Preview/Codenith/Codenith.exe');
+            const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9331',workspace],{stdio:'ignore',cwd:path.dirname(app)});
+            let browser,page,agent;
+            try {
+              browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:9331',{timeout:900}), 'test desktop');
+              page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')), 'desktop workbench');
+              page.setDefaultTimeout(10000);
+              await page.locator('button[data-mode="agent"]').click();
+              async function surface(kind) {
+                return until(async()=>{
+                  for (const frame of page.frames()) {
+                    if (await frame.locator('body.'+kind+' #prompt').count().catch(()=>0)) return frame;
+                  }
+                },kind+' surface');
+              }
+              agent = await surface('full');
+              await until(async()=> (await agent.locator('body').innerText()).includes('fixture'), 'fixture project');
+              const ask = async text=>{
+                await agent.locator('#prompt').fill(text);
+                await agent.locator('#prompt').press('Enter');
+              };
+              await ask('/search where does login happen?');
+              await agent.locator('.answer').filter({hasText:'authenticateCredentials'}).waitFor();
+              await agent.locator('.sources summary').first().click();
+              await agent.locator('.source').filter({hasText:'guard.ts:1'}).first().waitFor();
+              fs.renameSync(path.join(workspace,'guard.ts'),path.join(workspace,'policy.ts'));
+              await ask('/search where does login happen?');
+              await agent.locator('.answer').filter({hasText:'policy.ts:1'}).waitFor();
+              console.log('PASS - nonliteral search matched a symbol, revealed its source and followed a renamed file');
+              for(const file of files) {
+                await agent.locator('#prompt').fill('@'+file);
+                await agent.locator('#choices button[aria-label="'+file+'"]').click();
+                await agent.locator('#files button').filter({hasText:file}).first().waitFor();
+              }
+              await agent.locator('#prompt').fill('replace "oldApi" with "newApi"');
+              await agent.locator('#submit').click();
+              await agent.locator('.hunks summary').click();
+              await agent.locator('.hunk input').nth(1).uncheck();
+              await until(async()=> (await agent.locator('.hunks summary').innerText()).includes('1/2'), 'partial selection');
+              assert.equal(await agent.locator('.accept').count(),3);
+              await agent.locator('#nextEdit').click();
+              const dock = await surface('dock');
+              const tab = async()=>page.locator('.tab.active').allTextContents();
+              await until(async()=> (await tab()).join(' ').includes('api.ts'), 'first review');
+              await dock.locator('#nextEdit').click();
+              await until(async()=> (await tab()).join(' ').includes('a.ts'), 'second review');
+              console.log('PASS - navigated between pending file diffs');
+              await dock.locator('.proposal .accept').click();
+              await until(async()=>fs.readFileSync(path.join(workspace,'api.ts'),'utf8')===old.replace('oldApi','newApi'), 'accepted edit on disk');
+              assert.equal(fs.readFileSync(path.join(workspace,'a.ts'),'utf8'),'oldApi();\r\n');
+              assert.equal(fs.readFileSync(path.join(workspace,'b.ts'),'utf8'),'oldApi();\r\n');
+              console.log('PASS - applied only selected change on Windows, untouched comment and two pending files');
+              await page.locator('.monaco-editor.focused textarea,.monaco-editor.focused .native-edit-context').first().focus({timeout:1200}).catch(()=>{});
+              await page.keyboard.press('Control+z');
+              await until(async()=>fs.readFileSync(path.join(workspace,'api.ts'),'utf8')===old, 'native undo');
+              console.log('PASS - native undo restored original file');
+              await page.locator('button[data-mode="agent"]').click();
+              agent=await surface('full');
+              await agent.locator('[data-action="new"]').first().evaluate(el=>el.click());
+              await agent.locator('#empty').waitFor();
+              let release, streams=0, embedded=0;
+              const held = new Promise(resolve=>{release=resolve});
+              const fixtureServer = require('node:http').createServer(async(req,res)=>{
+                let raw='';
+                for await(const chunk of req) raw+=chunk;
+                const input=JSON.parse(raw);
+                if(req.url==='/api/embed') {
+                  assert.equal(input.model,'nomic-embed-text');
+                  embedded+=input.input.length;
+                  const embeddings=input.input.map(s=>s.startsWith('search_query:')||s.includes('policy.ts')?[1,0]:[0,1]);
+                  res.writeHead(200,{'Content-Type':'application/json'});
+                  res.end(JSON.stringify({embeddings}));
+                  return;
+                }
+                if(req.url!=='/v1/chat/completions' || !input.stream){res.writeHead(400);res.end();return}
+                streams++;
+                res.writeHead(200,{'Content-Type':'text/event-stream'});
+                const delta = content=>res.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\r\n\r\n');
+                if(streams===3) {
+                  delta('{"action":"finish","message":"Plan the initial refactor"}');
+                }else if(streams===4){
+                  delta('{"action":"write","path":"forbidden.ts","content":"blocked"}');
+                }else if(streams===5){
+                  delta('{"action":"finish","message":"Diagnosis only","check":"node --test"}');
+                }else if(streams===6){
+                  delta('{"action":"write","path":"stale.ts","content":"pending draft');
+                  return;
+                }else if(streams===7){
+                  const redirected = JSON.parse(input.messages.at(-1).content).followUp;
+                  delta(JSON.stringify({action:'finish',message:'Redirected to '+redirected}));
+                }else if(streams===1) {
+                  delta('{"action":"write","path":"generated.ts","content":"export const streamed');
+                  await held;
+                  delta(' = 42;"}');
+                }else{
+                  delta('{"action":"finish","message":"Review the draft"}');
+                }
+                res.end('data: [DONE]\r\n\r\n');
+              });
+              await new Promise((resolve,reject)=>fixtureServer.once('error',reject).listen(11434,'127.0.0.1',resolve));
+              await ask('/embed locate the gatekeeper');
+              await agent.locator('.answer').filter({hasText:'policy.ts:1'}).waitFor();
+              assert(embedded>1);
+              console.log('PASS - desktop indexed with Ollama endpoint fixture and ranked the expected source');
+              await agent.locator('#provider').click();
+              await page.locator('.quick-input-list .monaco-list-row').filter({hasText:'Ollama'}).first().click();
+              const input=page.locator('.quick-input-widget input:visible').first();
+              await until(async()=> (await input.inputValue({timeout:500})).includes('qwen'),'Ollama model prompt');
+              await input.press('Enter');
+              await until(async()=> (await agent.locator('#provider').innerText()).includes('qwen'),'provider choice');
+              await ask('Create generated.ts for my test');
+              await agent.locator('.draft').filter({hasText:'export const streamed'}).waitFor();
+              assert.equal(await agent.locator('.accept').count(),0);
+              assert(!fs.existsSync(path.join(workspace,'generated.ts')));
+              release();
+              await agent.locator('.change').filter({hasText:'generated.ts'}).waitFor();
+              assert(!fs.existsSync(path.join(workspace,'generated.ts')));
+              await agent.locator('.reject').click();
+              assert.equal(streams,2);
+              const switchMode = async name=>{
+                await agent.locator('#mode').click();
+                await agent.locator('#choices button[aria-label="'+name+'"]').click();
+                await until(async()=> (await agent.locator('#mode span').innerText()).trim()===name, name+' mode');
+              };
+              await agent.locator('.accept').waitFor({state:'detached'});
+              await switchMode('Plan');
+              await ask('Plan the refactor');
+              await agent.locator('[aria-label="Edit Plan"]').first().click();
+              await agent.locator('textarea.plan-editor').fill('Limit the work to one file');
+              await agent.locator('[aria-label="Save Plan"]').click();
+              await agent.locator('.answer').filter({hasText:'Limit the work to one file'}).waitFor();
+              await agent.locator('[aria-label="Copy to Agent"]').click();
+              await until(async()=> (await agent.locator('#mode span').innerText()).trim()==='Agent', 'Agent mode after copying');
+              assert((await agent.locator('#prompt').inputValue()).includes('Limit the work to one file'));
+              assert.equal(streams,3);
+              console.log('PASS - revised the plan and copied it to Agent without submitting');
+              await switchMode('Debug');
+              await ask('Investigate a failed test');
+              await agent.locator('.answer').filter({hasText:'Diagnosis only'}).waitFor();
+              assert.equal(await agent.locator('.accept').count(),0);
+              assert(!fs.existsSync(path.join(workspace,'forbidden.ts')));
+              console.log('PASS - Debug suppressed a model write proposal');
+              const marker=path.join(workspace,'started');
+              fs.writeFileSync(path.join(workspace,'probe.test.cjs'),[
+                "const fs=require('node:fs');",
+                "fs.writeFileSync('started','yes');console.log('CHECK_IN_PROGRESS');",
+                "const timeout=setTimeout(()=>process.exit(2),20000);",
+                "const poll=setInterval(()=>{if(fs.existsSync('finish')){clearInterval(poll);clearTimeout(timeout);console.log('all done')}},50);"
+              ].join('\n'));
+              const dialog=page.locator('.monaco-dialog-box');
+              const runCheck=async()=>{
+                await ask('/test node --test');
+                await dialog.waitFor();
+              };
+              await runCheck();
+              await dialog.locator('.monaco-button').filter({hasText:'Cancel'}).first().click();
+              await dialog.waitFor({state:'hidden'});
+              await sleep(600);
+              assert(!fs.existsSync(marker));
+              console.log('PASS - declined check did not execute');
+              await runCheck();
+              await dialog.locator('.monaco-button').filter({hasText:'Run Check'}).first().click();
+              await agent.locator('.draft').filter({hasText:'CHECK_IN_PROGRESS'}).waitFor();
+              assert(fs.existsSync(marker));
+              assert.equal(streams,5);
+              fs.writeFileSync(path.join(workspace,'finish'),'ok');
+              await agent.locator('.answer').filter({hasText:'Check passed'}).waitFor();
+              assert.equal(streams,5);
+              console.log('PASS - approved check streamed locally before exit');
+              await switchMode('Agent');
+              await ask('Start a draft');
+              await agent.locator('.draft').filter({hasText:'pending draft'}).waitFor();
+              await agent.locator('#prompt').fill('documentation only');
+              await agent.locator('#steer').click();
+              await agent.locator('.answer').filter({hasText:'Redirected to documentation only'}).waitFor();
+              assert(!fs.existsSync(path.join(workspace,'stale.ts')));
+              assert.equal(await agent.locator('.accept').count(),0);
+              console.log('PASS - steering interrupted the active reply without applying the stale draft');
+              fixtureServer.close();
+              const pickProvider=async label=>{
+                await agent.locator('#provider').click();
+                await page.locator('.quick-input-list .monaco-list-row').filter({hasText:label}).first().click();
+              };
+              for(const [label, model, defaultID] of [['Google Gemini','fixture-google','gemini-'],['Anthropic Claude','fixture-claude','claude-']]) {
+                await pickProvider(label);
+                await until(async()=> (await input.inputValue({timeout:500})).includes(defaultID),label+' model ID');
+                await input.fill(model);
+                await input.press('Enter');
+                const password=page.locator('.quick-input-widget input[type=password]:visible').first();
+                await password.fill('test-only-fake-key');
+                await password.press('Enter');
+                await until(async()=> (await agent.locator('#provider').innerText()).includes(model),label+' selected');
+                assert((await agent.locator('body').innerText()).includes('Redirected to documentation only'));
+                assert(!(await agent.locator('body').innerText()).includes('test-only-fake-key'));
+                await pickProvider('Remove Provider Key');
+                await until(async()=>!(await page.locator('.quick-input-list .monaco-list-row').filter({hasText:'Remove Provider Key'}).count()),'remove picker');
+                await page.locator('.quick-input-list .monaco-list-row').filter({hasText:label}).first().click();
+                await until(async()=> (await agent.locator('#provider').innerText()).includes('Local Tools'),'offline after key removal');
+              }
+              console.log('PASS - Windows switched Gemini and Claude profiles in one existing thread and returned to Local Tools after removing each dummy key');
+              {
+                const git=(...args)=>require('node:child_process').execFileSync('git',args,{cwd:workspace,encoding:'utf8'});
+                const tracked=path.join(workspace,'parallel.js');
+                const initial="const greeting = 'small'; // TODO: test";
+                git('init','-q');
+                fs.writeFileSync(tracked, initial);
+                git('add','parallel.js');
+                git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','start');
+                await agent.locator('#prompt').fill('@parallel.js');
+                await agent.locator('#choices button[aria-label="parallel.js"]').click();
+                await agent.locator('#files button').filter({hasText:'parallel.js'}).first().waitFor();
+                await agent.locator('#parallel').click();
+                const rows=agent.locator('.assignment textarea');
+                await rows.nth(0).fill('replace "small" with "large"');
+                await rows.nth(1).fill('Find TODOs');
+                await agent.locator('#dispatch').click();
+                await page.locator('.monaco-dialog-box .monaco-button').filter({hasText:'Start Agents'}).first().click();
+                const openWorker=async value=>agent.locator('.thread .row').filter({hasText:value}).first().evaluate(el=>el.click());
+                await openWorker('Research · Find TODOs');
+                await agent.locator('.answer').filter({hasText:'parallel.js:1'}).first().waitFor();
+                assert.equal(await agent.locator('.accept').count(),0);
+                await agent.locator('#returnResult').click();
+                await agent.locator('#files button').filter({hasText:'Research'}).first().waitFor();
+                await openWorker('Implement · replace');
+                await agent.locator('.accept').first().waitFor();
+                assert.equal(fs.readFileSync(tracked,'utf8'),initial);
+                assert.equal(git('worktree','list','--porcelain').match(/^worktree /gm).length,1);
+                await agent.locator('.accept').first().click();
+                await until(async()=>fs.readFileSync(tracked,'utf8')===initial.replace('small','large'),'approved worktree proposal');
+                console.log('PASS - Windows parallel research, returning context, temporary worktree cleanup and explicit edit approval');
+              }
+              console.log('PASS - real desktop showed a draft from a held SSE fixture before completion and rejected the proposal without writing');
+            } catch (err) {
+              if (page) {
+                console.log('Workbench',await page.locator('body').innerText({timeout:1500}).catch(()=>''),page.frames().map(f=>f.url().split('?')[0]));
+                if(agent) console.log('Agent',await agent.locator('body').innerText({timeout:1500}).catch(()=>''));
+              }
+              throw err;
+            } finally {
+              if(browser) await browser.close();
+              proc.kill();
+            }
+          }
+          run().then(()=>process.exit(0),err=>{console.error(err);process.exit(1)});
+          '@ | Set-Content -Encoding utf8 test.cjs
+          node test.cjs
+      - name: Reopen the desktop with two applied edits and one pending partial selection
+        shell: pwsh
+        run: |
+          @'
+          const { chromium } = require('playwright-core');
+          const fs = require('node:fs'), path = require('node:path'), {spawn,execFileSync} = require('node:child_process');
+          const assert = require('node:assert/strict');
+          const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
+          const workspace = path.resolve('recovery-fixture');
+          const profile = path.resolve('recovery-profile');
+          const app = path.resolve('Desktop Preview/Codenith/Codenith.exe');
+          const files = ['api.ts','a.ts','b.ts'];
+          const original = 'oldApi();\r\n';
+          const file = name => path.join(workspace,name);
+          const read = name => fs.readFileSync(file(name),'utf8');
+          let proc,browser,page,agent;
+          async function until(fn,name) {
+            for(let n=0;n<100;n++) {
+              try { const value = await fn(); if(value) return value; } catch {}
+              await sleep(250);
+            }
+            throw Error('Timed out waiting for '+name);
+          }
+          async function start() {
+            proc=spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9342',workspace],{stdio:'ignore',cwd:path.dirname(app)});
+            browser=await until(()=>chromium.connectOverCDP('http://127.0.0.1:9342',{timeout:900}), 'desktop');
+            page=await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')), 'workbench');
+            page.setDefaultTimeout(15000);
+            await page.locator('button[data-mode="agent"]').click();
+            agent=await until(async()=>{
+              for(const frame of page.frames()) {
+                if(await frame.locator('body.full #prompt').count().catch(()=>0)) return frame;
+              }
+            },'agent');
+            await until(async()=> (await agent.locator('body').innerText()).includes('recovery-fixture'),'workspace');
+          }
+          async function stop() {
+            if(proc && proc.exitCode===null) {
+              execFileSync('taskkill.exe',['/T','/F','/PID',String(proc.pid)]);
+            }
+            if(browser) await browser.close().catch(()=>{});
+            await sleep(1500);
+          }
+          async function test() {
+            fs.mkdirSync(workspace);
+            fs.mkdirSync(path.join(profile,'User'),{recursive:true});
+            fs.writeFileSync(path.join(profile,'User','settings.json'),JSON.stringify({'files.autoSave':'afterDelay','files.autoSaveDelay':200,'window.restoreWindows':'none','window.dialogStyle':'custom'}));
+            for(const name of files) fs.writeFileSync(file(name),name==='api.ts'?'export function oldApi() {}\r\n// separate changes\r\n// oldApi':original);
+            await start();
+            for(const name of files) {
+              await agent.locator('#prompt').fill('@'+name);
+              await agent.locator('#choices button[aria-label="'+name+'"]').click();
+              await agent.locator('#files button').filter({hasText:name}).first().waitFor();
+            }
+            await agent.locator('#prompt').fill('replace "oldApi" with "newApi"');
+            await agent.locator('#submit').click();
+            await agent.locator('.hunks summary').click();
+            await agent.locator('.hunk input').nth(1).uncheck();
+            await until(async()=> (await agent.locator('.hunks summary').innerText()).includes('1/2'),'partial review');
+            const change = name => agent.locator('.change').filter({has:agent.locator('.file-name[aria-label="Review File '+name+'"]')});
+            for(const name of ['a.ts','b.ts']) {
+              await change(name).locator('.accept').click();
+              await until(async()=>read(name)==='newApi();\r\n','accepted '+name);
+            }
+            await sleep(3500);
+            await stop();
+            fs.writeFileSync(file('b.ts'),'manual edit\r\n');
+            await start();
+            await agent.locator('.recovery-note').filter({hasText:'File changed since this checkpoint'}).waitFor();
+            await until(async()=> (await agent.locator('.hunks summary').innerText()).includes('1/2'),'recovered selection');
+            assert.equal(await change('b.ts').locator('[aria-label="Restore b.ts"]').count(),0);
+            assert.equal(await agent.locator('.accept').count(),1);
+            assert(read('api.ts').includes('oldApi'));
+            await change('a.ts').locator('[aria-label="Restore a.ts"]').click();
+            await page.locator('.monaco-dialog-box .monaco-button').filter({hasText:'Restore'}).first().click();
+            await until(async()=>read('a.ts')===original,'restore on disk');
+            assert.equal(read('b.ts'),'manual edit\r\n');
+            await change('api.ts').locator('.accept').click();
+            await until(async()=>read('api.ts')==='export function newApi() {}\r\n// separate changes\r\n// oldApi','only selected changes');
+            fs.writeFileSync(file('button.html'),'<!doctype html><button id="save" style="width:95vw;height:85vh" onclick="this.innerText=\'Broken\'">Save</button><script>console.warn("fixture warning")</script>');
+            fs.writeFileSync(file('button.test.cjs'),"require('node:assert/strict')(require('node:fs').readFileSync('button.html','utf8').includes('Saved'),'Save should report success');");
+            const site = require('node:http').createServer((req,res)=>{
+              res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});
+              res.end(read('button.html'));
+            });
+            await new Promise(resolve=>site.listen(0,'127.0.0.1',resolve));
+            try {
+              await agent.locator('#previewToggle').click();
+              await agent.locator('#address').fill('http://127.0.0.1:'+site.address().port+'/');
+              await agent.locator('#address').press('Enter');
+              await agent.locator('#inspect').click();
+              await until(async()=>agent.locator('#shot').evaluate(el=>el.naturalWidth===1024),'captured local screenshot');
+              await agent.locator('#console').filter({hasText:'fixture warning'}).waitFor();
+              await agent.locator('#shot').click();
+              await agent.locator('#selector').filter({hasText:'#save'}).waitFor();
+              await agent.locator('#paint').evaluate(el=>{el.value='#abcdef';el.dispatchEvent(new Event('change'));});
+              await agent.locator('#description').filter({hasText:'rgb(171, 205, 239)'}).waitFor();
+              await agent.locator('#note').fill('Use the accent color');
+              await agent.locator('#annotate').click();
+              const note=await agent.locator('#prompt').inputValue();
+              assert(note.includes('#save') && note.includes('#abcdef') && note.includes('Use the accent color'));
+              await agent.locator('#interact').click();
+              await agent.locator('#shot').click();
+              await agent.locator('#annotation').waitFor({state:'hidden'});
+              await agent.locator('#pick').click();
+              await agent.locator('#shot').click();
+              await agent.locator('#description').filter({hasText:'Broken'}).waitFor();
+              await agent.locator('#closePreview').click();
+              const submit=async text=>{
+                await agent.locator('#prompt').fill(text);
+                await agent.locator('#prompt').press('Enter');
+              };
+              const confirm=async caption=>{
+                await page.locator('.monaco-dialog-box .monaco-button').filter({hasText:caption}).first().click();
+              };
+              await submit('/test node --test');
+              await confirm('Run Check');
+              await agent.locator('.answer').filter({hasText:'Check failed'}).waitFor();
+              await agent.locator('.repair').first().waitFor();
+              await agent.locator('#prompt').fill('@button.html');
+              await agent.locator('#choices button[aria-label="button.html"]').click();
+              await agent.locator('#files button').filter({hasText:'button.html'}).first().waitFor();
+              await submit('replace "Broken" with "Saved"');
+              await change('button.html').locator('.accept').click();
+              await until(async()=>read('button.html').includes('Saved'),'approved UI repair on disk');
+              await submit('/test node --test');
+              await confirm('Run Check');
+              await agent.locator('.answer').filter({hasText:'Check passed'}).waitFor();
+              await agent.locator('#previewToggle').click();
+              await agent.locator('#inspect').click();
+              await until(async()=>agent.locator('#shot').evaluate(el=>el.naturalWidth===1024),'retest screenshot');
+              await agent.locator('#interact').click();
+              await agent.locator('#shot').click();
+              await until(async()=>agent.locator('#inspector').getAttribute('aria-busy').then(v=>v==='false'),'click response');
+              await agent.locator('#pick').click();
+              await agent.locator('#shot').click();
+              await agent.locator('#description').filter({hasText:'Saved'}).waitFor();
+              console.log('PASS - reproduced a broken browser action, verified test failure, reviewed a repair, reran tests and verified browser behavior');
+              await agent.locator('#closePreview').click();
+              console.log('PASS - captured local app, read console, targeted a button, changed color, annotated it and verified a click');
+            } finally { site.close(); }
+            console.log('PASS - forced restart recovered the active thread and partial review, protected manual work and restored the other file');
+          }
+          test().catch(async error=>{
+            if(agent) console.log(await agent.locator('body').innerText({timeout:1200}).catch(()=>''));
+            throw error;
+          }).finally(stop).then(()=>process.exit(0),e=>{console.error(e);process.exit(1)});
+          '@ | Set-Content -Encoding utf8 recovery.cjs
+          node recovery.cjs
