@@ -1,0 +1,32 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License. See License.txt in the project root for license information.
+name: Codenith Cloud inbox browser
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/codenith-inbox-browser.yml
+      - 'codenith-cloud/**'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: codenith-cloud
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Exercise the local trigger inbox in Chrome
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-fund --no-audit playwright-core@1.56.1
+          PORT=5164 node codenith-cloud/scripts/dev.mjs &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry-connrefused --retry 10 --retry-delay 1 -fsS http://127.0.0.1:5164/ >/dev/null
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node codenith-cloud/scripts/inbox-browser.cjs

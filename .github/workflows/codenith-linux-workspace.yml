@@ -37,17 +37,3 @@ jobs:
           echo "::stop-commands::$marker"
           trap 'echo "::$marker::"' EXIT
           bash scripts/codenith-cloud-check.sh "$TASK"
-      - uses: actions/setup-node@v4
-        if: github.event_name == 'push'
-        with:
-          node-version: 24
-      - name: Exercise the local trigger inbox in Chrome
-        if: github.event_name == 'push'
-        run: |
-          set -euo pipefail
-          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-fund --no-audit playwright-core@1.56.1
-          PORT=5164 node codenith-cloud/scripts/dev.mjs &
-          server=$!
-          trap 'kill "$server"' EXIT
-          curl --retry-connrefused --retry 10 --retry-delay 1 -fsS http://127.0.0.1:5164/ >/dev/null
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node codenith-cloud/scripts/inbox-browser.cjs
