@@ -22,7 +22,8 @@ jobs:
           node-version-file: .nvmrc
       - name: Prepare the compiled client adapter
         run: |
-          npx --yes --package typescript@5.9.3 tsc --noCheck --target es2024 --module esnext --moduleResolution bundler --rootDir src --outDir out src/vs/platform/codenith/electron-main/codenithChannel.ts
+          npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          node_modules/.bin/tsc --noCheck --target es2024 --module esnext --moduleResolution bundler --rootDir src --outDir out src/vs/platform/codenith/electron-main/codenithChannel.ts
       - name: Live inference with Ollama in a disposable project
         timeout-minutes: 8
         run: |
