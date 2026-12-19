@@ -67,6 +67,18 @@ article.agent:before{content:"Codenith";display:block;color:var(--mint);margin-b
 	button{padding:8px 10px}
 	textarea{font-size:16px}
 }
+:root{background:#212121;--line:#383838;--mint:#f5f5f5;--muted:#aaa;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+aside{background:#171717;border:0;padding-top:16px}.brand small{background:none;color:#aaa}.brand{margin-bottom:18px}header{border:0}
+h2{text-transform:none;letter-spacing:0;font-size:13px}#new{background:#262626;border:0}
+#start{width:min(770px,calc(100% - 36px));text-align:center;padding-bottom:12vh;display:flex;flex-direction:column;justify-content:center;min-width:0}
+#start .logo{width:36px;height:36px;margin:0 auto}h1{font-weight:500;letter-spacing:-1px}
+#start p{font-size:14px;margin:14px auto 28px;max-width:440px}#start .row{margin:0;flex-wrap:wrap;gap:4px}
+#inputBox, #composer{background:#303030;border:1px solid #3e3e3e;box-shadow:0 4px 16px #0001;border-radius:24px;padding:12px;min-width:0}
+#inputBox:focus-within,#composer:focus-within{border-color:#888}
+#composer{margin-bottom:20px}#paste,#draft{line-height:1.5;font-family:inherit;font-size:16px;background:none;border:none;outline:none;padding:5px 8px;min-height:78px;resize:vertical}
+#open{border:0;color:#bbb}#import{border-radius:50%;padding:7px;width:36px;height:36px;justify-content:center}
+#import svg{stroke:currentColor;fill:none;stroke-width:2;width:22px}
+@media(max-width:720px){#start{padding:22px 0}#composer{margin-bottom:8px}}
 </style>
 </head>
 <body>
@@ -82,10 +94,10 @@ article.agent:before{content:"Codenith";display:block;color:var(--mint);margin-b
 	<div id="body">
 		<section id="start">
 			<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><use href="#mark"/></svg>
-			<h1>Continue a desktop thread</h1>
+			<h1>Let’s build</h1>
 			<p>In Codenith Agent, choose <strong>Copy for Web</strong>. Paste the conversation here to review it and draft your next prompt.</p>
-			<textarea aria-label="Conversation from desktop" id="paste" spellcheck="false" placeholder="Paste a Codenith conversation…" maxlength="1100000"></textarea>
-			<div class="row"><button id="open" class="outline">Open JSON file</button><button id="import" class="primary">Import thread →</button></div>
+			<div id="inputBox"><textarea aria-label="Conversation from desktop" id="paste" spellcheck="false" placeholder="Paste a Codenith conversation…" maxlength="1100000"></textarea>
+			<div class="row"><button id="open" class="outline">＋ Open JSON file</button><button id="import" class="primary" aria-label="Import thread" title="Import thread"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></div></div>
 			<input id="file" type="file" accept=".json,application/json" hidden>
 			<div role="alert" id="message"></div>
 		</section>

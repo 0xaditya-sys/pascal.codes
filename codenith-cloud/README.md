@@ -4,6 +4,12 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Tasks and environments
+
+The dashboard saves up to 100 task drafts per user. Select a workspace to associate a task with its files. Archiving keeps the task available for restore or deletion. Deleting a workspace also deletes its associated drafts. Prepare review opens the Gemini form when configured. Run requires confirmation. Code reviews links to projects with model reports or proposed edits.
+
+Environments stores up to 30 shortcuts per user with a repository, optional branch and optional Codespace name. Copy the machine name from GitHub to resume that specific machine. Without a name, the link opens GitHub’s creation screen. Review GitHub's compute, retention and storage terms there. Terminal setup provides copyable install and full-history commands. These commands run in the external GitHub terminal. Manage secrets on GitHub. Forget removes the shortcut only. An environment does not synchronize files with the small hosted editor.
+
 ## Workspace jobs
 
 Ten workspaces per account, 24 text files and 48 KiB of serialized files per project. Save before running. The worker scans unfinished work, trims whitespace or proposes literal replacements. It keeps the 50 latest jobs per project and shows the last 20. You can leave the page after submission. Reopen the workspace to review. Cancellation discards late results and cannot recall a model request. Interrupted short tasks expire and can be rerun. No shell, VM, package installation or arbitrary code execution is provided in the browser.

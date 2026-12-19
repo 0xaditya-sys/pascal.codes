@@ -2,11 +2,21 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
-## 0.8.0 Preview 3 in development
+## 0.8.0 Preview 3
+
+Open **Codenith → Cloud Environments** from Agent or the command palette. Install GitHub CLI and OpenSSH, then use **Authorize GitHub CLI**. Access depends on the signed-in GitHub account and organization policy. GitHub bills Codespaces compute and storage beyond included allowances. Use trusted projects and stop machines when finished.
+
+- **Clone Full Repository** checks out a public or authorized private repository under your home directory. **Create Environment** provisions a separate GitHub Codespace for a repository and branch. **Fetch Full History** expands a shallow checkout with all branches and tags.
+- **Open Cloud Terminal** selects or resumes a Codespace over SSH. The container needs an SSH server. Files under /workspaces survive stops and restarts until GitHub removes the environment. Push important changes before its retention deadline.
+- **Install Dependencies** offers npm, pnpm, modern Yarn and Python in a virtual environment. Node lifecycle scripts are disabled by default. Review dependency sources and any project scripts before enabling them yourself.
+- **Set Codespaces Secret** asks for the name and repository. Enter the value only in the hidden GitHub CLI prompt. List or delete user secrets from the same menu. Restart affected environments after changes. Never enter secrets into prompts or source files.
+- The private Cloud site has a task composer, archive, review list, light and dark themes and saved Codespaces shortcuts. The offline web download remains a separate, local desktop thread viewer and draft editor.
+
+### Disposable Linux checks
 
 [Run a Linux workspace check](https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-linux-workspace.yml) from Actions on a trusted branch. Select **syntax** to check the cloud Worker or **test** to run its SQLite and GitHub integration tests. The job archives the selected commit without local changes or Git credentials. It starts a disposable Node 24 container with no external network, host mounts or Docker socket. The process runs as an unprivileged user with one CPU, 1 GiB of memory, 128 processes and a three-minute limit. The snapshot is extracted into a temporary filesystem and removed with the container. Logs in this public repository can be public.
 
-This first increment covers fixed, dependency-free checks only. Interactive terminals, persistent containers, private repository cloning and custom commands remain in development. For a local Linux run with Docker, pull node:24-bookworm-slim and use `bash scripts/codenith-cloud-check.sh test` from a trusted checkout.
+The disposable check is separate from interactive GitHub Codespaces. For a local Linux run with Docker, pull node:24-bookworm-slim and use `bash scripts/codenith-cloud-check.sh test` from a trusted checkout.
 
 ## 0.8.0 Preview 2
 

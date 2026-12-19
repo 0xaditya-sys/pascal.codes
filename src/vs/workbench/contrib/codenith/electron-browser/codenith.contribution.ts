@@ -36,6 +36,7 @@ import { EditReview, mergeProposal, nextPending, replacementRange } from '../../
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
+import { cloudActions, cloudArgs, installs, validBranch, validRepository, validSecret } from '../../../../platform/codenith/common/cloudEnvironment.js';
 import { SshProject, SshReview, SshSync, sshArgs, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
 import { runApplyHook } from '../../../../platform/codenith/common/applyHook.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
@@ -132,6 +133,7 @@ for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
 	['ssh', t("SSH Projects"), 0, false],
+	['environments', t("Cloud Environments"), 0, false],
 	['cloudAccount', t("Manage GitHub Account"), 0, false],
 	['openCloud', t("Open Cloud Workspace"), 0, false],
 	['webHandoff', t("Copy for Web"), 0, false],
@@ -413,6 +415,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'environments': await this.cloudEnvironments(); break;
 				case 'cloudAccount': await this.openCloud(true); break;
 				case 'openCloud': await this.openCloud(); break;
 				case 'webHandoff': await this.copyForWeb(); break;
@@ -566,6 +569,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.select(); return;
 			case 'configure': await this.configure(); return;
+			case 'environments': await this.cloudEnvironments(); return;
 			case 'cloudAccount': await this.openCloud(true); return;
 			case 'openCloud': await this.openCloud(); return;
 			case 'webHandoff': await this.copyForWeb(); return;
@@ -791,6 +795,54 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				break;
 			}
 		}
+	}
+
+	private async cloudEnvironments(): Promise<void> {
+		const title = t("Cloud Environments");
+		const picked = await this.quick.pick(cloudActions.map(([action, label, description]) => ({ action, label, description })), {
+			title, placeHolder: t("Requires GitHub CLI (gh). Use Authorize GitHub CLI first.")
+		});
+		if (!picked) { return; }
+		const { action, label } = picked;
+		let repo = '', branch = '', secret = '', install = '';
+		if (action === 'create' || action === 'clone' || action === 'set') {
+			const value = await this.quick.input({ title: label, prompt: t("GitHub repository (owner/name)"),
+				validateInput: async input => validRepository(input) ? undefined : t("Enter a GitHub repository as owner/name.") });
+			if (!value) { return; }
+			repo = value;
+		}
+		if (action === 'create' || action === 'clone') {
+			const value = await this.quick.input({ title: label, prompt: t("Branch (leave empty for the default branch)"),
+				validateInput: async input => !input || validBranch(input) ? undefined : t("Enter a valid branch name.") });
+			if (value === undefined) { return; }
+			branch = value;
+		}
+		if (action === 'set' || action === 'remove') {
+			const value = await this.quick.input({ title: label, prompt: t("Secret name only. Never enter the value here."),
+				validateInput: async input => validSecret(input) ? undefined : t("Use a variable name without the GITHUB_ prefix.") });
+			if (!value) { return; }
+			secret = value;
+		}
+		if (action === 'dependencies') {
+			const value = await this.quick.pick(installs.map(command => ({ label: command })), { title: label });
+			if (!value) { return; }
+			install = value.label;
+		}
+		const args = cloudArgs(action, repo, branch, secret, install);
+		const warning = action === 'set' ? t("This replaces any existing user secret of that name and changes its repository access. Only enter the value at the hidden GitHub CLI prompt. Restart the Codespace to apply it.")
+			: action === 'remove' ? t("This removes the user secret from every repository it serves. Restart running Codespaces to clear old values.")
+				: action === 'dependencies' || action === 'create' || action === 'terminal' || action === 'history'
+					? t("Choose a trusted repository. Remote code can run and access its environment secrets. GitHub compute and storage charges may apply.")
+					: picked.description;
+		if (!(await this.dialogs.confirm({
+			message: label, detail: [repo, branch, secret, install, warning].filter(Boolean).join('\n'), primaryButton: t("Continue")
+		})).confirmed) { return; }
+		const terminal = await this.terminals.createTerminal({
+			cwd: this.paths.userHome({ preferLocal: true }),
+			config: { name: 'Codenith · ' + label, executable: 'gh', args, env: { GH_HOST: 'github.com' }, ignoreConfigurationCwd: true, isTransient: true, isFeatureTerminal: true, waitOnExit: true }
+		});
+		this.switchMode(false);
+		await this.terminals.revealTerminal(terminal);
 	}
 
 	private async openCloud(account = false): Promise<void> {

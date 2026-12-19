@@ -295,7 +295,10 @@ async function route(request, env, ctx) {
 				jobs.push({ ...row, changes: JSON.parse(row.changes) });
 			}
 		}
-		return json({ profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
+		const environments = (await query(db,'SELECT id,repo,branch,machine FROM environments WHERE owner=? ORDER BY created DESC',user).all()).results;
+		const tasks = (await query(db,'SELECT id,space,prompt,created,archived FROM tasks WHERE owner=? ORDER BY created DESC',user).all()).results;
+		const reviews = (await query(db,"SELECT space,kind,status,created FROM jobs WHERE owner=? AND (kind='gemini' OR changes!='{}') ORDER BY created DESC LIMIT 100",user).all()).results;
+		return json({ tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
@@ -306,6 +309,30 @@ async function route(request, env, ctx) {
 	try { input = JSON.parse(raw); } catch { throw json({ error: 'Invalid request.' }, 400); }
 	requireValue(input && typeof input.action === 'string', 'Choose an action.');
 	const { action, space, rev } = input;
+	if (action === 'environment') {
+		const {repo,branch='',machine=''} = input;
+		requireValue(typeof repo==='string' && repositoryPattern.test(repo) && !repo.endsWith('.git'),'Use owner/repository without .git.');
+		requireValue(typeof branch==='string' && branch.length<=160 && (!branch || branch.split('/').every(p=>/^\w[\w.-]*$/.test(p) && !p.includes('..') && !p.endsWith('.') && !p.endsWith('.lock'))),'Invalid branch.');
+		requireValue(typeof machine==='string' && (!machine || /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/.test(machine)),'Enter only the Codespace name, without a domain.');
+		const id=crypto.randomUUID();
+		const added=await query(db,'INSERT OR IGNORE INTO environments (id,owner,repo,branch,machine,created) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM environments WHERE owner=?)<30',id,user,repo,branch,machine,Date.now(),user).run();
+		requireValue(added.meta.changes,'Already saved or 30 environments reached.',409);
+		return json({id},201);
+	}
+	if (action === 'task') {
+		requireValue(typeof input.prompt==='string' && input.prompt.trim() && input.prompt.length<=2000,'Describe your task in up to 2,000 characters.');
+		if (space) { requireValue(await ownSpace(db,user,space),'Workspace not found.',404); }
+		const id=crypto.randomUUID();
+		const added=await query(db,'INSERT INTO tasks (id,owner,space,prompt,created) SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM tasks WHERE owner=?)<100',id,user,space||null,input.prompt.trim(),Date.now(),user).run();
+		requireValue(added.meta.changes,'Remove an older task first.',409);
+		return json({id},201);
+	}
+	if (['forget','erase','archive'].includes(action)) {
+		const sql=action==='forget'?'DELETE FROM environments':action==='erase'?'DELETE FROM tasks':'UPDATE tasks SET archived=1-archived';
+		const changed=await query(db,sql+' WHERE owner=? AND id=?',user,String(input.id)).run();
+		requireValue(changed.meta.changes,'Item not found.',404);
+		return json({ok:true});
+	}
 	if (action === 'account') { return json(await account(db,user,key,env)); }
 	if (action === 'profile') {
 		requireValue(typeof input.nickname === 'string' && input.nickname.trim().length <= 50,'Use at most 50 characters.');
@@ -473,19 +500,84 @@ summary{cursor:pointer}
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 @media(max-width:990px){body{grid-template-columns:190px minmax(0,1fr)}#workspace{display:block;overflow:auto}#code{flex:none;height:44dvh}.jobs{border-top:1px solid var(--line);border-left:0}}
 @media(max-width:690px){body{display:block}main{height:100dvh}aside{display:none;position:fixed;inset:0 auto 0 0;z-index:3;width:250px;box-shadow:20px 0 70px #0009}aside.show{display:flex}#menu{display:flex}.bar{padding:8px}#editor{padding:12px}.row{gap:6px}button,select{padding:8px}#title{font-size:.95rem}}
+
+:root{--mint:#f5f5f5;--dim:#aaa;--line:#383838;--panel:#303030;--bg:#212121;--side:#171717;--ink:#ececec;color:var(--ink);background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+:root.light{color-scheme:light;--mint:#171717;--dim:#606060;--line:#ddd;--panel:#f5f5f5;--bg:#fff;--side:#f9f9f9;--ink:#181818}
+aside{background:var(--side);border:0;padding:14px 10px;gap:3px}aside .logo{font-size:16px;margin:0 10px 16px}aside .logo span{background:none;color:var(--dim);padding:0;font-weight:400}
+aside button,#home button:not(.primary),.bar button:not(.primary){border:none;background:none;justify-content:flex-start}
+aside button:hover,button:hover:not(.primary),#spaces button.active,#spaces button:hover,#fresh{background:color-mix(in srgb,var(--ink) 7%,transparent);filter:none}
+button,select,input,dialog{border-color:var(--line)}button.primary{color:var(--bg);font-weight:550}button.primary:hover{filter:brightness(.88)}
+svg,#home svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;flex:none}
+.logo svg{width:26px;height:26px}.bar{border:0;min-height:54px;font-size:14px}.bar strong{font-weight:500}
+#title{cursor:pointer}#menu{display:flex}#settingsButton{display:flex;margin:0;padding-left:0}
+#account{font-size:13px;color:var(--dim)}h2{letter-spacing:0;text-transform:none;font-size:13px}
+#home{margin:0 auto;max-width:818px;width:100%;padding:clamp(36px,16vh,180px) 24px 40px;overflow:auto}
+h1{text-align:center;font-size:clamp(24px,3.2vw,34px);font-weight:500;margin:0 0 32px}
+#compose{background:var(--panel);padding:16px 12px 11px;border:1px solid var(--line);border-radius:24px;box-shadow:0 4px 14px #0001}
+#compose:focus-within{border-color:var(--dim)}
+#prompt{width:100%;background:none;resize:vertical;min-height:68px;padding:0 8px;font-size:16px;outline:0;border:none;max-height:32vh}
+#prompt::placeholder{color:var(--dim)}#compose .row{gap:4px;color:var(--dim);flex-wrap:nowrap}
+#target{max-width:42%;min-width:0;padding:6px 0;border:0;cursor:pointer}#compose button{padding:7px;border-radius:20px}
+#submit{margin-left:auto;width:36px;flex:none;justify-content:center}#submit svg{width:21px;height:21px;stroke-width:2}
+#tabs,.item{display:flex;align-items:center;border-bottom:1px solid var(--line);gap:12px}
+#tabs{margin-top:48px;gap:24px}#tabs button{color:var(--dim);padding:11px 0;border-radius:0;font-size:14px}
+#tabs button[aria-pressed=true]{color:var(--ink);box-shadow:0 2px var(--ink)}#search{margin-left:auto}
+#filter{margin-top:16px;width:100%}
+.item{padding:14px 0;font-size:14px;flex-wrap:wrap}.item> :first-child{flex:1;min-width:110px;overflow-wrap:anywhere;text-align:left;display:block;white-space:pre-wrap}
+.item small{display:block;margin-top:4px;font-size:12px}.item button{padding:4px;color:var(--dim);font-size:13px}.item button:first-child{color:var(--ink);font-size:15px}
+#inbox .empty{text-align:center;padding:52px 6px;color:var(--dim);font-size:14px}
+#inbox .empty svg{width:28px;height:28px;display:block;margin:auto auto 13px}
+dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:20px;padding:22px}#env{width:min(94vw,520px)}#env .row{justify-content:space-between}#envform{display:grid;gap:8px}#envform button{margin-top:8px}
+#command{white-space:pre-wrap;overflow-wrap:anywhere}#install{margin-top:14px}#notice:not(.error),dialog pre,.entry pre{background:var(--panel);color:var(--ink)}
+@media(min-width:691px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact aside{display:none}}
+@media(max-width:690px){#home{padding:10vh 14px 22px}#tabs{gap:16px}#target{flex:1}#compose{padding:12px 8px 8px}#compose .row{gap:1px}#cloud svg{display:none}.bar{gap:4px}}
 </style>
 </head>
 <body>
 <aside id="rail">
  <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
- <button id="new">＋ New workspace</button>
+ <button id="fresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8-4 1Z"/></svg> New task</button>
+ <button id="environments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Environments</button>
+ <button id="new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11Z"/></svg> New workspace</button>
  <h2>Workspaces</h2><nav id="spaces"></nav>
- <footer><button id="settingsButton">Account</button><div id="account"></div><a id="signout" target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
+ <footer><button id="settingsButton"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 21a8 7 0 0 1 16 0M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/></svg> Account</button><div id="account"></div><a id="signout" target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
 </aside>
 <main>
- <div class="bar"><button id="menu" aria-label="Toggle workspaces">☰</button><strong id="title">Codenith Cloud</strong><small id="rev"></small><button id="save" class="primary" hidden>Save</button></div>
+ <div class="bar"><button id="menu" aria-label="Toggle workspaces"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg></button><strong id="title">New task</strong><button id="theme" aria-label="Toggle theme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"/></svg></button><small id="rev"></small><button id="save" class="primary" hidden>Save</button></div>
  <div role="status" id="notice"></div>
- <section id="home" hidden><svg viewBox="0 0 32 32"><use href="#mark"/></svg><h1>Start a cloud workspace</h1><p>Bring a few text files, edit them in the browser and send a task to a background agent. Review its suggestions before changing your code.</p><button class="primary" id="create">New workspace</button></section>
+ <section id="home" hidden>
+  <h1>What should we code next?</h1>
+  <form id="compose">
+   <textarea id="prompt" aria-label="Task description" placeholder="Describe a task" maxlength="2000" required></textarea>
+   <div class="row">
+    <button id="create" type="button" title="New workspace" aria-label="New workspace"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11Z"/></svg><select id="target" aria-label="Workspace"></select>
+    <button type="button" id="cloud"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Cloud</button>
+    <button id="submit" title="Save task draft" aria-label="Save task draft" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+   </div>
+  </form>
+  <div id="tabs"><button aria-pressed="true" data-view="Tasks">Tasks</button><button data-view="Reviews">Code reviews</button><button data-view="Archive">Archive</button><button id="search" aria-label="Search tasks"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg></button></div>
+  <input type="search" id="filter" aria-label="Filter tasks" placeholder="Search tasks" hidden>
+  <div id="inbox"></div>
+ </section>
+ <dialog id="env">
+  <div class="row"><strong>Cloud environments</strong><button id="done">Done</button></div>
+  <p>Open a full repository and terminal in GitHub Codespaces. Choose trusted projects only. Compute and storage charges may apply.</p>
+  <form id="envform">
+   <label for="repo">GitHub repository</label><input required id="repo" maxlength="140" placeholder="owner/repository">
+   <label for="branch">Branch</label><input id="branch" maxlength="160" placeholder="Default branch">
+   <label for="machine">Existing Codespace name</label><input id="machine" maxlength="63" placeholder="Leave blank to create on GitHub">
+   <button class="primary">Save shortcut</button>
+   <div role="status" id="envMessage"></div>
+  </form>
+  <div id="machines"></div>
+  <p><a href="https://github.com/codespaces" target="_blank" rel="noopener noreferrer">Manage machines ↗</a> · <a href="https://github.com/settings/codespaces" target="_blank" rel="noopener noreferrer">Manage secrets ↗</a></p>
+  <details><summary>Terminal setup</summary>
+   <p>Copy a command into the terminal at the repository root. Review dependencies first. Python packages may run code. Set secrets on GitHub only.</p>
+   <select aria-label="Terminal command" id="install"><option>npm ci --ignore-scripts</option><option>pnpm install --frozen-lockfile --ignore-scripts</option><option>yarn install --immutable --mode=skip-builds</option><option>python3 -m venv .venv &amp;&amp; .venv/bin/python -m pip install -r requirements.txt</option><option>if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow origin; fi &amp;&amp; git fetch --tags origin "+refs/heads/*:refs/remotes/origin/*"</option></select>
+   <pre id="command"></pre><button id="copyCommand">Copy command</button>
+  </details>
+ </dialog>
  <section id="workspace" hidden>
   <div id="editor">
    <div class="row"><select aria-label="File" id="files"></select><button id="add">＋ File</button><button id="upload">Import</button><button id="github">GitHub</button><input type="file" id="picker" multiple hidden><button id="remove" class="ghost">Remove</button></div>
@@ -558,18 +650,129 @@ function choose(path) {
  $('code').value = state.space.files[path];
  flags();
 }
-function update(data, path) {
+let view='Tasks';
+function dashboard(open) {
+ $('home').hidden=!open;
+ $('workspace').hidden=$('save').hidden=$('rev').hidden=open;
+ $('title').textContent=open?'New task':state.space.name;
+ $('rail').classList.remove('show');
+ if(!open) { return; }
+ const selected=$('target').value;
+ $('target').replaceChildren(option('Select workspace',''),...state.spaces.map(s=>option(s.name,s.id)));
+ if(state.spaces.some(s=>s.id===selected)){ $('target').value=selected; }
+ inbox();
+}
+function change(action,id) {
+ return guard(async()=>{
+  await request({action,id});
+  update(await request(),null,true);
+ });
+}
+function inbox() {
+ const root=$('inbox');
+ root.replaceChildren();
+ for(const tab of document.querySelectorAll('[data-view]')){tab.setAttribute('aria-pressed',String(view===tab.dataset.view));}
+ const review=view==='Reviews', archive=view==='Archive';
+ for(const item of review?state.reviews:state.tasks) {
+  if(!review && !!item.archived!==archive){continue;}
+  const title=review?labels[item.kind]+' · '+item.status:item.prompt;
+  const name=state.spaces.find(s=>s.id===item.space)?.name || 'No workspace';
+  if(!(title+' '+name).toLowerCase().includes($('filter').value.toLowerCase())){continue;}
+  const row=el('div','','item');
+  const main=button(title,()=>{
+   if(review){load(item.space);return;}
+   $('prompt').value=item.prompt;
+   $('target').value=item.space||'';
+   $('prompt').focus();
+  });
+  main.append(el('small',(review?'':'Draft · ')+name+' · '+new Date(item.created).toLocaleString()));
+  row.append(main);
+  if(!review) {
+   if(archive){row.append(button('Delete',()=>{if(confirm('Delete this task?')){change('erase',item.id);}}));}
+   else if(item.space){
+    row.append(button(state.model?'Prepare review':'Open',()=>guard(async()=>{
+     const data=await request(null,item.space);
+     if(!data.space){throw Error('Workspace no longer available.');}
+     update(data);
+     if(state.model){
+      $('kind').value='gemini';$('kind').onchange();
+      $('params').firstElementChild.value=item.prompt;
+     } else { message('Draft · '+item.prompt); }
+    })));
+   }
+   row.append(button(archive?'Restore':'Archive',()=>change('archive',item.id)));
+  }
+  root.append(row);
+ }
+ if(!root.childElementCount) {
+  const empty=el('div','','empty');
+  empty.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg>';
+  empty.append($('filter').value?'No matching tasks':review?'Code reviews and proposed changes appear here.':archive?'No archived tasks':'Save a task above to pick it up later.');
+  root.append(empty);
+ }
+}
+for(const tab of document.querySelectorAll('[data-view]')){tab.onclick=()=>{view=tab.dataset.view;inbox();};}
+$('search').onclick=()=>{ $('filter').hidden=!$('filter').hidden; $('filter').value=''; $('filter').focus(); inbox(); };
+$('filter').oninput=inbox;
+$('fresh').onclick=()=>{if(state && !busy && consent()){ $('prompt').value='';load(); }};
+$('compose').onsubmit=e=>{
+ e.preventDefault();
+ const prompt=$('prompt').value.trim(),space=$('target').value;
+ if(!prompt){$('prompt').focus();return;}
+ guard(async()=>{
+  await request({action:'task',prompt,space});
+  $('prompt').value='';$('filter').value='';view='Tasks';
+  update(await request(null,space),null,true);
+  message('Task saved as a draft.');
+ });
+};
+$('prompt').onkeydown=e=>{if(e.key==='Enter' && !e.shiftKey && !e.isComposing){e.preventDefault();$('compose').requestSubmit();}};
+function machines(){
+ $('machines').replaceChildren();
+ for(const machine of state.environments) {
+  const row=el('div','','item'), link=el('a',machine.machine?'Open terminal ↗':'Create on GitHub ↗');
+  link.target='_blank';link.rel='noopener noreferrer';
+  link.href=machine.machine?'https://'+machine.machine+'.github.dev/':'https://codespaces.new/'+machine.repo+(machine.branch?'/tree/'+machine.branch:'');
+  const name=el('div',machine.repo);
+  name.append(el('small',machine.machine||machine.branch||'Default branch'));
+  row.append(name,link,button('Forget',()=>{if(confirm('Remove this shortcut? This keeps the machine on GitHub.')){environment({action:'forget',id:machine.id});}}));
+  $('machines').append(row);
+ }
+}
+async function environment(body) {
+ if(busy){return;}
+ busy=true;flags();$('envMessage').textContent='';
+ try {
+  await request(body);
+  state.environments=(await request()).environments;
+  machines();
+  if(body.action==='environment'){$('envform').reset();}
+ } catch(error){$('envMessage').textContent=error.message;}
+ finally{busy=false;flags();}
+}
+$('envform').onsubmit=e=>{e.preventDefault();environment({action:'environment',repo:$('repo').value.trim(),branch:$('branch').value.trim(),machine:$('machine').value.trim()});};
+$('environments').onclick=$('cloud').onclick=()=>{
+ if(!state){return;}
+ $('rail').classList.remove('show');machines();$('env').showModal();
+};
+$('done').onclick=()=>$('env').close();
+$('install').onchange=()=>{$('command').textContent=$('install').value;$('copyCommand').textContent='Copy command';};
+$('install').onchange();
+$('copyCommand').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('install').value);$('copyCommand').textContent='Copied';}
+ catch{$('copyCommand').textContent='Select and copy the command above';}
+};
+$('theme').onclick=()=>document.documentElement.classList.toggle('light');
+
+function update(data, path, home=false) {
  state = data;
  dirty = false;
  const s = state.space;
  showProfile(state.profile);
- $('home').hidden = !!s;
- $('workspace').hidden = $('save').hidden = !s;
- $('title').textContent = s ? s.name : 'Codenith Cloud';
- $('rail').classList.remove('show');
+ dashboard(home || !s);
  $('spaces').replaceChildren(...state.spaces.map(item=>{
   const b = button(item.name,()=>load(item.id));
-  if (item.id === s?.id) { b.className = 'active'; }
+  if (!home && item.id === s?.id) { b.className = 'active'; }
   return b;
  }));
  if (state.model && !$('kind').querySelector('[value="gemini"]')) { $('kind').append(option('AI code review · Gemini','gemini')); }
@@ -585,7 +788,7 @@ async function guard(fn) {
  finally { busy = false; flags(); }
 }
 function load(id) {
- if (consent()) { return guard(async()=>update(await request(null,id))); }
+ if (consent()) { return guard(async()=>update(await request(null,id),null,!id)); }
 }
 function post(action, data = {}) {
  return guard(async()=>{
@@ -597,7 +800,7 @@ function post(action, data = {}) {
    state.jobs = data.jobs; jobs();
    message(action === 'run' ? 'Job submitted. You can close this tab and return later.' : 'Job cancelled. Any result will be discarded.');
   } else {
-   update(await request(null,id),active);
+   update(await request(null,id),active,action==='delete');
    message(({save:'Saved to cloud.',create:'Workspace created.',apply:'Changes applied.',delete:'Workspace deleted.'})[action] || '');
   }
  });
@@ -651,7 +854,7 @@ $('nameform').onsubmit=event=>{
  const name=$('name').value.trim();
  if (name) { $('naming').close(); post('create',{name,files:{'main.js':''}}); }
 };
-$('delete').onclick=()=>{ if (confirm('Delete this workspace, all of its files and its jobs?')) { post('delete'); } };
+$('delete').onclick=()=>{ if (confirm('Delete this workspace, all of its files, tasks and jobs?')) { post('delete'); } };
 $('files').onchange=e=>choose(e.target.value);
 $('code').oninput=()=>{ state.space.files[active]=$('code').value; dirty=true; flags(); };
 $('save').onclick=()=>post('save',{files:state.space.files});
@@ -807,7 +1010,7 @@ $('run').onclick=()=>{
  if(kind==='gemini' && !confirm('Send the prompt and all saved workspace files to Gemini for this job?')) { return; }
  post('run',{kind,from:values[0],to:values[1],task:values[0]});
 };
-$('menu').onclick=()=>$('rail').classList.toggle('show');
+$('menu').onclick=()=>matchMedia('(max-width:690px)').matches?$('rail').classList.toggle('show'):document.body.classList.toggle('compact');
 $('rail').onclick=event=>{ if(event.target.tagName!=='BUTTON') { $('rail').classList.remove('show'); } };
 $('title').onclick=()=>$('rail').classList.remove('show');
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});

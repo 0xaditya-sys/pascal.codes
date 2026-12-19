@@ -222,3 +222,31 @@ test('the account and repository dialogs reference existing controls and compile
 	new Script(page.split('<script>')[1].split('</script>')[0]);
 	for(const match of page.matchAll(/\$\('([\w-]+)'\)/g)){ assert.ok(page.includes('id="'+match[1]+'"'),match[1]); }
 });
+
+test('environment shortcuts allow GitHub destinations only and never retain extra fields',async ctx=>{
+	const {call}=fixture(ctx);
+	const env={action:'environment',repo:'preview/example',machine:'quiet-forest-384',branch:'feat/new'};
+	for (const invalid of [{repo:'foo/../bar'},{branch:'../x'},{machine:'my.example.com'},{machine:'owner@host'}]) {
+		assert.equal((await call({...env,...invalid})).status,400);
+	}
+	const {id}=await call({...env,secret:'discard'});
+	assert.ok(id);
+	assert.equal((await call(env)).status,409);
+	assert.deepEqual((await call()).environments,[{id,repo:env.repo,machine:env.machine,branch:env.branch}]);
+	assert.deepEqual((await call(null,'other')).environments,[]);
+	assert.equal((await call({action:'forget',id},'other')).status,404);
+	assert.equal((await call({action:'forget',id})).status,200);
+});
+test('task drafts are private, can be archived, and follow project deletion',async ctx=>{
+	const {call,create}=fixture(ctx);
+	const space=await create();
+	const task={action:'task',space,prompt:'Review dependencies'};
+	assert.equal((await call(task,'other')).status,404);
+	const {id}=await call(task);
+	assert.deepEqual((await call(null,'other')).tasks,[]);
+	assert.equal((await call({action:'erase',id},'other')).status,404);
+	await call({action:'archive',id});
+	assert.equal((await call()).tasks[0].archived,1);
+	await call({action:'delete',space,rev:1});
+	assert.deepEqual((await call()).tasks,[]);
+});
