@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '1b30122d344778a95e1c1618b9a0126492598cec'
+          ref: 'ae16246504b79a125b618ee9caef0a8280a63ed1'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -40,7 +40,7 @@ jobs:
           test -s out-vscode/vs/workbench/workbench.desktop.main.js
       - name: Package Windows x64 with the verified portable runtime
         run: |
-          archive=Codenith-0.6.0-preview.3-windows-x64.zip
+          archive=Codenith-0.7.0-preview.1-windows-x64.zip
           curl --fail --location --silent --show-error --retry 2 -o base.zip https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.2/Codenith-0.4.0-preview.2-windows-x64.zip
           echo '7c16f9592216a504e6727ba588de176faecd10711d3ff0df485659cc6d413798  base.zip' | sha256sum -c -
           unzip -q base.zip -x 'Codenith/resources/app/out/*'
@@ -60,7 +60,7 @@ jobs:
           path = app/'product.json'
           base = json.loads(path.read_text())
           src = json.loads(Path('product.json').read_text())
-          assert src['codenithVersion'] == '0.6.0-preview.3'
+          assert src['codenithVersion'] == '0.7.0-preview.1'
           commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
           for file in (root/'bin').glob('codenith*'):
               file.write_bytes(file.read_bytes().replace(base['commit'].encode(),commit.encode()))
@@ -73,16 +73,16 @@ jobs:
           pe = pefile.PE(str(exe), fast_load=True)
           pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
           version = pe.VS_FIXEDFILEINFO[0]
-          version.FileVersionMS = version.ProductVersionMS = 6
-          version.FileVersionLS = version.ProductVersionLS = 3
+          version.FileVersionMS = version.ProductVersionMS = 7
+          version.FileVersionLS = version.ProductVersionLS = 1
           for group in pe.FileInfo:
               for item in group:
                   if item.Key == b'StringFileInfo':
                       for table in item.StringTable:
-                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'0.6.0.3'
+                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'0.7.0.1'
           updated = pe.write()
           pe.close()
-          assert '0.6.0.3'.encode('utf-16le') in updated
+          assert '0.7.0.1'.encode('utf-16le') in updated
           exe.write_bytes(updated)
           notice = app/'COMPONENTS.txt'
           notice.write_text(notice.read_text().replace('0.4.0-preview.2',src['codenithVersion']).replace('0.4.0',src['codenithVersion']))
@@ -93,7 +93,7 @@ jobs:
         with:
           name: portable
           path: |
-            Codenith-0.6.0-preview.3-windows-x64.zip
+            Codenith-0.7.0-preview.1-windows-x64.zip
             SHA256SUMS.txt
           compression-level: 0
           retention-days: 3
@@ -110,7 +110,7 @@ jobs:
       - name: Verify the candidate desktop preview
         shell: pwsh
         run: |
-          Rename-Item 'Codenith-0.6.0-preview.3-windows-x64.zip' preview.zip
+          Rename-Item 'Codenith-0.7.0-preview.1-windows-x64.zip' preview.zip
           if ((Get-FileHash preview.zip).Hash -ne (Get-Content SHA256SUMS.txt).Split(' ')[0]) { throw 'Windows archive checksum mismatch' }
           New-Item -ItemType Directory 'Desktop Preview' | Out-Null
           tar.exe -xf preview.zip -C 'Desktop Preview'
@@ -360,6 +360,27 @@ jobs:
               assert.equal(await agent.locator('.accept').count(),0);
               console.log('PASS - steering interrupted the active reply without applying the stale draft');
               fixtureServer.close();
+              const pickProvider=async label=>{
+                await agent.locator('#provider').click();
+                await page.locator('.quick-input-list .monaco-list-row').filter({hasText:label}).first().click();
+              };
+              for(const [label, model, defaultID] of [['Google Gemini','fixture-google','gemini-'],['Anthropic Claude','fixture-claude','claude-']]) {
+                await pickProvider(label);
+                await until(async()=> (await input.inputValue({timeout:500})).includes(defaultID),label+' model ID');
+                await input.fill(model);
+                await input.press('Enter');
+                const password=page.locator('.quick-input-widget input[type=password]:visible').first();
+                await password.fill('test-only-fake-key');
+                await password.press('Enter');
+                await until(async()=> (await agent.locator('#provider').innerText()).includes(model),label+' selected');
+                assert((await agent.locator('body').innerText()).includes('Redirected to documentation only'));
+                assert(!(await agent.locator('body').innerText()).includes('test-only-fake-key'));
+                await pickProvider('Remove Provider Key');
+                await until(async()=>!(await page.locator('.quick-input-list .monaco-list-row').filter({hasText:'Remove Provider Key'}).count()),'remove picker');
+                await page.locator('.quick-input-list .monaco-list-row').filter({hasText:label}).first().click();
+                await until(async()=> (await agent.locator('#provider').innerText()).includes('Local Tools'),'offline after key removal');
+              }
+              console.log('PASS - Windows switched Gemini and Claude profiles in one existing thread and returned to Local Tools after removing each dummy key');
               console.log('PASS - real desktop showed a draft from a held SSE fixture before completion and rejected the proposal without writing');
             } catch (err) {
               if (page) {
