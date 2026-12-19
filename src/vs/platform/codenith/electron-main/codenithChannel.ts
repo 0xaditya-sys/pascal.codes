@@ -9,6 +9,7 @@ import { Disposable } from '../../../base/common/lifecycle.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { t } from '../common/labels.js';
 import { AgentProgress, AgentRequest, Edit, InlineRequest, Turn } from '../common/codenith.js';
+import { inAgentWorktree } from './agentWorktree.js';
 import { namedImport } from './workspaceFiles.js';
 import { SemanticIndex } from './semanticIndex.js';
 import type { PreviewBrowser } from './previewBrowser.js';
@@ -29,6 +30,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		super.dispose();
 	}
 
+	private readonly delegates = new Map<string, number>();
 	private readonly steering = new Map<string, (context: string, note: string) => boolean>();
 	private readonly index = new SemanticIndex();
 	private readonly progress = this._register(new Emitter<AgentProgress>());
@@ -87,6 +89,30 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				if (replace === '' && !statement) { return insert as T; }
 				if (typeof replace !== 'string' || replace.length > 1200 || !data.after.startsWith(replace) || insert === replace) { return '' as T; }
 				return (statement ? { insert, replace, statement, importName } : { insert, replace }) as T;
+			}
+			if (command === 'delegate' && 'requestId' in data) {
+				const count = this.delegates.get(_ctx) ?? 0;
+				if (count >= 3 || !data.prompt.trim() || data.prompt.length > 4000 || data.attachments.length > 8) {
+					throw Error(t("Assign up to three tasks of 4,000 characters each."));
+				}
+				this.delegates.set(_ctx, count + 1);
+				try {
+					const { requestId, prompt, model, attachments } = data;
+					const step = t("Preparing a temporary Git worktree");
+					this.progress.fire({ requestId, step });
+					return await inAgentWorktree(data.root, signal, async root => {
+						const turn: Turn = { prompt, answer: '', steps: [step], edits: [] };
+						const progress = () => this.progress.fire({ requestId, step: turn.steps.at(-1) ?? '' });
+						const complete = model.provider === 'local' ? undefined : connect(model, signal, t, draft => {
+							this.progress.fire({ requestId, step: '', draft });
+						});
+						await runTask({ root, turn, history: [], attachments, selection: '', plan: false, ask: data.ask === true, signal, progress, complete, t });
+						return turn;
+					}) as T;
+				} finally {
+					const remaining = this.delegates.get(_ctx)! - 1;
+					if (remaining) { this.delegates.set(_ctx, remaining); } else { this.delegates.delete(_ctx); }
+				}
 			}
 			if (command === 'task' && 'requestId' in data) {
 				const { requestId, root, prompt, history, plan, model, selection, attachments } = data;

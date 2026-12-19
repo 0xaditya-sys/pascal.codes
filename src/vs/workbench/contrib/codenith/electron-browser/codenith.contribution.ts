@@ -72,7 +72,9 @@ const historyKey = 'codenith.sessions.v3';
 const autoKey = 'codenith.inlineAutomatic';
 const modelKey = 'codenith.model';
 const local = (): Model => ({ provider: 'local', name: t("Local Tools") });
+interface Assignment { prompt: string; readOnly: boolean }
 interface Request {
+	assignments?: Assignment[];
 	preview?: PreviewAction;
 	type: string;
 	id?: string;
@@ -143,6 +145,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly files = new Set<string>();
 	private readonly threads: Session[];
 	private current?: Session;
+	private readonly delegates = new Map<Session, CancellationTokenSource>();
 	private running?: Session;
 	private controller?: CancellationTokenSource;
 	private activeAgentId: string | undefined;
@@ -205,6 +208,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 		}));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
+			for (const [session, controller] of this.delegates) {
+				if (!this.roots.some(folder => folder.uri.fsPath === session.root)) { controller.cancel(); }
+			}
 			if (!this.roots.some(folder => folder.uri.fsPath === this.root)) {
 				this.controller?.cancel();
 				this.root = this.roots[0]?.uri.fsPath ?? '';
@@ -213,8 +219,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.publish();
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
-			if (!trusted) { this.closePreview(); this.controller?.cancel(); this.completion?.cancel(); }
-			else { void this.validateRecovery(); }
+			if (!trusted) {
+				for (const controller of this.delegates.values()) { controller.cancel(); }
+				this.closePreview();
+				this.controller?.cancel();
+				this.completion?.cancel();
+			} else { void this.validateRecovery(); }
 			this.publish();
 		}));
 		this._register(this.editors.onDidActiveEditorChange(() => { this.completion?.cancel(); this.publish(); }));
@@ -289,6 +299,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.controller?.cancel();
 			this.completion?.cancel();
 			this.closePreview();
+			for (const controller of this.delegates.values()) { controller.cancel(); }
 			this.switcher.remove();
 			this.overlay.remove();
 		}));
@@ -413,6 +424,10 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		if (edits.length && session === this.current) { this.publish(); }
 	}
 
+	private get activeTask(): Session | undefined {
+		return this.current && this.delegates.has(this.current) ? this.current : this.running;
+	}
+
 	private publish(): void {
 		if (!this.surfaces.size) { return; }
 		const folders = this.roots.map(folder => ({ name: folder.name, threads: this.threads
@@ -420,7 +435,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			.map(thread => ({
 				id: thread.id, title: thread.title, when: thread.when,
 				last: thread.turns.at(-1)?.answer, pending: thread.turns.some(turn => turn.edits.some(e => e.state === 'pending')),
-				busy: thread === this.running
+				busy: thread === this.running || this.delegates.has(thread)
 			})) }));
 		const turns = this.trust.isWorkspaceTrusted() && this.current ? this.current.turns.map(turn => ({
 			expired: turn.expired, prompt: turn.prompt, steps: turn.steps, answer: turn.answer, draft: turn.draft, index: turn.index,
@@ -437,7 +452,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		})) : [];
 		const state = {
 			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
-			id: this.current?.id, title: this.current?.title, turns, busy: !!this.running, running: this.running?.id, steerable: !!this.activeAgentId && this.current === this.running,
+			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
+			slots: 3 - this.delegates.size,
+			workers: [...this.delegates.keys()].filter(session => session.root === this.root).map(session => ({
+				id: session.id, title: session.title, step: session.turns[0].steps.at(-1)
+			})),
+			parentId: this.current?.parentId && this.threads.find(item => item.id === this.current?.parentId && item.root === this.root)?.id,
 			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], extra: [...this.extra.keys()], earlier: this.threads.filter(item => item.root === this.root && item !== this.current).slice(0, 30).map(item => ({ id: item.id, title: item.title })), selection: this.selection?.path ?? '',
 			activeFile: this.activeFile()?.path, automatic: this.automatic && this.model.provider !== 'local'
 		};
@@ -454,7 +474,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private async handle(request: Request): Promise<void> {
 		switch (request?.type) {
 			case 'mode':
-				if (!this.running && (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask' || request.mode === 'debug')) {
+				if (!this.activeTask && (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask' || request.mode === 'debug')) {
 					this.mode = request.mode;
 					this.saveHistory();
 					this.publish();
@@ -494,20 +514,42 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 			case 'delete': {
 				const thread = this.threads.find(item => item.id === request.id);
-				if (!thread || this.running === thread) { return; }
+				if (!thread || this.running === thread || this.delegates.has(thread)) { return; }
 				const label = t("Delete");
 				if (!(await this.dialogs.confirm({ message: t("Delete thread “{0}” and its proposals?", thread.title), primaryButton: label })).confirmed) { return; }
-				if (this.applying || this.running === thread || !this.threads.includes(thread)) { return; }
+				if (this.applying || this.running === thread || this.delegates.has(thread) || !this.threads.includes(thread)) { return; }
 				this.threads.splice(this.threads.indexOf(thread), 1);
 				if (thread === this.current) { this.select(); }
 				this.saveHistory();
 				this.publish();
 				return;
 			}
-			case 'cancel': this.controller?.cancel(); return;
+			case 'cancel': {
+				const active = this.activeTask;
+				if (!active || request.id !== active.id) { return; }
+				(this.delegates.get(active) ?? this.controller)?.cancel();
+				return;
+			}
+			case 'stopWorker':
+				for (const [session, controller] of this.delegates) {
+					if (session.id === request.id) { controller.cancel(); }
+				}
+				return;
 		}
 		this.checkWorkspace();
 		switch (request.type) {
+			case 'delegate': await this.delegate(request); return;
+			case 'returnResult': {
+				const child = this.current;
+				if (!child?.parentId || child.id !== request.id || this.delegates.has(child)) { return; }
+				const parent = this.threads.find(item => item.root === this.root && item.id === child.parentId);
+				if (!parent || this.running || this.delegates.has(parent)) { return; }
+				const name = t("Thread · {0}", child.title);
+				this.select(parent);
+				this.extra.set(name, { kind: 'thread', name, text: child.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) });
+				this.publish();
+				return;
+			}
 			case 'preview': {
 				const preview = request.preview;
 				if (!preview) { return; }
@@ -684,7 +726,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private async configure(): Promise<void> {
-		if (this.running) { this.warn(t("Wait for the current request or stop it first.")); return; }
+		if (this.running || this.delegates.size) { this.warn(t("Wait for the current request or stop it first.")); return; }
 		const choices = [
 			{ label: t("Local Tools"), description: t("Offline commands, no AI"), id: 'local' },
 			...providers.map(provider => ({
@@ -695,11 +737,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			{ label: t("Remove Provider Key"), description: '', id: 'forget' }
 		];
 		const picked = await this.quick.pick(choices, { title: t("Codenith Provider") });
-		if (!picked || this.running) { return; }
+		if (!picked || this.running || this.delegates.size) { return; }
 		if (picked.id === 'forget') {
 			const options = providers.flatMap(provider => provider.secret ? [{ label: provider.label, id: provider.id, secret: provider.secret }] : []);
 			const remove = await this.quick.pick(options, { title: t("Remove Provider Key") });
-			if (!remove || this.running) { return; }
+			if (!remove || this.running || this.delegates.size) { return; }
 			await this.secrets.delete(remove.secret);
 			if (this.model.provider !== remove.id) { return; }
 			this.model = local();
@@ -714,14 +756,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				value: provider.id === this.model.provider ? this.model.name : this.storage.get(last, StorageScope.PROFILE, provider.example),
 				prompt: provider.secret ? t("{0} receives prompts, recent conversation, file names, relevant code and attachments. API charges may apply.", provider.label) : t("Enter a JSON-capable, installed Ollama model.")
 			}))?.trim();
-			if (!name || this.running) { return; }
+			if (!name || this.running || this.delegates.size) { return; }
 			if (provider.secret) {
 				const saved = await this.secrets.get(provider.secret);
 				const key = await this.quick.input({
 					password: true, title: t("{0} API Key", provider.label),
 					prompt: saved ? t("Leave blank to keep the saved key.") : t("Stored with the editor’s SecretStorage service.")
 				});
-				if (key === undefined || (!key.trim() && !saved) || this.running) { return; }
+				if (key === undefined || (!key.trim() && !saved) || this.running || this.delegates.size) { return; }
 				if (key.trim()) { await this.secrets.set(provider.secret, key.trim()); }
 			}
 			this.model = { provider: provider.id, name };
@@ -734,6 +776,80 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.publish();
 	}
 
+	/** Dispatch independent requests. No parent transcript, permissions or model-generated commands are inherited. */
+	private async delegate(request: Request): Promise<void> {
+		const assignments = request.assignments;
+		const root = this.root;
+		const parent = this.current;
+		const model = this.model;
+		const attachments = [...this.files];
+		if (request.id !== parent?.id || !Array.isArray(assignments) || !assignments.length || assignments.length > 3 ||
+			assignments.some(item => !item || typeof item.prompt !== 'string' || !item.prompt.trim() || item.prompt.length > 4000 || typeof item.readOnly !== 'boolean')) { return; }
+		const available = () => this.trust.isWorkspaceTrusted() && this.mode === 'agent' && !this.activeTask && !this.applying &&
+			parent === this.current && root === this.root && model === this.model && this.delegates.size + assignments.length <= 3;
+		if (!available()) { this.warn(t("Finish an active task or switch to Agent first.")); return; }
+		const decision = await this.dialogs.confirm({
+			message: t("Start {0} delegated tasks?", assignments.length),
+			detail: t("Folder: {0}\nModel: {1}\nFiles: {2}\n\nEach agent reads its own temporary copy of eligible saved Git files. The parent chat and other context stay out of these requests. Each task may incur separate model charges.", root, model.name, attachments.join(', ') || '0'),
+			primaryButton: t("Start Agents")
+		});
+		if (!decision.confirmed || !available()) { return; }
+		const credentials = await this.credentials();
+		if (!available()) { return; }
+		const origin = parent ?? { id: generateUuid(), title: t("Parallel Agents"), root, turns: [], when: Date.now() };
+		if (!parent) {
+			this.current = origin;
+			this.threads.unshift(origin);
+		}
+		const sessions = assignments.map(({ prompt, readOnly }) => {
+			const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode: readOnly ? 'ask' : 'agent' };
+			const role = readOnly ? t("Research") : t("Implement");
+			const session: Session = {
+				id: generateUuid(), parentId: origin.id, root, turns: [turn], when: Date.now(),
+				title: t("{0} · {1}", role, prompt.trim().split('\n')[0].slice(0, 60))
+			};
+			this.delegates.set(session, new CancellationTokenSource());
+			return session;
+		});
+		this.threads.unshift(...sessions);
+		this.saveHistory();
+		this.publish();
+		this.surfaces.forEach(surface => void surface.postMessage({ type: 'delegated' }));
+		await Promise.all(sessions.map(session => this.runDelegate(session, credentials, attachments)));
+	}
+
+	private async runDelegate(session: Session, model: Model, attachments: string[]): Promise<void> {
+		const controller = this.delegates.get(session)!;
+		const turn = session.turns[0];
+		const requestId = session.id;
+		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
+			if (controller.token.isCancellationRequested) { return; }
+			turn.draft = update.draft;
+			if (update.step) { turn.steps.push(update.step); this.publish(); }
+			if (update.draft !== undefined && this.current === session) {
+				this.surfaces.forEach(surface => void surface.postMessage({ type: 'draft', id: session.id, text: update.draft }));
+			}
+		});
+		try {
+			const payload: AgentRequest = {
+				requestId, root: session.root, prompt: turn.prompt, attachments, history: [], selection: '',
+				plan: false, ask: turn.mode === 'ask', model
+			};
+			const result = await this.channel.call<Turn>('delegate', payload, controller.token);
+			if (!controller.token.isCancellationRequested && this.trust.isWorkspaceTrusted()) { Object.assign(turn, result); }
+		} catch (error) {
+			turn.answer = t("Request failed. {0}", error.message);
+		} finally {
+			if (controller.token.isCancellationRequested) { turn.answer = t("Stopped. No edits applied."); turn.edits = []; }
+			turn.draft = undefined;
+			progress.dispose();
+			this.delegates.delete(session);
+			controller.dispose();
+			this.saveHistory();
+			this.publish();
+		}
+	}
+
 	private async credentials(): Promise<Model> {
 		const model = this.model;
 		return withCredentials(model, key => this.secrets.get(key));
@@ -742,7 +858,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private async send(prompt: string, check?: CheckResult, editOffset?: number): Promise<void> {
 		this.checkWorkspace();
 		const mode = this.mode;
-		if (this.running) { this.warn(t("Wait for the current request or stop it first.")); return; }
+		if (this.activeTask) { this.warn(t("Wait for the current request or stop it first.")); return; }
 		if (this.current?.turns.some(turn => turn.edits.some(e => e.state === 'pending'))) {
 			this.warn(t("Review the pending edits before continuing.")); return;
 		}
@@ -796,7 +912,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private saveHistory(): void {
 		if (!this.trust.isWorkspaceTrusted()) { return; }
 		const snapshot = saveSessions({
-			threads: this.threads, current: this.current, root: this.root, mode: this.mode
+			threads: this.threads, current: this.current, root: this.root, mode: this.mode,
+			background: new Set(this.delegates.keys())
 		}, this.proposals, this.running, t("Interrupted. Send a new request to continue."));
 		this.storage.store(historyKey, snapshot, StorageScope.WORKSPACE, StorageTarget.MACHINE);
 		this.storage.remove(threadKey, StorageScope.WORKSPACE);
@@ -895,7 +1012,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const proposals = pending().map(edit => ({ edit, version: this.proposal(edit).version }));
 		const validate = () => {
 			this.checkWorkspace();
-			if (root !== this.root || session !== this.current || this.running || this.applying || mode !== this.mode || !canRunChecks(mode)) {
+			if (root !== this.root || session !== this.current || this.activeTask || this.applying || mode !== this.mode || !canRunChecks(mode)) {
 				throw Error(t("Choose Agent or Debug and finish the current task before running a check."));
 			}
 			const edits = pending();

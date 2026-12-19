@@ -245,6 +245,79 @@
 		section.append(actions);
 	}
 
+	const assignments = $('assignments');
+	function updateAssignments() {
+		const rows = [...assignments.children];
+		$('addWorker').disabled = rows.length >= state.slots;
+		const filled = rows.filter(row => row.querySelector('textarea').value.trim()).length;
+		$('dispatch').disabled = !filled || filled > state.slots || state.busy;
+	}
+	function addAssignment(readOnly = false) {
+		const row = node('div', 'assignment');
+		const select = node('select');
+		select.setAttribute('aria-label', label('role'));
+		for (const role of ['implement', 'research']) {
+			const option = node('option', '', label(role));
+			option.value = role;
+			select.append(option);
+		}
+		select.value = readOnly ? 'research' : 'implement';
+		const text = node('textarea');
+		text.maxLength = 4000;
+		text.rows = 2;
+		text.placeholder = label('assignment');
+		text.setAttribute('aria-label', text.placeholder);
+		text.oninput = updateAssignments;
+		row.append(select, text, button(label('remove'), 'remove-task', () => {
+			row.remove();
+			if (!assignments.children.length) { addAssignment(); }
+			updateAssignments();
+		}, 'close'));
+		assignments.append(row);
+		updateAssignments();
+		return text;
+	}
+	function hideAssignments(clear = false) {
+		$('parallel').setAttribute('aria-expanded', 'false');
+		$('assign').hidden = true;
+		if (clear) { assignments.replaceChildren(); }
+	}
+	$('parallel').onclick = () => {
+		if (!$('assign').hidden) { hideAssignments(); return; }
+		$('assign').hidden = false;
+		$('parallel').setAttribute('aria-expanded', 'true');
+		if (!assignments.children.length) {
+			addAssignment();
+			if (state.slots > 1) { addAssignment(true); }
+		}
+		assignments.querySelector('textarea').focus();
+	};
+	$('dismiss').onclick = () => hideAssignments();
+	$('addWorker').onclick = () => addAssignment().focus();
+	$('dispatch').onclick = () => {
+		const rows = [...assignments.children].map(row => ({
+			prompt: row.querySelector('textarea').value.trim(), readOnly: row.querySelector('select').value === 'research'
+		})).filter(item => item.prompt);
+		send('delegate', { assignments: rows, id: state.id });
+	};
+	$('returnResult').onclick = () => send('returnResult', { id: state.id });
+	function renderWorkers() {
+		$('workers').replaceChildren();
+		$('workers').hidden = !state.workers.length;
+		for (const worker of state.workers) {
+			const item = node('div', 'worker');
+			const open = button(worker.title, 'worker-open', () => send('thread', { id: worker.id }));
+			open.append(node('span', 'flag busy'), node('span', '', worker.title), node('small', '', worker.step || label('working')));
+			item.append(open, button(label('stopWorker'), 'worker-stop', () => send('stopWorker', { id: worker.id }), 'stop'));
+			$('workers').append(item);
+		}
+		$('parallel').disabled = state.busy || !state.trusted || !state.root || !state.slots;
+		$('parallel').hidden = state.mode !== 'agent';
+		if ($('parallel').disabled || $('parallel').hidden) { hideAssignments(); }
+		$('returnResult').hidden = !state.parentId || state.busy || !state.trusted;
+		updateAssignments();
+	}
+
 	function render(next) {
 		const changed = next.id !== state?.id || next.root !== state?.root;
 		if (changed && state && !submitting) {
@@ -262,7 +335,9 @@
 			address.value = '';
 			updateNav();
 		}
+		if (changed || !next.trusted) { hideAssignments(true); }
 		state = next;
+		renderWorkers();
 		$('mode').disabled = state.busy;
 		$('mode').dataset.mode = state.mode;
 		$('mode').querySelector('span').textContent = label(modes[state.mode]);
@@ -356,7 +431,7 @@
 
 	function submit() {
 		if (!state) { return; }
-		if (state.busy) { send('cancel'); return; }
+		if (state.busy) { send('cancel', { id: state.running }); return; }
 		if (!state.root) { send('openFolder'); return; }
 		if (!state.trusted) { send('trust'); return; }
 		if (!prompt.value.trim() || submitting) { return; }
@@ -681,6 +756,7 @@
 			paths = event.data.choices;
 			showFiles();
 		}
+		if (event.data?.type === 'delegated') { hideAssignments(true); }
 		if (event.data?.type === 'capture') { showCapture(event.data); }
 		if (event.data?.type === 'captureDone') { capturing = false; $('inspector').setAttribute('aria-busy', 'false'); }
 		if (event.data?.type === 'focus') { prompt.focus(); }

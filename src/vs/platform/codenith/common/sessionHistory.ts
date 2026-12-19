@@ -11,6 +11,7 @@ interface SavedEdit extends Edit {
 }
 
 interface History {
+	background?: ReadonlySet<Session>;
 	threads: Session[];
 	root: string;
 	current?: Session;
@@ -50,9 +51,9 @@ export function saveSessions(history: History, reviews: WeakMap<Edit, EditReview
 	}
 
 	const threads = sessions.map(session => ({
-		id: session.id, root: session.root, title: session.title, when: session.when,
+		id: session.id, parentId: session.parentId, root: session.root, title: session.title, when: session.when,
 		turns: session.turns.slice(-maxTurns).map(turn => {
-			const unfinished = running === session && turn === session.turns.at(-1);
+			const unfinished = (running === session || history.background?.has(session)) && turn === session.turns.at(-1);
 			return {
 				mode: turn.mode, prompt: turn.prompt.slice(0, 16000), answer: unfinished ? '' : turn.answer.slice(0, 12000),
 				steps: unfinished ? [interrupted] : turn.steps.slice(-24).map(step => step.slice(0, 512)),
@@ -118,7 +119,7 @@ export function loadSessions(raw: string | undefined, roots: string[], reviews: 
 				mode: isMode(turn.mode) ? turn.mode : undefined, edits, expired
 			});
 		}
-		const session = { id: saved.id, root: saved.root, when: saved.when, title: saved.title, turns };
+		const session = { id: saved.id, parentId: typeof saved.parentId === 'string' ? saved.parentId : undefined, root: saved.root, when: saved.when, title: saved.title, turns };
 		history.threads.push(session);
 		if (session.id === data.active && session.root === data.root) { history.current = session; }
 	}

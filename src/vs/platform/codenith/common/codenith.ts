@@ -61,6 +61,7 @@ export interface Turn {
 	edits: Edit[];
 }
 export interface Session {
+	parentId?: string;
 	id: string;
 	root: string;
 	title: string;

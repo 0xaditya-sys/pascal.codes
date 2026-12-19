@@ -10,6 +10,14 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
 - **OpenAI**, **Anthropic Claude** and **Google Gemini** use separate keys from the workbench secret store. Select a provider, enter an available model ID and paste that provider's key. The suggested ID is editable. Usage may incur charges. **Remove Provider Key** lets you delete one key. Removing the active key selects Local Tools.
 
+### Parallel agents in 0.7.0 Preview 2
+
+Open a trusted local Git repository at its root, with Git installed and at least one commit. In **Agent**, attach any relevant tracked files with **@**, then open **Parallel**. Enter one to three tasks and choose **Research** for read-only answers or **Implement** for proposed edits. With Local Tools, try `Find TODOs` alongside `replace "draft" with "ready"` on an attached file.
+
+Choose **Start Agents** and confirm the folder, model and shared attachments. Each task runs in a separate thread and may incur its own model charges. You can stop one task while the others continue. Open a thread to review its result. **Attach Result to Parent Thread** places the conversation excerpt in the parent composer for your next message. Review edits individually. Nothing merges automatically, and a stale proposal is blocked if the file has since changed.
+
+Each task uses a temporary detached Git worktree with saved copies of eligible text files tracked at HEAD, including saved changes. Untracked files, unsaved edits, the parent transcript and other context chips stay out. The preview supports up to 2,000 eligible files and 32 MiB per task. Worktrees share Git metadata and do not provide a security sandbox.
+
 ### Switching models in 0.7.0 Preview 1
 
 Select a provider from the composer between requests. The thread stays open. Your next request sends recent conversation and relevant project context to the newly selected provider. Start a new thread if you want to keep the previous conversation separate. Codenith remembers the last model ID per provider and disables automatic Tab suggestions when you switch. There is no automatic fallback to another provider. Chat, edits and Tab use the selected provider.

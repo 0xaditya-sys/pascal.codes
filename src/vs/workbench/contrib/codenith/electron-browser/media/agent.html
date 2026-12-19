@@ -18,6 +18,7 @@
 		data-checking="[[Checking file…]]" data-unavailable="[[File unavailable or excluded]]" data-changed="[[File changed since this checkpoint]]" data-recheck="[[Recheck Files]]" data-recovered="[[Recovered from this device. Review changes before continuing.]]" data-expired="[[Some edits could not be recovered. Check the files before continuing.]]"
 		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
 		data-element="[[Selected element]]" data-style="[[Set text color to]]" data-note="[[Visual note]]"
+		data-research="[[Research]]" data-implement="[[Implement]]" data-role="[[Task role]]" data-assignment="[[Describe a task…]]" data-stop-worker="[[Stop Agent]]"
 		data-repair="[[Repair and Test]]" data-isolated="[[Run Isolated]]" data-isolated-log="[[Docker · Offline]]" data-review-git="[[Review Git Changes]]"
 		data-test="[[Run Check]]" data-passed="[[Passed]]" data-failed="[[Failed]]" data-retry="[[Run Again]]" data-diagnose="[[Diagnose]]"
 		data-no-files="[[No matching files]]" data-loading="[[Finding files…]]" data-files="[[Project Files]]" data-local-log="[[Output is local]]"
@@ -27,6 +28,7 @@
 		data-ask="[[Ask anything]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
 	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 		<symbol id="new" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l1-4 8-8 3 3-8 8z"/></symbol>
+		<symbol id="parallelIcon" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M5 9v1a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9M12 13v2"/></symbol>
 		<symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
 		<symbol id="restore" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1 7M12 7v5l3 2"/></symbol>
 		<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
@@ -68,9 +70,11 @@
 			<button class="only-dock" data-action="new" title="[[New Thread]]"><svg><use href="#plus"/></svg></button>
 			<button class="only-dock" data-action="agent" title="[[Open Agent]]"><svg><use href="#model"/></svg>[[Agent]]</button>
 			<button id="nextEdit" data-action="nextEdit" title="[[Review Next Pending Edit]]" hidden>[[Next edit]]</button>
+			<button id="parallel" aria-controls="assign" aria-expanded="false" title="[[Parallel Agents]]"><svg><use href="#parallelIcon"/></svg><span>[[Parallel]]</span></button>
 			<button id="previewToggle" title="[[Toggle Preview]]" aria-label="[[Toggle Preview]]"><svg><use href="#panel"/></svg></button>
 			<button data-action="editor" title="[[Return to Editor]]"><svg><use href="#code"/></svg>[[Editor]]</button>
 		</header>
+		<div id="workers" hidden aria-live="polite"></div>
 		<section id="empty">
 			<svg class="emblem" viewBox="0 0 48 48"><path d="M11 37c-4-4-5-8-5-14C6 13 14 6 24 6s18 7 18 17-8 18-18 18c-3 0-6-1-8-2l-8 2z"/><path d="m16 18 5 5-5 5m9 0h7"/></svg>
 			<h1>[[Let’s build]]</h1>
@@ -85,6 +89,13 @@
 		<section id="messages" hidden><div id="conversation" aria-live="polite"></div></section>
 		<div id="lower">
 			<div id="toast" role="status" hidden></div>
+			<section id="assign" hidden>
+				<div class="assign-header"><strong>[[Parallel Agents]]</strong><button id="dismiss" aria-label="[[Close]]"><svg><use href="#close"/></svg></button></div>
+				<div class="assign-description">[[Each task gets a temporary Git worktree. Attach tracked files with @. Research is read-only.]]</div>
+				<div id="assignments"></div>
+				<div class="assign-footer"><button id="addWorker">[[Add Task]]</button><button id="dispatch">[[Start Agents]]</button></div>
+			</section>
+			<button id="returnResult" hidden>[[Attach Result to Parent Thread]]</button>
 			<div id="skills" hidden>
 				<button data-task="/search ">[[Search by Meaning]]</button>
 				<button data-task="/embed " title="[[Send up to 512 code excerpts to local Ollama for semantic search]]">[[Search with Ollama Embeddings]]</button>
