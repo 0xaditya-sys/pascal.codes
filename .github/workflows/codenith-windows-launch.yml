@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           docker run -d --name model -p 127.0.0.1:11434:11434 ollama/ollama:0.6.8
           trap 'docker rm -f model' EXIT
-          curl --retry 10 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:11434/api/version
+          curl --retry 10 --retry-delay 2 --retry-all-errors -fsS http://127.0.0.1:11434/api/version
           for n in 1 2 3; do docker exec model ollama pull "qwen2.5-coder:$SIZE" >/tmp/pull.log 2>&1 && break; tail -c 200 /tmp/pull.log; sleep 3; done
           node <<'JS'
           const {infer}=require('./build/codenith/review-model.cjs');
