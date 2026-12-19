@@ -25,6 +25,46 @@ function query(db, sql, ...values) {
 }
 const ownSpace = (db, user, id) => query(db, 'SELECT id,name,files,rev,modified FROM spaces WHERE owner=? AND id=?', user, id).first();
 const modelEnabled = env => !!(env.GEMINI_API_KEY && env.GEMINI_MODEL);
+async function importPublicFile(input) {
+	const { repo, path, ref = '' } = input;
+	requireValue(typeof repo === 'string' && /^[\w-]{1,39}\/[\w-][\w.-]{0,99}$/.test(repo), 'Use a public owner/repository.');
+	requireValue(typeof ref === 'string' && ref.length <= 140 && /^[\w./-]*$/.test(ref) && !ref.includes('..'), 'Invalid branch or revision.');
+	requireValue(typeof path === 'string', 'Choose a source path.');
+	validate({ [path]: '' });
+	const url = new URL('https://api.github.com/repos/' + repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/'));
+	if (ref) { url.searchParams.set('ref', ref); }
+	try {
+		const response = await fetch(url, {
+			redirect: 'error', signal: AbortSignal.timeout(10000),
+			headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Codenith-Cloud' }
+		});
+		requireValue(response.status !== 403 && response.status !== 429, 'GitHub access or request limit reached. Retry later.', 429);
+		requireValue(response.ok && response.body, 'File not available. Check the public repository, path and revision.', 404);
+		const reader = response.body.getReader();
+		const decoder = new TextDecoder();
+		let body = '';
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) { break; }
+			body += decoder.decode(value, { stream: true });
+			if (body.length > 96000) {
+				await reader.cancel();
+				throw json({ error: 'Response too large. Choose a smaller file.' }, 413);
+			}
+		}
+		const file = JSON.parse(body + decoder.decode());
+		requireValue(file?.type === 'file' && !file.submodule_git_url && file.path === path && file.encoding === 'base64'
+			&& typeof file.content === 'string' && /^[a-f0-9]{40}$/.test(file.sha) && file.size <= limit, 'Choose one small text file.');
+		const bytes = Uint8Array.from(atob(file.content), c => c.charCodeAt(0));
+		requireValue(bytes.length === file.size, 'Incomplete file.');
+		const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+		validate({ [path]: text });
+		return json({ path, text, sha: file.sha });
+	} catch (error) {
+		if (error instanceof Response) { throw error; }
+		throw json({ error: 'Could not read a UTF-8 file from GitHub.' }, 502);
+	}
+}
 async function agent(job, files, env) {
 	const changes = Object.create(null);
 	const notes = [];
@@ -133,6 +173,7 @@ async function route(request, env, ctx) {
 	}
 	const current = await ownSpace(db, user, String(space));
 	requireValue(current, 'Workspace not found.', 404);
+	if (action === 'github') { return importPublicFile(input); }
 	if (action === 'cancel') {
 		const stopped = await query(db, "UPDATE jobs SET status='cancelled',report='Cancelled. Results discarded.' WHERE owner=? AND space=? AND id=? AND status IN ('running','queued')", user, space, String(input.job)).run();
 		requireValue(stopped.meta.changes, 'This job has already finished.', 409);
@@ -247,7 +288,7 @@ h1{font-size:clamp(1.55rem,3vw,2rem);font-weight:550;letter-spacing:-1px;line-he
 #notice{font-size:.88rem;background:#24362f;color:#bbe9d2;padding:9px 20px;overflow-wrap:anywhere}
 #notice.error{background:#412a28;color:#ffd1c6}
 #notice:empty{display:none}
-dialog{width:min(740px,94vw);background:#1e2022;border:1px solid #43464b;border-radius:14px;color:inherit}
+#repoform{display:grid;gap:10px}#repoform input{width:100%;min-width:0}#repoform p{margin:0 0 8px}dialog{width:min(740px,94vw);background:#1e2022;border:1px solid #43464b;border-radius:14px;color:inherit}
 dialog::backdrop{background:#0009}
 dialog pre{padding:12px;background:#101213}
 dialog pre.after{background:#183128}
@@ -271,7 +312,7 @@ summary{cursor:pointer}
  <section id="home" hidden><svg viewBox="0 0 32 32"><use href="#mark"/></svg><h1>Start a cloud workspace</h1><p>Bring a few text files, edit them in the browser and send a task to a background agent. Review its suggestions before changing your code.</p><button class="primary" id="create">New workspace</button></section>
  <section id="workspace" hidden>
   <div id="editor">
-   <div class="row"><select aria-label="File" id="files"></select><button id="add">＋ File</button><button id="upload">Import</button><input type="file" id="picker" multiple hidden><button id="remove" class="ghost">Remove</button></div>
+   <div class="row"><select aria-label="File" id="files"></select><button id="add">＋ File</button><button id="upload">Import</button><button id="github">GitHub</button><input type="file" id="picker" multiple hidden><button id="remove" class="ghost">Remove</button></div>
    <textarea spellcheck="false" id="code" aria-label="File contents" autocapitalize="off"></textarea>
    <div class="row"><span id="meta"></span><button id="download">Download file</button><button id="delete" class="ghost">Delete workspace</button></div>
   </div>
@@ -287,6 +328,14 @@ summary{cursor:pointer}
  </section>
 </main>
 <dialog id="naming"><form id="nameform"><label for="name">Workspace name</label><div class="row"><input id="name" required maxlength="60" autofocus placeholder="My project"><button class="primary">Create</button><button type="button" id="dismiss">Cancel</button></div></form></dialog>
+<dialog id="importer"><form id="repoform">
+ <strong>Import from public GitHub</strong>
+ <p>GitHub receives the repository, file path and revision. Review the draft before saving.</p>
+ <label for="repository">Repository</label><input id="repository" placeholder="owner/repository" maxlength="140" required autofocus>
+ <label for="source">File path</label><input id="source" placeholder="src/main.ts" maxlength="140" required>
+ <label for="ref">Branch, tag or commit</label><input id="ref" placeholder="Default branch" maxlength="140">
+ <div class="row"><button class="primary">Load draft</button><button id="skip" type="button">Cancel</button></div>
+</form></dialog>
 <dialog id="review"><strong>Review proposed changes</strong><div id="patch"></div><div class="row"><button id="close">Keep unchanged</button><button id="apply" class="primary">Apply changes</button></div></dialog>
 <script>
 'use strict';
@@ -423,10 +472,22 @@ function add(path, text) {
  if (Object.hasOwn(files,path) && !confirm('Replace ' + path + ' in this draft?')) { return; }
  const next = { ...files, [path]:text };
  if (Object.keys(next).length>24 || new Blob([JSON.stringify(next)]).size>49152 || text.includes('\0')) { throw Error('Use at most 24 text files and 48 KiB per workspace.'); }
- state.space.files = next; dirty = true; choose(path);
+ state.space.files = next; dirty = true; choose(path); return true;
 }
 $('add').onclick=()=>guard(async()=>{ const path=prompt('New source file path'); if(path) { add(path,''); } });
 $('remove').onclick=()=>{ if (!busy && Object.keys(state.space.files).length>1 && confirm('Remove this file from the draft?')) { delete state.space.files[active]; dirty=true; choose(Object.keys(state.space.files)[0]); } };
+$('github').onclick=()=>{ if(!busy) { $('importer').showModal(); } };
+$('skip').onclick=()=>$('importer').close();
+$('repoform').onsubmit=event=>{
+ event.preventDefault();
+ $('importer').close();
+ guard(async()=>{
+  message('Fetching public file…');
+  const file = await request({action:'github',space:state.space.id,repo:$('repository').value.trim(),path:$('source').value.trim(),ref:$('ref').value.trim()});
+  if (add(file.path,file.text)) { message('Imported blob ' + file.sha.slice(0,8) + ' into your draft. Review before saving.'); }
+  else { message('Draft unchanged.'); }
+ });
+};
 $('upload').onclick=()=>$('picker').click();
 $('picker').onchange=event=>{
  const items=Array.from(event.target.files);

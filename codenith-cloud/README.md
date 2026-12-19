@@ -13,3 +13,7 @@ Optional Gemini reviews require server-only GEMINI_API_KEY and GEMINI_MODEL bind
 ## GitHub-hosted model
 
 Maintainers can open Actions → Codenith Cloud Agent → Run workflow on main. Enter a public source path (up to 24 KiB) and a public question. The runner loads Qwen2.5-Coder 1.5B via Ollama and gives Codenith a disposable copy of that file in read-only Ask mode. Download Codenith-review from the run for the answer. GitHub runs separately from hosted workspaces. Inputs, logs and results may be public. Never enter secrets. No provider key is required. The workflow cannot commit changes.
+
+## Preview 2 development
+
+Choose **GitHub** in a workspace and enter the public owner/repository and a source file path. Optionally choose a branch, tag or commit. The Worker requests just the file via the GitHub Contents API without forwarding any account headers. GitHub receives the requested repository, path and revision. The imported UTF-8 text is a local draft until you choose **Save**. The displayed short ID refers to the file blob. Public rate limits apply. Private repositories, repository sync and pushing changes are outside this first increment.
