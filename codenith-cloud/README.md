@@ -35,3 +35,20 @@ Declare the eligible GitHub plugin and connector in the private Site's hosting m
 For a deployment with its own GitHub App, configure read-only Contents and Metadata access, expiring user tokens and selected repositories. Register the exact HTTPS origin followed by /github/callback. Use server environment bindings GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_CALLBACK_URL and GITHUB_TOKEN_KEY (32 random bytes encoded as base64). Keep server secrets out of the repository and out of the client. When all four are present the Worker uses the GitHub App authorization code flow with S256 PKCE instead of the managed connection. This authorizes repository reads after site sign-in. No password is collected.
 
 Pending requests have a ten-minute lifetime and single-use state. Sessions expire after eight hours or the provider token lifetime, whichever is shorter. Direct access tokens are encrypted with AES-GCM and bound to the owner and session. No refresh tokens are retained. Reconnect after expiry. Rotate the token key only with a plan to invalidate existing links. Keep callback URLs and cookies out of logs. [GitHub App user authorization](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app).
+
+## Autonomous cloud agent
+
+Open Codenith Autonomous Agent in GitHub Actions and run on main. Only users with write access can dispatch. Use public task descriptions without credentials. Runners may consume billable minutes. The default runner is Ubuntu 24.04. An administrator can instead register a dedicated disposable Linux runner labelled codenith-isolated with GitHub CLI, Docker, network access for downloads and enough memory for a 7B model. Never attach a shared machine with sensitive data to a public repository.
+
+The task can change one or more of these existing files, separated by commas.
+
+- codenith-web/index.html
+- codenith-cloud/worker/index.js
+- codenith-cloud/README.md
+- README.md
+
+The model works on excerpts of those files. It can propose up to six exact replacements per round. Tests cover Worker syntax, database behavior, desktop and 375px Chromium layouts, job completion, persistence and offline handoff. These smoke tests cannot verify every task requirement. Check the screenshots and diff. The browser container receives a disposable project without Git metadata, cloud credentials or external network access. The model has no terminal tool.
+
+Each completed round saves a checkpoint. GitHub keeps artifacts for seven days. A failed or cancelled job can resume on the original run from its most recent checkpoint with the same task, files and commit. In-progress work after that checkpoint is lost. Recovered successes must pass verification again. Up to three workflow attempts are supported. Choose a narrower task in a new run if the five-round repair budget runs out. Permissions are checked at round boundaries and before publication. Cancel the workflow in Actions to interrupt a running task.
+
+An approved draft requires write access for contents and pull requests plus the repository setting allowing Actions to create pull requests. A clean GitHub-hosted job checks the selected paths and exact base, creates codenith/agent-RUN_ID and opens a draft against main. It does not merge, overwrite an existing branch or reopen a closed PR. A changed base or permission failure stops publication. If a branch was pushed before a failure, retries only reuse the identical commit tree. A verified proposal is still downloadable when PR creation is disabled.

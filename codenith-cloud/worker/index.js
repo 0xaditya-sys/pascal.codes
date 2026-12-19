@@ -539,12 +539,14 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 #command{white-space:pre-wrap;overflow-wrap:anywhere}#install{margin-top:14px}#notice:not(.error),dialog pre,.entry pre{background:var(--panel);color:var(--ink)}
 @media(min-width:691px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact aside{display:none}}
 @media(max-width:690px){#home{padding:10vh 14px 22px}#tabs{gap:16px}#target{flex:1}#compose{padding:12px 8px 8px}#compose .row{gap:1px}#cloud svg{display:none}.bar{gap:4px}}
+.launchAgent{display:flex;gap:9px;border-radius:8px;align-items:center;padding:8px 11px;color:var(--ink);text-decoration:none}.launchAgent:hover{background:var(--panel)}
 </style>
 </head>
 <body>
 <aside id="rail">
  <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
  <button id="fresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8-4 1Z"/></svg> New task</button>
+ <a class="launchAgent" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml" title="Run an autonomous task in the public pascal.codes repository"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg> Cloud agents ↗</a>
  <button id="environments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Environments</button>
  <button id="new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11Z"/></svg> New workspace</button>
  <h2>Workspaces</h2><nav id="spaces"></nav>
@@ -599,7 +601,8 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <div id="params"></div><p id="hint"></p><button id="run" class="primary">Run on saved files</button>
    <div class="row"><h2>Recent jobs</h2><button id="refresh" class="ghost">Refresh</button></div>
    <div id="results"></div>
-   <p><a style="color:inherit" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-cloud-agent.yml">Review public code on GitHub ↗</a><br>Maintainers only. Runs separately. No workspace files are sent.</p>
+   <p><a style="color:inherit" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-cloud-agent.yml">Review public code on GitHub ↗</a></p>
+   <p><a target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml">Run an autonomous agent ↗</a><br>Maintainers can run public tasks on main, verify changes and opt in to a draft PR. No private workspace files are sent.</p>
   </section>
  </section>
 </main>

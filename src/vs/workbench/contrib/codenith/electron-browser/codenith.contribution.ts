@@ -133,6 +133,7 @@ for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
 	['ssh', t("SSH Projects"), 0, false],
+	['runCloudAgent', t("Run Autonomous Cloud Agent"), 0, false],
 	['environments', t("Cloud Environments"), 0, false],
 	['cloudAccount', t("Manage GitHub Account"), 0, false],
 	['openCloud', t("Open Cloud Workspace"), 0, false],
@@ -415,6 +416,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'runCloudAgent': await this.openCloudAgent(); break;
 				case 'environments': await this.cloudEnvironments(); break;
 				case 'cloudAccount': await this.openCloud(true); break;
 				case 'openCloud': await this.openCloud(); break;
@@ -569,6 +571,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.select(); return;
 			case 'configure': await this.configure(); return;
+			case 'runCloudAgent': await this.openCloudAgent(); return;
 			case 'environments': await this.cloudEnvironments(); return;
 			case 'cloudAccount': await this.openCloud(true); return;
 			case 'openCloud': await this.openCloud(); return;
@@ -795,6 +798,10 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				break;
 			}
 		}
+	}
+
+	private async openCloudAgent(): Promise<void> {
+		await this.opener.open(URI.parse('https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml'), { openExternal: true, allowContributedOpeners: false });
 	}
 
 	private async cloudEnvironments(): Promise<void> {

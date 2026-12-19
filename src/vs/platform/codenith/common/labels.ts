@@ -525,6 +525,7 @@ const labels = new Map<string, string>([
 	["This removes the user secret from every repository it serves. Restart running Codespaces to clear old values.", localize('codenith.516', "This removes the user secret from every repository it serves. Restart running Codespaces to clear old values.")],
 	["Choose a trusted repository. Remote code can run and access its environment secrets. GitHub compute and storage charges may apply.", localize('codenith.517', "Choose a trusted repository. Remote code can run and access its environment secrets. GitHub compute and storage charges may apply.")],
 	["Continue", localize('codenith.518', "Continue")],
+	["Run Autonomous Cloud Agent", localize('codenith.519', "Run Autonomous Cloud Agent")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

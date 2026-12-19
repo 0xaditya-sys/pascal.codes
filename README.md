@@ -2,9 +2,15 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
-## 0.8.0 Preview 4 in development
+## 0.8.0 Preview 4
 
-The first change adds retry controls to the cloud job history. A failed job can run up to two more times against the same saved revision. A model retry prompts before sending the original files and task again. Each attempt keeps its own result. Concurrent clicks cannot submit duplicate retries. Long-running autonomous jobs, browser verification and pull request creation remain planned.
+Choose **Run Autonomous Cloud Agent** in desktop Agent or **Cloud agents** on the hosted dashboard. Both open the [Codenith Autonomous Agent workflow](https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml). Maintainers can select **Run workflow** on main, choose files and describe a public task. The runner keeps working when you close the app. No local files or private hosted workspaces are transferred. Inputs, logs, checkpoints and screenshots can be public.
+
+The agent runs Qwen2.5-Coder 7B on the runner. It plans changes, edits selected files and uses test failures to repair its proposal for up to five rounds and 90 minutes per attempt. It checks the Worker and runs database tests and Chromium scenarios in a disposable container. Download the checkpoint, screenshots and verified proposal from Actions. Cancel there to stop the job. Use **Re-run failed jobs** to recover from the latest saved round on the same commit.
+
+Draft PRs are off by default. Approve one when starting a task to let the separate publisher create a new branch and one draft PR after the checks pass. Review changes yourself before merging. See [supported files, permissions and limits](codenith-cloud/README.md#autonomous-cloud-agent).
+
+Short hosted jobs also have a Retry button. Each failed attempt can be retried on its original revision, up to three attempts total. Model retries require fresh confirmation.
 
 ## 0.8.0 Preview 3
 

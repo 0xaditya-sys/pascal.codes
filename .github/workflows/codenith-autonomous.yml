@@ -1,0 +1,198 @@
+name: Codenith Autonomous Agent
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: Public task for the agent. Do not include credentials.
+        type: string
+        required: true
+      files:
+        description: Comma-separated paths from codenith-web/index.html, codenith-cloud/worker/index.js, README.md, codenith-cloud/README.md
+        type: string
+        required: true
+        default: codenith-web/index.html
+      draft:
+        description: Approve automatically pushing these verified changes to a new branch and opening a draft PR
+        type: boolean
+        default: false
+      runner:
+        description: Use only a trusted disposable runner with Docker
+        type: choice
+        options: [ubuntu-24.04, codenith-isolated]
+permissions: {}
+concurrency:
+  group: codenith-agent-${{ github.run_id }}
+  cancel-in-progress: false
+env:
+  AGENT_TASK: ${{ inputs.task }}
+  AGENT_FILES: ${{ inputs.files }}
+jobs:
+  agent:
+    if: github.ref == 'refs/heads/main' && github.run_attempt <= 3
+    runs-on: ${{ inputs.runner == 'codenith-isolated' && 'codenith-isolated' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact: ${{ steps.result.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validate task and prepare isolated runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/codenith-permission.sh
+          node --input-type=module -e "import {options} from './scripts/codenith-autonomous.mjs';options(process.env)"
+          mkdir -p "$RUNNER_TEMP/agent/deps"
+          echo "AGENT_DIR=$RUNNER_TEMP/agent" >> "$GITHUB_ENV"
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '[.artifacts[] | select(.name | startswith("checkpoint-"))] | length')
+            if [ "$count" -gt 0 ]; then
+              gh run download "$GITHUB_RUN_ID" --pattern 'checkpoint-*' --dir "$RUNNER_TEMP/agent/history"
+            fi
+          fi
+          unset GH_TOKEN
+          npm install --prefix "$RUNNER_TEMP/agent/deps" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          docker pull mcr.microsoft.com/playwright:v1.56.1-noble
+          docker run -d --name "agent-$GITHUB_RUN_ID" -p 127.0.0.1:11434:11434 ollama/ollama:0.6.8
+          curl --retry 10 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:11434/api/version
+          docker exec "agent-$GITHUB_RUN_ID" ollama pull qwen2.5-coder:7b
+      - name: Plan, edit and verify 1
+        id: round1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/codenith-permission.sh
+          unset GH_TOKEN
+          node scripts/codenith-autonomous.mjs
+      - name: Save checkpoint 1
+        if: steps.round1.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-${{ github.run_attempt }}-1
+          path: ${{ runner.temp }}/agent/checkpoint.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Plan, edit and verify 2
+        id: round2
+        if: steps.round1.outputs.stop != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/codenith-permission.sh
+          unset GH_TOKEN
+          node scripts/codenith-autonomous.mjs
+      - name: Save checkpoint 2
+        if: steps.round2.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-${{ github.run_attempt }}-2
+          path: ${{ runner.temp }}/agent/checkpoint.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Plan, edit and verify 3
+        id: round3
+        if: steps.round1.outputs.stop != 'true' && steps.round2.outputs.stop != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/codenith-permission.sh
+          unset GH_TOKEN
+          node scripts/codenith-autonomous.mjs
+      - name: Save checkpoint 3
+        if: steps.round3.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-${{ github.run_attempt }}-3
+          path: ${{ runner.temp }}/agent/checkpoint.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Plan, edit and verify 4
+        id: round4
+        if: steps.round1.outputs.stop != 'true' && steps.round2.outputs.stop != 'true' && steps.round3.outputs.stop != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/codenith-permission.sh
+          unset GH_TOKEN
+          node scripts/codenith-autonomous.mjs
+      - name: Save checkpoint 4
+        if: steps.round4.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-${{ github.run_attempt }}-4
+          path: ${{ runner.temp }}/agent/checkpoint.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Plan, edit and verify 5
+        id: round5
+        if: steps.round1.outputs.stop != 'true' && steps.round2.outputs.stop != 'true' && steps.round3.outputs.stop != 'true' && steps.round4.outputs.stop != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/codenith-permission.sh
+          unset GH_TOKEN
+          node scripts/codenith-autonomous.mjs
+      - name: Save checkpoint 5
+        if: steps.round5.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-${{ github.run_attempt }}-5
+          path: ${{ runner.temp }}/agent/checkpoint.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Finalize proposal
+        id: result
+        run: |
+          node scripts/codenith-autonomous.mjs finalize
+          echo "artifact=verified-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Upload verified changes
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.result.outputs.artifact }}
+          path: ${{ runner.temp }}/agent/proposal.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent/evidence/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Stop local model
+        if: always()
+        run: docker rm -f "agent-$GITHUB_RUN_ID" || true
+  draft:
+    needs: agent
+    if: success() && inputs.draft && github.ref == 'refs/heads/main' && github.run_attempt <= 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.agent.outputs.artifact }}
+          path: ${{ runner.temp }}/proposal
+      - name: Create a single draft PR for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED: ${{ inputs.draft }}
+        run: |
+          bash scripts/codenith-permission.sh
+          node scripts/codenith-draft.mjs "$RUNNER_TEMP/proposal/proposal.json"
