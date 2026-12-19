@@ -8,6 +8,12 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 0.9.0 Preview 1 in development
+
+The first pull request review workflow checks changed lines when a PR opens, reopens, becomes ready or receives a push. It reads the diff through GitHub with read-only access. It runs the reviewer from the base commit without executing the proposed code. Drafts are skipped. GitHub Actions displays up to 40 annotations and retains a report with line numbers, severity, evidence and suggested replacements for seven days.
+
+The initial rules cover merge markers, debugger statements, focused tests and two common JavaScript comparison errors. This is a line-based first pass. It can miss multiline changes and flag examples in template strings. Missing and truncated patches are counted separately. A new push cancels an older review and the reviewer checks both commit IDs again before reporting. Automatic resolution of review conversations and model-based review are still pending.
+
 ## 0.8.0
 
 Open Account in your private Codenith Cloud dashboard to check deployment health, recover interrupted jobs, export account data or restore saved workspaces as separate copies. Deleting a Codenith Cloud account is permanent. Export first. [Recovery and support guide](codenith-cloud/README.md#deployment-health-and-recovery).

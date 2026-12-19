@@ -1,0 +1,36 @@
+name: Codenith changed-line review
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: codenith-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: build/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Review updated lines using the base revision
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node build/codenith/review-pr.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codenith-review-${{ github.event.pull_request.head.sha }}
+          path: codenith-review.json
+          retention-days: 7
+          if-no-files-found: error
