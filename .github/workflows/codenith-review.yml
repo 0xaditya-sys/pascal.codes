@@ -1,4 +1,4 @@
-name: Codenith changed-line review
+name: Codenith PR review
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
@@ -12,7 +12,7 @@ jobs:
   review:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,6 +22,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Start the disposable review model
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          docker run -d --name review-model -p 127.0.0.1:11434:11434 ollama/ollama:0.6.8
+          curl --retry 10 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:11434/api/version
+          docker exec review-model ollama pull qwen2.5-coder:3b
       - name: Review updated lines using the base revision
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -34,3 +41,35 @@ jobs:
           path: codenith-review.json
           retention-days: 7
           if-no-files-found: error
+      - name: Stop the review model
+        if: always()
+        run: docker rm -f review-model || true
+
+  publish:
+    needs: review
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && vars.CODENITH_REVIEW_COMMENTS != 'off'
+    permissions:
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: build/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: codenith-review-${{ github.event.pull_request.head.sha }}
+          path: report
+      - name: Recheck revisions, post inline suggestions and resolve verified fixes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node build/codenith/publish-pr.cjs

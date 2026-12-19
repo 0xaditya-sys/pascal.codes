@@ -8,11 +8,11 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 0.9.0 Preview 1 in development
+## 0.9.0 Preview 1
 
-The first pull request review workflow checks changed lines when a PR opens, reopens, becomes ready or receives a push. It reads the diff through GitHub with read-only access. It runs the reviewer from the base commit without executing the proposed code. Drafts are skipped. GitHub Actions displays up to 40 annotations and retains a report with line numbers, severity, evidence and suggested replacements for seven days.
+[Install and configure the PR reviewer](build/codenith/REVIEW.md). Opening, reopening, updating or marking a pull request ready triggers static checks and Qwen2.5-Coder on the runner. Review the changed-line evidence, severity and proposed corrections in Actions. The reviewer operates on GitHub independently of the desktop app.
 
-The initial rules cover merge markers, debugger statements, focused tests and two common JavaScript comparison errors. This is a line-based first pass. It can miss multiline changes and flag examples in template strings. Missing and truncated patches are counted separately. A new push cancels an older review and the reviewer checks both commit IDs again before reporting. Automatic resolution of review conversations and model-based review are still pending.
+On same-repository PRs a separate publisher can add inline suggestions and resolve verified fixes in outdated Codenith threads. It leaves human discussions open. Set CODENITH_REVIEW_COMMENTS to off for reports only. Forks and Dependabot use read-only reporting. See the guide for coverage and limits.
 
 ## 0.8.0
 

@@ -1,6 +1,8 @@
 /* Licensed under the MIT License. See License.txt in the project root. */
 'use strict';
 
+const {analyze, infer, fingerprint} = require('./review-model.cjs');
+
 // Operate on REST diff text only. Never load modules or run commands from the head branch.
 const rules = [
 	{ id:'merge-marker', severity:'error', matches:/^(?:<{7} |>{7} |={7}$|\|{7} )/, reason:'Unresolved merge marker. Choose the intended change before merging.' },
@@ -25,7 +27,7 @@ function inspect(file) {
 				if (!script && rule.id !== 'merge-marker') { continue; }
 				if (rule.id === 'focused-test' && !/(?:^|\/)(?:tests?|__tests__)\x2f|\.(?:test|spec)\./i.test(file.filename)) { continue; }
 				if (!rule.matches.test(source.trim())) { continue; }
-				findings.push({path:file.filename,line,rule:rule.id,severity:rule.severity,reason:rule.reason,
+				findings.push({path:file.filename,line,anchor:fingerprint(source),rule:rule.id,severity:rule.severity,reason:rule.reason,
 					evidence:rule.matches.exec(source.trim())[0].slice(0,100),
 					replacement:source.length<=240 ? rule.fix?.(source) : undefined});
 			}
@@ -35,7 +37,7 @@ function inspect(file) {
 	return findings;
 }
 
-async function review(get, expected) {
+async function review(get, expected, ask, collect) {
 	const verify = async () => {
 		const pr = await get('');
 		if (pr.head.sha !== expected || pr.state !== 'open') { throw Error('Pull request changed. Discarding this review.'); }
@@ -49,11 +51,19 @@ async function review(get, expected) {
 		if (rows.length<100 || files.length>=start.changed_files) { break; }
 	}
 	const findings = files.flatMap(inspect);
+	const analysis = ask ? await analyze(files,ask) : undefined;
+	if(analysis){
+		for(const f of analysis.findings){
+			if(!findings.some(old=>old.path===f.path && old.line===f.line)){findings.push(f);}
+		}
+		delete analysis.findings;
+	}
 	const end = await verify();
 	if (start.base.sha !== end.base.sha || start.changed_files !== end.changed_files) { throw Error('Base changed. Discarding this review.'); }
 	const skipped = files.filter(f=>f.status!=='removed' && (typeof f.patch!=='string' ||
 		f.patch.split('\n').filter(line=>line.startsWith('+')).length !== f.additions)).length;
-	return { head:expected,files:files.length,missing:Math.max(0,start.changed_files-files.length),skipped,findings };
+	collect?.(files);
+	return { head:expected,base:end.base.sha,analysis,files:files.length,missing:Math.max(0,start.changed_files-files.length),skipped,findings };
 }
 function escapeText(value) {
 	return value.replaceAll('%','%25').replaceAll('\r','%0D').replaceAll('\n','%0A');
@@ -72,11 +82,14 @@ async function run() {
 		});
 		if(!response.ok){throw Error('GitHub review request failed ('+response.status+').');}
 		return response.json();
-	},PR_HEAD);
+	},PR_HEAD,infer);
 	for(const f of result.findings.slice(0,40)){console.log(annotation(f));}
 	const summary='Codenith checked '+result.files+' file records and found '+result.findings.length+' potential issues. '+result.skipped+' incomplete or binary patches, '+result.missing+' files outside the API limit.';
-	console.log(summary);
-	require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Changed-line review\n\n'+summary+'\n\nRevision '+result.head+'\n');
+	const {model,attempted,failed,omitted} = result.analysis;
+	const coverage = model+' reviewed '+(attempted-failed)+' of '+attempted+' batches. '+omitted+' files excluded or outside the model budget.';
+	console.log(summary,coverage);
+	if(failed){console.log('::warning::Model review incomplete. Automatic resolution paused.');}
+	require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Changed-line review\n\n'+summary+'\n\n'+coverage+'\n\nRevision '+result.head+'\n');
 	require('node:fs').writeFileSync('codenith-review.json',JSON.stringify(result,null,2),{flag:'wx'});
 }
 module.exports = { inspect, review, annotation };
