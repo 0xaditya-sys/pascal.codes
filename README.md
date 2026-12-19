@@ -2,6 +2,16 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
+## Downloads
+
+[Windows x64 portable ZIP](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/Codenith-0.8.0-preview.5-windows-x64.zip) · [Offline web companion](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/Codenith-Web-0.8.0-preview.5.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/SHA256SUMS.txt)
+
+Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. This Windows preview is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
+
+## 0.8.0 Preview 6 in development
+
+The first increment adds per-account daily request limits and usage reporting to hosted Gemini reviews. Local Tools and personal desktop keys are independent. Multi-provider routing, model pinning and public web onboarding remain in development.
+
 ## 0.8.0 Preview 5
 
 Choose **Thread Sync** in desktop Agent or the Command Palette in a trusted project. Select **Sync this thread** or **Resume a cloud thread**, confirm your private Codenith Cloud address and click **Pair desktop** in the signed-in tab. Allow this Site to connect to the local device if your browser asks. Keep that tab open while using sync. Use **Thread sync** in another browser signed into the same account to update a plan or draft, compare proposals, request changes and approve a specific diff.

@@ -1,0 +1,1 @@
+CREATE TABLE model_usage (owner TEXT PRIMARY KEY, day TEXT NOT NULL, used INTEGER NOT NULL);

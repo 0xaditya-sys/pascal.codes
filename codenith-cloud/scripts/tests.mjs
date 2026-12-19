@@ -377,3 +377,36 @@ test('sync preserves 25 checkpoints and rejects unsafe paths or invalid payloads
 	assert.equal(history.at(-1).rev,3);
 	assert.equal((await call({action:'syncList'})).list[0].rev,27);
 });
+
+test('model quota reserves atomically, counts failed dispatches and resets on a new UTC day',async ctx=>{
+	const {call,create,env,pending}=fixture(ctx);
+	const space=await create();
+	env.GEMINI_API_KEY='private-key';
+	env.GEMINI_MODEL='model';
+	env.CODENITH_DAILY_MODEL_LIMIT='1';
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>{calls++;return new Response(null,{status:503});});
+	const run={action:'run',space,rev:1,kind:'gemini',task:'Review'};
+	const responses=await Promise.all([call(run),call(run)]);
+	await Promise.all(pending);
+	assert.equal(calls,1);
+	assert.ok(responses.some(r=>r.status===202));
+	assert.equal((await call(run)).status,429);
+	const state=await call();
+	assert.equal(state.quota.used,1);
+	assert.equal(state.quota.limit,1);
+	assert.equal((await call(null,'other')).quota.used,0);
+	assert.equal((await call({action:'retry',space,rev:1,job:responses.find(r=>r.status===202).id,confirmModel:true})).status,429);
+	assert.equal((await call({...run,kind:'audit'})).status,202);
+	await env.DB.prepare("UPDATE model_usage SET day='2000-01-01' WHERE owner=?").bind('me').run();
+	assert.equal((await call()).quota.used,0);
+	assert.equal((await call(run)).status,202);
+	await Promise.all(pending);
+	assert.equal(calls,2);
+	assert.equal((await call()).quota.used,1);
+	env.CODENITH_DAILY_MODEL_LIMIT='broken';
+	assert.equal((await call(run)).status,429);
+	env.CODENITH_DAILY_MODEL_LIMIT='0';
+	assert.equal((await call(run)).status,429);
+	assert.equal(calls,2);
+});

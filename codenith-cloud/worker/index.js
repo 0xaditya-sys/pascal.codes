@@ -251,12 +251,40 @@ async function agent(job, files, env) {
 		: 'Checked ' + count + (count === 1 ? ' file. Proposed changes to ' : ' files. Proposed changes to ') + Object.keys(changes).length + '.';
 	return { report, changes };
 }
+// One UTC-day counter per account. Reserve a slot only when the worker is about to dispatch.
+function dailyLimit(env) {
+	if(env.CODENITH_DAILY_MODEL_LIMIT===undefined){return null;}
+	const text=String(env.CODENITH_DAILY_MODEL_LIMIT);
+	return /^\d{1,8}$/.test(text)?Number(text):0;
+}
+const utcDay=()=>new Date().toISOString().slice(0,10);
+async function usageToday(db,user,env){
+	if(!modelEnabled(env)){return null;}
+	const day=utcDay();
+	const row=await query(db,'SELECT used FROM model_usage WHERE owner=? AND day=?',user,day).first();
+	return {day,used:row?.used??0,limit:dailyLimit(env)};
+}
+async function reserveModel(db,user,env){
+	const cap=dailyLimit(env);
+	if(cap===0){return false;}
+	const result=await query(db,`INSERT INTO model_usage(owner,day,used) VALUES(?,?,1)
+		ON CONFLICT(owner) DO UPDATE SET
+		used=CASE WHEN day=excluded.day THEN used+1 ELSE 1 END, day=excluded.day
+		WHERE day<excluded.day OR (day=excluded.day AND used<?)`,
+	user,utcDay(),cap??Number.MAX_SAFE_INTEGER).run();
+	return result.meta.changes===1;
+}
+
 async function execute(db, user, job, files, env) {
 	const transition = async (from, to, report = '', changes = {}) => (await query(db,
 		'UPDATE jobs SET status=?,report=?,changes=? WHERE owner=? AND id=? AND status=?',
 		to, report, JSON.stringify(changes), user, job.id, from).run()).meta.changes;
 	try {
 		if (!await transition('queued', 'running')) { return; }
+		if(job.kind==='gemini' && !await reserveModel(db,user,env)){
+			await transition('running','failed','Daily model request limit reached. Resets at 00:00 UTC.');
+			return;
+		}
 		const { report, changes } = await agent(job, files, env);
 		await transition('running', 'completed', report, changes);
 	} catch {
@@ -379,7 +407,7 @@ async function route(request, env, ctx) {
 		const environments = (await query(db,'SELECT id,repo,branch,machine FROM environments WHERE owner=? ORDER BY created DESC',user).all()).results;
 		const tasks = (await query(db,'SELECT id,space,prompt,created,archived FROM tasks WHERE owner=? ORDER BY created DESC',user).all()).results;
 		const reviews = (await query(db,"SELECT space,kind,status,created FROM jobs WHERE owner=? AND (kind='gemini' OR changes!='{}') ORDER BY created DESC LIMIT 100",user).all()).results;
-		return json({ tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
+		return json({ quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
@@ -527,6 +555,10 @@ async function route(request, env, ctx) {
 		task = input.task;
 	}
 	const id = crypto.randomUUID();
+	if(kind==='gemini'){
+		const quota=await usageToday(db,user,env);
+		requireValue(quota && (quota.limit===null || quota.used<quota.limit),'Daily model request limit reached. Resets at 00:00 UTC.',429);
+	}
 	const created = Date.now();
 	const inserted = await query(db, `INSERT OR IGNORE INTO jobs (id,owner,space,rev,kind,task,status,created,retry_parent,attempt)
 		SELECT ?,?,?,?,?,?,'queued',?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=?)
@@ -729,7 +761,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <div class="row"><span id="meta"></span><button id="download">Download file</button><button id="delete" class="ghost">Delete workspace</button></div>
   </div>
   <section class="jobs">
-   <strong>Background agent</strong>
+   <strong>Background agent</strong><small id="quota" hidden></small>
    <label for="kind">Task</label>
    <select id="kind"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option><option value="replace">Replace text across files</option></select>
    <div id="params"></div><p id="hint"></p><button id="run" class="primary">Run on saved files</button>
@@ -1299,7 +1331,7 @@ function post(action, data = {}) {
   const id = action === 'create' ? result.id : action === 'delete' ? undefined : s.id;
   if (action === 'run' || action === 'retry' || action === 'cancel') {
    const data = await request(null,id);
-   state.jobs = data.jobs; jobs();
+   state.jobs = data.jobs; state.quota=data.quota; jobs();
    message(action !== 'cancel' ? 'Job submitted. You can close this tab and return later.' : 'Job cancelled. Any result will be discarded.');
   } else {
    update(await request(null,id),active,action==='delete');
@@ -1308,6 +1340,9 @@ function post(action, data = {}) {
  });
 }
 function jobs() {
+ const quota=state.quota;
+ $('quota').hidden=!quota;
+ if(quota){$('quota').textContent='Model requests today · '+quota.used+(quota.limit===null?'':' / '+quota.limit)+' · resets at 00:00 UTC';}
  clearTimeout(timer);
  $('results').replaceChildren();
  if (!state.jobs.length) { $('results').append(el('p','Run a task to see results here.')); }
@@ -1340,7 +1375,7 @@ function refresh() {
  const id = state.space.id;
  request(null,id).then(data=>{
   if (state.space?.id !== id || data.space?.id !== id) { return; }
-  state.jobs = data.jobs; jobs();
+  state.jobs = data.jobs; state.quota=data.quota; jobs();
   if (data.space.rev !== state.space.rev) { message('Another session saved changes. Copy unsaved work before reopening the workspace.',true); }
  }).catch(e=>message(e.message,true));
 }
