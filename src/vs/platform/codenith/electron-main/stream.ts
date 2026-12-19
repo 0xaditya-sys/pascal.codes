@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import type { TokenUsage } from './budgetLedger.js';
 import { Translate } from '../common/codenith.js';
 
 /** Decode only a value preview. The full response still needs JSON parsing and normal tool validation. */
@@ -24,7 +25,7 @@ function preview(buffer: string): string {
 	catch { return ''; }
 }
 
-export async function readStream(response: Response, signal: AbortSignal, publish: (text: string) => void, t: Translate): Promise<string> {
+export async function readStream(response: Response, signal: AbortSignal, publish: (text: string) => void, t: Translate, usage?: (tokens: TokenUsage) => void): Promise<string> {
 	const reader = response.body?.getReader();
 	const incomplete = () => Error(t("The stream ended early. No changes were applied."));
 	if (!reader) { throw incomplete(); }
@@ -52,8 +53,9 @@ export async function readStream(response: Response, signal: AbortSignal, publis
 				const data = line.slice(5).trim();
 				if (data === '[DONE]') { report(true); return result; }
 				if (!data) { continue; }
-				const event = JSON.parse(data) as { error?: unknown; choices?: { delta?: { content?: string }; finish_reason?: string }[] };
+				const event = JSON.parse(data) as { usage?: TokenUsage; error?: unknown; choices?: { delta?: { content?: string }; finish_reason?: string }[] };
 				if (event.error) { throw incomplete(); }
+				if (event.usage) { usage?.(event.usage); }
 				const choice = event.choices?.[0];
 				if (typeof choice?.delta?.content === 'string') {
 					result += choice.delta.content;

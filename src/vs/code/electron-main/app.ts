@@ -1165,7 +1165,7 @@ export class CodeApplication extends Disposable {
 		// Encryption
 		const encryptionChannel = ProxyChannel.fromService(accessor.get(IEncryptionMainService), disposables);
 		mainProcessElectronServer.registerChannel('encryption', encryptionChannel);
-		mainProcessElectronServer.registerChannel(codenithChannel, this._register(new CodenithChannel(() => new PreviewBrowser())));
+		mainProcessElectronServer.registerChannel(codenithChannel, this._register(new CodenithChannel(() => new PreviewBrowser(), join(this.environmentMainService.userDataPath, 'codenith-budget.json'))));
 
 		// Browser Elements
 		const browserElementsChannel = ProxyChannel.fromService(accessor.get(INativeBrowserElementsMainService), disposables);

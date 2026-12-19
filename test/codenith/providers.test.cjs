@@ -80,5 +80,8 @@ test('the source CLI uses project exclusions and rejects missing credentials wit
 	await assert.rejects(cli('--provider', 'unknown', 'hello'), /Unknown provider/);
 	await assert.rejects(cli('/embed query'), /Ollama/);
 	await cli('--plan', 'replace "improve" with "done"');
+	assert.equal(JSON.parse((await cli('--json', '--budget-usd', '0', 'Find TODOs')).stdout).estimatedUSD, '0.00');
+	await assert.rejects(cli('--input-rate', '1', 'test'), /budget-usd/);
+	await assert.rejects(cli('--budget-usd', '-1', 'test'), /budget-usd/);
 	assert.equal(await readFile(join(root, 'index.js'), 'utf8'), '// TODO: improve');
 });

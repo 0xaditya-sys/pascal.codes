@@ -28,6 +28,7 @@ import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
 import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn, validRequestLimit } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
+import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
@@ -43,7 +44,7 @@ import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keyb
 import { IMarkerService, MarkerSeverity } from '../../../../platform/markers/common/markers.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
-import { loadLibrary, permittedTools, readPlugin, Skill, SkillPlugin } from '../../../../platform/codenith/common/skills.js';
+import { loadLibrary, permittedTools, PluginCommand, readPlugin, Skill, SkillPlugin } from '../../../../platform/codenith/common/skills.js';
 import { reviewTool, toolArguments } from '../../../../platform/codenith/common/toolContext.js';
 import { McpCommandIds } from '../../mcp/common/mcpCommandIds.js';
 import { IMcpServer, IMcpService, IMcpTool, McpConnectionState, McpServerCacheState } from '../../mcp/common/mcpTypes.js';
@@ -759,6 +760,61 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.select();
 	}
 
+	/** The main process owns the ledger shared by every desktop window. */
+	private async cloudBudget(): Promise<void> {
+		const model = this.model;
+		const update = (change: BudgetChange) => this.channel.call<Budget>('budget', change);
+		const state = await update({ budget: 'read' });
+		const current = state.rates.find(rate => rate.provider === model.provider && rate.name === model.name);
+		const summary = state.limit === null ? t("Off · Recorded USD {0}", dollars(state.spent)) :
+			t("USD {0} of {1} used or reserved", dollars(state.spent), dollars(state.limit));
+		const options = [
+			{ label: t("Set Spending Limit"), id: 'set', description: t("USD across desktop windows") },
+			{ label: t("Reset Recorded Spend"), id: 'reset', description: dollars(state.spent) }
+		];
+		if (state.limit !== null) { options.push({ label: t("Disable Spending Limit"), id: 'disable', description: '' }); }
+		const action = await this.quick.pick(options, { title: t("Cloud Budget"), placeHolder: summary });
+		if (!action || this.model !== model) { return; }
+		if (action.id === 'disable' || action.id === 'reset') {
+			const ok = await this.dialogs.confirm({
+				message: action.id === 'disable' ? t("Remove the spending limit for all windows?") : t("Reset the recorded spend for all windows?"),
+				detail: summary, primaryButton: action.label
+			});
+			if (ok.confirmed) { await update({ budget: action.id }); }
+			return;
+		}
+		const price = async (title: string, initial?: number, zero = false) => {
+			const value = await this.quick.input({
+				title, value: initial === undefined ? '' : dollars(initial),
+				prompt: zero ? t("Total allowance in USD. Enter 0 to block all cloud requests.") : t("USD per million tokens. Use the highest applicable rate for this model."),
+				validateInput: async value => (micros(value) ?? -1) >= (zero ? 0 : 1) ? undefined : t("Use a valid amount with up to six decimal places.")
+			});
+			return value === undefined ? undefined : micros(value);
+		};
+		const limit = await price(t("Desktop Cloud Budget"), state.limit ?? undefined, true);
+		if (limit === undefined) { return; }
+		let rate: Tariff | undefined;
+		if (limit && model.provider !== 'local' && model.provider !== 'ollama') {
+			const input = await price(t("{0} · Input Rate", model.name), current?.input);
+			if (!input) { return; }
+			const output = await price(t("{0} · Output Rate", model.name), current?.output);
+			if (!output) { return; }
+			rate = { provider: model.provider, name: model.name, input, output };
+		}
+		if (this.model !== model) { return; }
+		const rates = rate ? t("{0} · USD {1} input and {2} output per million tokens.", model.name, dollars(rate.input), dollars(rate.output)) :
+			t("Models without configured rates will be blocked. Select a cloud model and set its rates here.");
+		const approved = await this.dialogs.confirm({
+			message: t("Set a desktop spending limit of USD {0}?", dollars(limit)),
+			detail: t("{0}\n{1}\n\nThis local estimate uses your rates. Provider invoices may differ. Requests reserve input and up to 2,048 output tokens. Images are blocked. Missing usage keeps the reserve. The balance persists until reset.", summary, rates),
+			primaryButton: t("Save Budget")
+		});
+		if (approved.confirmed) {
+			const saved = await update({ budget: 'set', limit, rate });
+			this.warn(t("USD {0} of {1} used or reserved", dollars(saved.spent), dollars(limit)));
+		}
+	}
+
 	private async configure(): Promise<void> {
 		if (this.running || this.delegates.size) { this.warn(t("Wait for the current request or stop it first.")); return; }
 		const choices = [
@@ -768,11 +824,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				description: this.storage.get('codenith.lastModel.' + provider.id, StorageScope.PROFILE) ??
 					(provider.secret ? t("Use an API key") : t("Local server on port 11434"))
 			})),
+			{ label: t("Cloud Budget"), description: t("Spending and model rates"), id: 'budget' },
 			{ label: t("Model Request Limit"), description: t("{0} per task", this.maxCalls), id: 'limit' },
 			{ label: t("Remove Provider Key"), description: '', id: 'forget' }
 		];
 		const picked = await this.quick.pick(choices, { title: t("Codenith Provider") });
 		if (!picked || this.running || this.delegates.size) { return; }
+		if (picked.id === 'budget') { await this.cloudBudget(); return; }
 		if (picked.id === 'limit') {
 			const input = await this.quick.input({
 				title: t("Model Request Limit"), value: String(this.maxCalls),
@@ -834,12 +892,15 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const key = 'codenith.skills.v1.' + root;
 		const saved = this.storage.get(key, StorageScope.WORKSPACE, '[]');
 		const library = loadLibrary(saved);
-		const choices: { label: string; description?: string; skill?: Skill; action?: string }[] = [
+		const choices: { label: string; description?: string; skill?: Skill; command?: PluginCommand; action?: string }[] = [
 			{ label: t("Review Changes"), skill: { name: t("Review Changes"), instructions: 'Review the requested code for regressions. Give findings with file names and test recommendations. Do not propose edits.', tools: [] } },
 			{ label: t("Add Regression Tests"), skill: { name: t("Add Regression Tests"), instructions: 'Identify an uncovered behavior, follow existing test conventions and propose focused regression tests. Explain how to run them.' } }
 		];
 		for (const { plugin, enabled, custom } of library) {
 			if (!enabled) { continue; }
+			for (const command of plugin.commands ?? []) {
+				choices.push({ label: command.name, description: t("Run WebAssembly · {0}", plugin.name), command });
+			}
 			for (const skill of plugin.skills) {
 				choices.push({ label: skill.name, description: custom ? t("My Skills") : plugin.name, skill });
 			}
@@ -848,6 +909,34 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		if (library.length) { choices.push({ label: t("Manage Skills and Plugins"), action: 'manage' }); }
 		const choice = await this.quick.pick(choices, { title: t("Skills and Plugins"), matchOnDescription: true });
 		if (!choice || !active()) { return; }
+		if (choice.command) {
+			const current = () => active() && saved === this.storage.get(key, StorageScope.WORKSPACE, '[]');
+			if (this.extra.size >= 8) { this.warn(t("Choose up to eight files")); return; }
+			const input = await this.quick.input({
+				title: choice.label, prompt: t("Enter only the text to give this plugin (up to 4,000 UTF-8 bytes)."),
+				validateInput: async value => new TextEncoder().encode(value).length <= 4000 ? undefined : t("Input exceeds 4,000 UTF-8 bytes.")
+			});
+			if (!current() || input === undefined) { return; }
+			const confirmed = await this.dialogs.confirm({
+				message: t("Run {0}?", choice.label),
+				detail: t("{0}\nThis runs third-party WebAssembly on the supplied text only.\n\n{1}", choice.description ?? '', input),
+				primaryButton: t("Run Plugin")
+			});
+			if (!confirmed.confirmed || !current()) { return; }
+			const text = await this.channel.call<string>('runPlugin', { wasm: choice.command.wasm, input });
+			if (!current()) { return; }
+			if (!text) { this.warn(t("The plugin returned no text.")); return; }
+			const attach = await this.dialogs.confirm({
+				message: t("Attach plugin output to your next prompt?"),
+				detail: text, primaryButton: t("Attach Result")
+			});
+			if (current() && attach.confirmed && this.extra.size < 8) {
+				const name = t("Plugin · {0}", choice.label);
+				this.extra.set(name, { kind: 'plugin', name, text });
+				this.publish();
+			}
+			return;
+		}
 		if (choice.skill) {
 			if (this.model.provider === 'local') { this.warn(t("Select a connected model to use a skill.")); return; }
 			this.skill = choice.skill;
@@ -884,7 +973,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (index < 0 && library.length >= 32) { this.warn(t("Remove an entry before installing more skills or plugins.")); return; }
 			if (!active() || !(await this.dialogs.confirm({
 				message: index < 0 ? t("Install {0} for this project?", plugin.name) : t("Replace {0} for this project?", plugin.name),
-				detail: t("Review these instructions. Selecting a skill shares its instructions with the model. Tool calls still require approval.\n\n{0}", JSON.stringify(plugin, null, 2)),
+				detail: t("Review these instructions. Selecting a skill shares its instructions with the model. Tool calls still require approval.\n\n{0}", JSON.stringify(plugin, (key, value) => key === 'wasm' ? t("Executable WebAssembly · runs only after confirmation") : value, 2)),
 				primaryButton: t("Install")
 			})).confirmed) { return; }
 			const entry = { plugin, enabled: true, custom: choice.action === 'new' };

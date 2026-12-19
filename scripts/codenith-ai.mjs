@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 import { CancellationTokenSource } from '../out/vs/base/common/cancellation.js';
+import { micros, dollars } from '../out/vs/platform/codenith/common/budget.js';
 import { validRequestLimit } from '../out/vs/platform/codenith/common/codenith.js';
 import { providers } from '../out/vs/platform/codenith/common/providers.js';
 import { CodenithChannel } from '../out/vs/platform/codenith/electron-main/codenithChannel.js';
@@ -16,11 +17,12 @@ async function main() {
 		allowPositionals: true,
 		options: {
 			root: { type: 'string', default: '.' }, provider: { type: 'string', default: 'local' }, model: { type: 'string' },
+			'budget-usd': { type: 'string' }, 'input-rate': { type: 'string' }, 'output-rate': { type: 'string' },
 			'max-calls': { type: 'string', default: '12' }, plan: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean' }
 		}
 	});
 	if (values.help) {
-		console.log('node scripts/codenith-ai.mjs [--root DIR] [--provider local|ollama|openai|anthropic|gemini --model ID] [--max-calls 1-12] [--plan] [--json] "question"');
+		console.log('node scripts/codenith-ai.mjs [--root DIR] [--provider local|ollama|openai|anthropic|gemini --model ID] [--max-calls 1-12] [--budget-usd USD --input-rate USD_PER_M --output-rate USD_PER_M] [--plan] [--json] "question"');
 		console.log('Read only. A cloud provider receives your question and project context. Use a trusted folder.');
 		return;
 	}
@@ -36,6 +38,18 @@ async function main() {
 	if (provider?.env && !key) { throw Error('Set ' + provider.env + ' for this provider.'); }
 	const root = await realpath(values.root);
 	const channel = new CodenithChannel();
+	const capped = values['budget-usd'] !== undefined;
+	if (!capped && (values['input-rate'] !== undefined || values['output-rate'] !== undefined)) { throw Error('Specify --budget-usd with rates.'); }
+	if (capped) {
+		const limit = micros(values['budget-usd']);
+		const input = micros(values['input-rate'] ?? '');
+		const output = micros(values['output-rate'] ?? '');
+		if (limit === undefined || (limit && provider?.env && (!input || !output))) {
+			throw Error('Use --budget-usd and positive --input-rate and --output-rate in USD per million tokens for cloud requests.');
+		}
+		const rate = limit && provider?.env ? { provider: provider.id, name: values.model.trim(), input, output } : undefined;
+		await channel.call('cli', 'budget', { budget: 'set', limit, rate });
+	}
 	const cancellation = new CancellationTokenSource();
 	const cancel = () => cancellation.cancel();
 	process.once('SIGINT', cancel);
@@ -47,7 +61,8 @@ async function main() {
 		}, cancellation.token);
 		if (result.edits.length) { throw Error('The read-only CLI cannot accept file edits.'); }
 		const answer = stripVTControlCharacters(result.answer);
-		console.log(values.json ? JSON.stringify({ answer, usage: result.usage ?? { used: 0, limit: maxCalls }, sources: result.sources ?? [] }) : answer);
+		const estimatedUSD = capped ? dollars((await channel.call('cli', 'budget', { budget: 'read' })).spent) : undefined;
+		console.log(values.json ? JSON.stringify({ answer, estimatedUSD, usage: result.usage ?? { used: 0, limit: maxCalls }, sources: result.sources ?? [] }) : answer);
 	} finally {
 		process.off('SIGINT', cancel);
 		cancellation.dispose();

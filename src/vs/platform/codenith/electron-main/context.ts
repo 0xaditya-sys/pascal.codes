@@ -30,7 +30,7 @@ export async function collectContext(root: string, paths: string[], items: Conte
 	turn.context = items.map(item => item.name);
 	for (const item of items) {
 		signal.throwIfAborted();
-		if (item.kind === 'thread' || item.kind === 'mcp') { add(item.name, item.text ?? ''); }
+		if (item.kind === 'thread' || item.kind === 'mcp' || item.kind === 'plugin') { add(item.name, item.text ?? ''); }
 		if (item.kind === 'image' && item.path) {
 			if (images.length >= 2) { throw Error(t("Choose at most two images.")); }
 			images.push(await readImage(root, item.path, t));

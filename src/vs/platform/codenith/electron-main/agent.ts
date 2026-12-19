@@ -7,6 +7,7 @@ import { providerInfo } from '../common/providers.js';
 import { toolArguments } from '../common/toolContext.js';
 import { cite, collectContext } from './context.js';
 import { SemanticIndex } from './semanticIndex.js';
+import type { BudgetLedger, TokenUsage } from './budgetLedger.js';
 import { readStream } from './stream.js';
 import { ProjectRules } from './projectRules.js';
 import { listFiles, maxBytes, source } from './workspaceFiles.js';
@@ -17,7 +18,7 @@ export { listFiles, resolveFile, source } from './workspaceFiles.js';
 export interface Message { role: 'user' | 'system' | 'assistant'; content: string; images?: string[] }
 export type Completion = (messages: Message[]) => Promise<string>;
 
-export function connect(model: Model, signal: AbortSignal, t: Translate, publish?: (text: string) => void, charge?: () => void): Completion {
+export function connect(model: Model, signal: AbortSignal, t: Translate, publish?: (text: string) => void, charge?: () => void, ledger?: BudgetLedger): Completion {
 	return async messages => {
 		const provider = providerInfo(model.provider);
 		if (!provider || (provider.secret && !model.key?.trim())) {
@@ -28,25 +29,42 @@ export function connect(model: Model, signal: AbortSignal, t: Translate, publish
 		const payload = messages.map(({ role, content, images }) => images?.length ? {
 			role, content: [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))]
 		} : { role, content });
-		charge?.();
-		const response = await fetch(provider.url, {
-			method: 'POST', redirect: 'error',
-			headers: { 'Content-Type': 'application/json', ...(cloud ? { Authorization: 'Bearer ' + model.key } : {}) },
-			body: JSON.stringify({
-				model: model.name, messages: payload, stream: !!publish,
-				// Claude's compatibility endpoint rejects json_object. The tool parser validates each response.
-				response_format: provider.id === 'anthropic' ? undefined : { type: 'json_object' },
-				store: provider.id === 'openai' ? false : undefined,
-				temperature: cloud ? undefined : 0
-			}),
-			signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])
-		});
-		if (!response.ok) { throw Error(t("Model request failed (HTTP {0}). Check your credentials and model ID.", response.status)); }
-		const text = publish && response.headers.get('content-type')?.includes('text/event-stream')
-			? await readStream(response, signal, publish, t)
-			: (await response.json() as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content;
-		if (!text) { throw Error(t("The model returned an empty response.")); }
-		return text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+		const reserve = cloud ? ledger?.reserve(model, Buffer.byteLength(JSON.stringify(payload)), messages.length, messages.some(m => !!m.images?.length)) : undefined;
+		let dispatched = false;
+		let usage: TokenUsage | undefined;
+		try {
+			charge?.();
+			dispatched = true;
+			const response = await fetch(provider.url, {
+				method: 'POST', redirect: 'error',
+				headers: { 'Content-Type': 'application/json', ...(cloud ? { Authorization: 'Bearer ' + model.key } : {}) },
+				body: JSON.stringify({
+					model: model.name, messages: payload, stream: !!publish,
+					max_completion_tokens: provider.id === 'openai' ? reserve?.output : undefined,
+					max_tokens: provider.id !== 'openai' ? reserve?.output : undefined,
+					stream_options: reserve && publish && provider.id === 'openai' ? { include_usage: true } : undefined,
+					// Claude's compatibility endpoint rejects json_object. The tool parser validates each response.
+					response_format: provider.id === 'anthropic' ? undefined : { type: 'json_object' },
+					store: provider.id === 'openai' ? false : undefined,
+					temperature: cloud ? undefined : 0
+				}),
+				signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])
+			});
+			if (!response.ok) { throw Error(t("Model request failed (HTTP {0}). Check your credentials and model ID.", response.status)); }
+			let text: string | undefined;
+			if (publish && response.headers.get('content-type')?.includes('text/event-stream')) {
+				text = await readStream(response, signal, publish, t, tokens => usage = tokens);
+			} else {
+				const json = await response.json() as { usage?: TokenUsage; choices?: { message?: { content?: string } }[] };
+				usage = json.usage;
+				text = json.choices?.[0]?.message?.content;
+			}
+			reserve?.settle(usage);
+			if (!text) { throw Error(t("The model returned an empty response.")); }
+			return text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+		} finally {
+			reserve?.settle(undefined, !dispatched);
+		}
 	};
 }
 

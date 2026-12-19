@@ -11,7 +11,13 @@ export interface Skill {
 	tools?: string[];
 }
 
+export interface PluginCommand {
+	name: string;
+	wasm: string;
+}
+
 export interface SkillPlugin {
+	commands?: PluginCommand[];
 	name: string;
 	skills: Skill[];
 }
@@ -22,16 +28,25 @@ export interface LibraryEntry {
 	custom?: boolean;
 }
 
-/** Accept data-only bundles. A tool list restricts the live catalog and cannot grant execution rights. */
+/** Parse the manifest without running code. A tool list restricts the live catalog and cannot grant execution rights. */
 export function readPlugin(raw: string): SkillPlugin {
-	const invalid = () => new Error(t("Invalid plugin. Use a name and 1–12 distinct skills with names and instructions."));
+	const invalid = () => new Error(t("Invalid plugin. Use a name and 1–12 distinct skills or WebAssembly commands."));
 	if (raw.length > 32000) { throw invalid(); }
 	let plugin: SkillPlugin;
 	try { plugin = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { throw invalid(); }
 	const valid = (name: string) => typeof name === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(name) && name === name.trim();
-	if (!plugin || !valid(plugin.name) || Object.keys(plugin).length !== 2 ||
-		!Array.isArray(plugin.skills) || !plugin.skills.length || plugin.skills.length > 12) { throw invalid(); }
+	if (!plugin || !valid(plugin.name) || Object.keys(plugin).some(key => !['name', 'skills', 'commands'].includes(key))) { throw invalid(); }
+	if (plugin.skills === undefined) { plugin.skills = []; }
+	const commands = plugin.commands === undefined ? [] : plugin.commands;
+	if (!Array.isArray(plugin.skills) || !Array.isArray(commands) || !plugin.skills.length && !commands.length ||
+		plugin.skills.length + commands.length > 12) { throw invalid(); }
 	const seen = new Set<string>();
+	for (const command of commands) {
+		if (!command || !valid(command.name) || seen.has(command.name.toLowerCase()) || Object.keys(command).length !== 2 ||
+			typeof command.wasm !== 'string' || !/^AGFzbQEAAA[A-Za-z0-9+/]+={0,2}$/.test(command.wasm) ||
+			command.wasm.length % 4 || command.wasm.length > 24000) { throw invalid(); }
+		seen.add(command.name.toLowerCase());
+	}
 	for (const skill of plugin.skills) {
 		if (!skill || !valid(skill.name) || seen.has(skill.name.toLowerCase()) ||
 			Object.keys(skill).some(key => !['name', 'instructions', 'tools'].includes(key)) ||

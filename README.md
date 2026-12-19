@@ -10,6 +10,22 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
 - **OpenAI**, **Anthropic Claude** and **Google Gemini** use separate keys from the workbench secret store. Select a provider, enter an available model ID and paste that provider's key. The suggested ID is editable. Usage may incur charges. **Remove Provider Key** lets you delete one key. Removing the active key selects Local Tools.
 
+### Cloud Budget in 0.7.0 Preview 4
+
+Choose a cloud model, then **Model Settings → Cloud Budget → Set Spending Limit**. Set a cumulative USD allowance and enter the highest applicable input and output prices per million tokens for the selected model. Repeat for each model. A zero limit blocks all cloud model requests. The budget starts disabled and applies across desktop windows sharing the same app data directory. Its balance persists across restarts. Changing the limit retains existing spend. **Reset Recorded Spend** starts a new accounting period.
+
+Before chat, Tab, planning, or worker requests, Codenith reserves an estimated input allowance based on UTF-8 bytes plus message overhead and up to 2,048 output tokens. A request exceeding the available balance is blocked. Models without rates and requests with images are also blocked while the budget is on. Provider token counts replace the reservation when available. Missing counts, failures and interrupted streams retain the reservation.
+
+This is a local estimate. Prices, tokenization and provider fees can differ. It cannot guarantee your invoice or cover external services, MCP charges, Ollama or other API clients. Set provider-side limits separately if available. The ledger stores totals and model rates, without credentials or prompts.
+
+For one read-only CLI invocation, supply `--budget-usd`, `--input-rate` and `--output-rate`. The CLI has its own per-run allowance and reports `estimatedUSD` with `--json`. Rates use USD per million tokens.
+
+### Executable plugins
+
+Copy [text.codenith.json](examples/text.codenith.json) into a trusted project. Choose **Skills → Install Plugin from Project**, review the manifest, then select **Skills → Uppercase ASCII**. Enter text, confirm the run, and decide whether to attach the result to your next prompt. A model never starts a command. You can disable or remove the plugin in **Manage Skills and Plugins**.
+
+Third-party authors can add a `commands` array to a plugin. Each entry has a unique `name` and `wasm`, a base64-encoded WebAssembly module up to 24,000 encoded characters. See the [module source](examples/uppercase.wat). A command imports only `env.memory`, one fixed 64 KiB page. Export `run(length: i32) -> i32`. Read the input bytes at offset zero and write the output at offset zero, returning its byte length. Input and output must be UTF-8, at most 4,000 bytes each. Each invocation gets a fresh worker with a two-second deadline. No filesystem, network, WASI, native host calls, table, or start section is provided. Install code only from sources you trust.
+
 ### Model request limits in 0.7.0 Preview 4
 
 Choose **Model Settings → Model Request Limit** to set a workspace allowance of 1–12 chat requests per task. The default is 12. Each dispatched request counts, including a redirected attempt. The thread shows the count and keeps it on reopen. Proposals remain reviewable when the allowance runs out. The agent skips tool calls that would require another model request after reaching the limit.
@@ -32,7 +48,7 @@ Select a connected model, open **Skills**, then choose a built-in workflow or **
 
 For an example, copy [quality.codenith.json](examples/quality.codenith.json) into the project and choose **Skills → Install Plugin from Project**. Review the plugin and reopen **Skills** to choose a workflow. **Manage Skills and Plugins** lets you disable, enable or uninstall a bundle. The app keeps a local snapshot for that project. Reinstall to pick up file changes.
 
-Plugins are data-only JSON files named `*.codenith.json`. A plugin has a name and 1–12 skills with distinct names and up to 4,000 characters of instructions each. The optional `tools` list restricts automatic selection to exact `server/tool` labels. An empty list disables automatic selection for the skill. Omitting the field leaves the available catalog unchanged. Check the source and arguments in each approval dialog, especially when server labels overlap.
+Plugins are JSON manifests named `*.codenith.json` up to 32,000 characters long. A plugin has a name and 1–12 skills or executable commands with distinct names. Skills accept up to 4,000 characters of instructions each. The optional `tools` list restricts automatic selection to exact `server/tool` labels. An empty list disables automatic selection for the skill. Omitting the field leaves the available catalog unchanged. Check the source and arguments in each approval dialog, especially when server labels overlap.
 
 ### Parallel agents in 0.7.0 Preview 2
 

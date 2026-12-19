@@ -1,0 +1,9 @@
+{
+  "name": "Text Utilities",
+  "commands": [
+    {
+      "name": "Uppercase ASCII",
+      "wasm": "AGFzbQEAAAABBgFgAX8BfwIQAQNlbnYGbWVtb3J5AgEBAQMCAQAHBwEDcnVuAAAKPQE7AQJ/AkADQCABIABPDQEgAS0AACICQeEATyACQfoATXEEQCABIAJBIGs6AAALIAFBAWohAQwACwsgAAs="
+    }
+  ]
+}
