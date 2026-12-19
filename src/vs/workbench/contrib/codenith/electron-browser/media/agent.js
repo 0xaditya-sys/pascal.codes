@@ -358,6 +358,8 @@
 		}
 		if (changed || !next.trusted) { hideAssignments(true); }
 		state = next;
+		$('skills').disabled = !state.trusted || !state.root || state.busy;
+		$('mcp').classList.toggle('enabled', state.automaticTools);
 		$('mcp').hidden = state.mode !== 'agent';
 		$('mcp').disabled = !state.toolRunning && (!state.trusted || !state.root || state.busy);
 		$('mcp').textContent = state.toolRunning ? label('stop') : 'MCP';
@@ -388,6 +390,11 @@
 		$('previewToggle').disabled = !state.trusted;
 		$('contextBudget').hidden = !state.files.length && !state.extra?.length;
 		$('files').replaceChildren();
+		if (state.skill) {
+			const chip = button(label('remove') + ' ' + state.skill, 'skill-chip', () => send('clearSkill'));
+			chip.append(icon('model'), node('span', '', state.skill), icon('close', 'tiny'));
+			$('files').append(chip);
+		}
 		for (const path of state.extra || []) {
 			const item = button(label('remove') + ' ' + path, '', () => send('removeExtra', { path }));
 			item.append(icon('file'), node('span', '', path), icon('close', 'tiny'));
@@ -612,12 +619,12 @@
 	};
 	$('filter').oninput = renderThreads;
 	$('skillsButton').onclick = () => {
-		$('skills').hidden = !$('skills').hidden;
+		$('shortcuts').hidden = !$('shortcuts').hidden;
 		if (narrow()) { document.body.classList.add('collapsed'); }
 	};
 	for (const el of document.querySelectorAll('[data-task]')) {
 		el.onclick = () => {
-			$('skills').hidden = true;
+			$('shortcuts').hidden = true;
 			prompt.value = el.dataset.task;
 			resize();
 			prompt.focus();
@@ -766,7 +773,7 @@
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
 			if (narrow() && !document.body.classList.contains('collapsed')) { document.body.classList.add('collapsed'); }
-			else if (!$('skills').hidden) { $('skills').hidden = true; }
+			else if (!$('shortcuts').hidden) { $('shortcuts').hidden = true; }
 			else if (!$('filter').hidden) { $('find').click(); }
 			else if (split) { switchPreview(false); }
 			else if (!dock) { send('editor'); }

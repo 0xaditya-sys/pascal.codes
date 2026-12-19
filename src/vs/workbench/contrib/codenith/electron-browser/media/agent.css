@@ -110,8 +110,8 @@ footer span { gap: 6px; }
 footer svg { height: 14px; width: 14px; }
 footer button { font-size: inherit; }
 #folderName { margin-left: auto; max-width: 54%; display: block; }
-#toast,#skills { border: 1px solid var(--edge); background: var(--surface); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; font-size: .92rem; color: var(--soft); overflow-wrap: anywhere; }
-#skills { display: flex; flex-wrap: wrap; padding: 5px; }
+#toast,#shortcuts { border: 1px solid var(--edge); background: var(--surface); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; font-size: .92rem; color: var(--soft); overflow-wrap: anywhere; }
+#shortcuts { display: flex; flex-wrap: wrap; padding: 5px; }
 #messages { flex: 1; overflow: auto; min-height: 0; }
 #conversation { width: min(720px,calc(100% - 56px)); margin: 0 auto; padding: 23px 0; font-size: 1.045rem; line-height: 1.58; }
 .question,.answer,.step { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -286,3 +286,9 @@ body.dock footer { font-size: 11px; }
 .worker-stop { color: var(--soft); }
 body.dock #parallel span, body.split #parallel span { display: none; }
 @media (max-width: 600px) { #parallel span { display: none; } }
+
+#mcp.enabled::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #88d3ac; }
+#files .skill-chip { color: var(--ink); border: 1px solid var(--edge); }
+body.dock #skills span, body.split #skills span { display: none; }
+@media (max-width: 800px) { #skills span { display: none; } }
+@media (max-width: 480px) { header button { padding: 4px; gap: 3px; } }

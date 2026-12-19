@@ -32,7 +32,7 @@
 		<symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
 		<symbol id="restore" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1 7M12 7v5l3 2"/></symbol>
 		<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
-		<symbol id="skills" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></symbol>
+		<symbol id="skillsIcon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></symbol>
 		<symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
 		<symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
 		<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -48,20 +48,20 @@
 		<symbol id="file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5"/></symbol>
 		<symbol id="model" viewBox="0 0 24 24"><path d="M12 12C7 4 2 7 2 12s5 8 10 0 10-5 10 0-5 8-10 0Z"/></symbol>
 		<symbol id="local" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M9 21h6m-3-4v4"/></symbol>
-		<symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+		<symbol id="settingsIcon" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
 	</svg>
 	<aside id="sidebar">
 		<nav>
 			<button data-action="new"><svg><use href="#new"/></svg>[[New thread]]</button>
 			<button id="find"><svg><use href="#search"/></svg>[[Search threads]]</button>
-			<button id="skillsButton"><svg><use href="#skills"/></svg>[[Skills]]</button>
+			<button id="skillsButton"><svg><use href="#skillsIcon"/></svg>[[Shortcuts]]</button>
 		</nav>
 		<input id="filter" placeholder="[[Filter threads…]]" aria-label="[[Filter threads]]" hidden>
 		<div id="heading"><span id="section">[[Threads]]</span><button data-action="openFolder" title="[[Open Folder]]" aria-label="[[Open Folder]]"><svg><use href="#plus"/></svg></button></div>
 		<div id="threads"></div>
 		<button id="open" data-action="openFolder"><svg><use href="#folder"/></svg>[[Open Folder]]</button>
 		<div class="spacer"></div>
-		<button id="settings" data-action="configure"><svg><use href="#settings"/></svg>[[Model Settings]]</button>
+		<button id="settings" data-action="configure"><svg><use href="#settingsIcon"/></svg>[[Model Settings]]</button>
 	</aside>
 	<main>
 		<header>
@@ -70,6 +70,7 @@
 			<button class="only-dock" data-action="new" title="[[New Thread]]"><svg><use href="#plus"/></svg></button>
 			<button class="only-dock" data-action="agent" title="[[Open Agent]]"><svg><use href="#model"/></svg>[[Agent]]</button>
 			<button id="nextEdit" data-action="nextEdit" title="[[Review Next Pending Edit]]" hidden>[[Next edit]]</button>
+			<button id="skills" data-action="skills" title="[[Skills and Plugins]]" aria-label="[[Skills and Plugins]]"><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span>[[Skills]]</span></button>
 			<button id="mcp" title="[[MCP Tools]]" aria-label="[[MCP Tools]]">MCP</button>
 			<button id="parallel" aria-controls="assign" aria-expanded="false" title="[[Parallel Agents]]"><svg><use href="#parallelIcon"/></svg><span>[[Parallel]]</span></button>
 			<button id="previewToggle" title="[[Toggle Preview]]" aria-label="[[Toggle Preview]]"><svg><use href="#panel"/></svg></button>
@@ -105,7 +106,7 @@
 				</div>
 			</section>
 			<button id="returnResult" hidden>[[Attach Result to Parent Thread]]</button>
-			<div id="skills" hidden>
+			<div id="shortcuts" hidden>
 				<button data-task="/search ">[[Search by Meaning]]</button>
 				<button data-task="/embed " title="[[Send up to 512 code excerpts to local Ollama for semantic search]]">[[Search with Ollama Embeddings]]</button>
 				<button data-task="Explore project">[[Explore project]]</button>

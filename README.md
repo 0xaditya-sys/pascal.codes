@@ -14,7 +14,17 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 
 In a trusted local folder, open **Agent → MCP**. Choose **Add MCP Server** to configure a server or **Manage MCP Servers** to start one you trust. Reopen **MCP** to see tools on connected servers. Select a tool and enter its JSON arguments. Use `{}` for a tool with no inputs.
 
-Check the server, tool and arguments before choosing **Run Tool**. Tools run with the server’s permissions and can affect external systems. Cancel requests with the stop button. Cancellation cannot reverse earlier effects. Review up to 4,000 characters of text, then choose **Attach Result** to add that text to the composer. Remove the chip to discard it. Sending the next prompt may share it with your selected model within the context budget. Binary blocks are skipped. Agents cannot initiate MCP calls on their own.
+Check the server, tool and arguments before choosing **Run Tool**. Tools run with the server’s permissions and can affect external systems. Cancel requests with the stop button. Cancellation cannot reverse earlier effects. Review up to 4,000 characters of text, then choose **Attach Result** to add that text to the composer. Remove the chip to discard it. Sending the next prompt may share it with your selected model within the context budget. Binary blocks are skipped. Automatic selection is off by default.
+
+Choose **MCP → Enable Automatic Selection** to let the main Agent request tools during a conversation. The green dot indicates that the selected model may receive up to 20 connected tool names, descriptions and schemas (schemas up to 4,000 characters). The agent can select tools, propose JSON arguments and use approved results to choose its next step. Confirm **Run Tool**, then inspect the returned text before choosing **Share Result**. A declined request stops further MCP calls for that turn. Each turn has a limit of three calls. Switching models resets the setting. Automatic calls are unavailable in Ask, Plan, Debug, inline edits, delegated workers and repair reruns.
+
+### Skills and plugins
+
+Select a connected model, open **Skills**, then choose a built-in workflow or **Create Skill**. The chip applies to your next prompt or batch of workers. Remove the chip to clear it. Worker prompts get the skill instructions without the parent transcript or MCP permissions. Skill instructions guide model behavior. Use a read-only mode to enforce restrictions on edits.
+
+For an example, copy [quality.codenith.json](examples/quality.codenith.json) into the project and choose **Skills → Install Plugin from Project**. Review the plugin and reopen **Skills** to choose a workflow. **Manage Skills and Plugins** lets you disable, enable or uninstall a bundle. The app keeps a local snapshot for that project. Reinstall to pick up file changes.
+
+Plugins are data-only JSON files named `*.codenith.json`. A plugin has a name and 1–12 skills with distinct names and up to 4,000 characters of instructions each. The optional `tools` list restricts automatic selection to exact `server/tool` labels. An empty list disables automatic selection for the skill. Omitting the field leaves the available catalog unchanged. Check the source and arguments in each approval dialog, especially when server labels overlap.
 
 ### Parallel agents in 0.7.0 Preview 2
 

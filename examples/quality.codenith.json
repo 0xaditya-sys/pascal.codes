@@ -1,0 +1,15 @@
+{
+  "name": "Quality",
+  "skills": [
+    {
+      "name": "Trace a failure",
+      "instructions": "Follow the failing behavior from its entry point to the first incorrect assumption. Cite relevant files, describe a minimal reproduction and explain what evidence would disprove the diagnosis.",
+      "tools": []
+    },
+    {
+      "name": "Check compatibility",
+      "instructions": "Identify callers affected by the requested change. Compare their expectations with the current implementation and propose focused compatibility tests. Use the documentation tool if relevant and available.",
+      "tools": ["docs/search"]
+    }
+  ]
+}

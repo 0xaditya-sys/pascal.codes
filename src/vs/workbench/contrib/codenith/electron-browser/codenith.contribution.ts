@@ -26,7 +26,7 @@ import { ITextModelService } from '../../../../editor/common/services/resolverSe
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
-import { AgentMode, AgentProgress, AgentRequest, allowed, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
@@ -43,6 +43,7 @@ import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keyb
 import { IMarkerService, MarkerSeverity } from '../../../../platform/markers/common/markers.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
+import { loadLibrary, permittedTools, readPlugin, Skill, SkillPlugin } from '../../../../platform/codenith/common/skills.js';
 import { reviewTool, toolArguments } from '../../../../platform/codenith/common/toolContext.js';
 import { McpCommandIds } from '../../mcp/common/mcpCommandIds.js';
 import { IMcpServer, IMcpService, IMcpTool, McpConnectionState, McpServerCacheState } from '../../mcp/common/mcpTypes.js';
@@ -75,6 +76,11 @@ const historyKey = 'codenith.sessions.v3';
 const autoKey = 'codenith.inlineAutomatic';
 const modelKey = 'codenith.model';
 const local = (): Model => ({ provider: 'local', name: t("Local Tools") });
+interface LiveTool extends AgentTool {
+	host: IMcpServer;
+	tool: IMcpTool;
+	current: () => boolean;
+}
 interface Request {
 	researchOnly?: boolean;
 	assignments?: Assignment[];
@@ -139,6 +145,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly channel: IChannel;
 	private readonly surfaces = new Set<IWebviewElement>();
 	private readonly extra = new Map<string, ContextItem>();
+	private skill?: Skill;
+	private automaticTools = false;
 	private toolRequest?: CancellationTokenSource;
 	private readonly proposals = new WeakMap<Edit, EditReview>();
 	private readonly recovered = new WeakMap<Edit, 'checking' | 'changed' | 'unavailable' | 'ready'>();
@@ -213,6 +221,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 		}));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
+			this.automaticTools = false;
 			this.toolRequest?.cancel();
 			if (this.running && !this.roots.some(folder => folder.uri.fsPath === this.running?.root)) { this.controller?.cancel(); }
 			for (const [session, controller] of this.delegates) {
@@ -227,6 +236,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
 			if (!trusted) {
+				this.automaticTools = false;
+				this.skill = undefined;
 				this.toolRequest?.cancel();
 				for (const controller of this.delegates.values()) { controller.cancel(); }
 				this.closePreview();
@@ -400,6 +411,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private select(thread?: Session): void {
 		this.toolRequest?.cancel();
 		this.closePreview();
+		this.skill = undefined;
 		this.current = thread;
 		if (thread) { this.root = thread.root; }
 		this.files.clear();
@@ -465,7 +477,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			slots: 3 - this.delegates.size,
 			offline: this.model.provider === 'local',
-			toolRunning: !!this.toolRequest,
+			toolRunning: !!this.toolRequest, automaticTools: this.automaticTools, skill: this.skill?.name,
 			workers: [...this.delegates.keys()].filter(session => session.root === this.root).map(session => ({
 				id: session.id, title: session.title, step: session.turns[0].steps.at(-1)
 			})),
@@ -552,6 +564,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.checkWorkspace();
 		switch (request.type) {
 			case 'delegate': await this.delegate(request); return;
+			case 'skills': await this.pickSkill(); return;
+			case 'clearSkill': this.skill = undefined; this.publish(); return;
 			case 'mcp': await this.pickTool(); return;
 			case 'cancelTool': this.toolRequest?.cancel(); return;
 			case 'autoDelegate': await this.autoDelegate(request); return;
@@ -786,13 +800,132 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.storage.store(last, name, StorageScope.PROFILE, StorageTarget.MACHINE);
 		}
 		this.completion?.cancel();
+		this.automaticTools = false;
+		this.skill = undefined;
 		this.storage.store(modelKey, this.model, StorageScope.PROFILE, StorageTarget.MACHINE);
 		this.automatic = false;
 		this.storage.remove(autoKey, StorageScope.WORKSPACE);
 		this.publish();
 	}
 
-	/** Use only live tools from the workbench registry. No tool call originates in a model response. */
+	/** Workspace snapshots are reviewed before installation. File edits require a fresh install. */
+	private async pickSkill(): Promise<void> {
+		const root = this.root;
+		const thread = this.current;
+		const active = () => root === this.root && thread === this.current && this.trust.isWorkspaceTrusted() && !this.activeTask;
+		if (!active()) { return; }
+		const key = 'codenith.skills.v1.' + root;
+		const saved = this.storage.get(key, StorageScope.WORKSPACE, '[]');
+		const library = loadLibrary(saved);
+		const choices: { label: string; description?: string; skill?: Skill; action?: string }[] = [
+			{ label: t("Review Changes"), skill: { name: t("Review Changes"), instructions: 'Review the requested code for regressions. Give findings with file names and test recommendations. Do not propose edits.', tools: [] } },
+			{ label: t("Add Regression Tests"), skill: { name: t("Add Regression Tests"), instructions: 'Identify an uncovered behavior, follow existing test conventions and propose focused regression tests. Explain how to run them.' } }
+		];
+		for (const { plugin, enabled, custom } of library) {
+			if (!enabled) { continue; }
+			for (const skill of plugin.skills) {
+				choices.push({ label: skill.name, description: custom ? t("My Skills") : plugin.name, skill });
+			}
+		}
+		choices.push({ label: t("Create Skill"), action: 'new' }, { label: t("Install Plugin from Project"), action: 'install' });
+		if (library.length) { choices.push({ label: t("Manage Skills and Plugins"), action: 'manage' }); }
+		const choice = await this.quick.pick(choices, { title: t("Skills and Plugins"), matchOnDescription: true });
+		if (!choice || !active()) { return; }
+		if (choice.skill) {
+			if (this.model.provider === 'local') { this.warn(t("Select a connected model to use a skill.")); return; }
+			this.skill = choice.skill;
+			this.publish();
+			return;
+		}
+		if (choice.action === 'manage') {
+			const picked = await this.quick.pick(library.map(entry => ({ label: entry.plugin.name, description: entry.enabled ? t("Enabled") : t("Disabled"), entry })), { title: t("Manage Skills and Plugins") });
+			if (!picked || !active()) { return; }
+			const entry = picked.entry;
+			const change = await this.quick.pick([{ label: entry.enabled ? t("Disable") : t("Enable"), remove: false }, { label: t("Uninstall"), remove: true }], { title: entry.plugin.name });
+			if (!change || !active()) { return; }
+			if (change.remove) { library.splice(library.indexOf(entry), 1); }
+			else { entry.enabled = !entry.enabled; }
+			this.skill = undefined;
+		} else {
+			let plugin: SkillPlugin;
+			if (choice.action === 'new') {
+				const name = (await this.quick.input({ title: t("Skill Name"), prompt: t("Use up to 60 letters, numbers, spaces, dots, underscores or hyphens.") }))?.trim();
+				if (!name || !active()) { return; }
+				const instructions = (await this.quick.input({ title: t("Skill Instructions"), prompt: t("Describe the reusable workflow in up to 4,000 characters.") }))?.trim();
+				if (!instructions || !active()) { return; }
+				plugin = readPlugin(JSON.stringify({ name, skills: [{ name, instructions }] }));
+			} else {
+				const paths = await this.channel.call<string[]>('list', { root });
+				const files = paths.filter(path => path.endsWith('.codenith.json'));
+				if (!files.length) { this.warn(t("Add a .codenith.json plugin file to the project first.")); return; }
+				const file = await this.quick.pick(files.map(label => ({ label })), { title: t("Install Plugin from Project") });
+				if (!file || !active()) { return; }
+				const data = await this.channel.call<{ text: string | null }>('check', { root, path: file.label });
+				plugin = readPlugin(data.text ?? '');
+			}
+			const index = library.findIndex(entry => entry.plugin.name.toLowerCase() === plugin.name.toLowerCase());
+			if (index < 0 && library.length >= 32) { this.warn(t("Remove an entry before installing more skills or plugins.")); return; }
+			if (!active() || !(await this.dialogs.confirm({
+				message: index < 0 ? t("Install {0} for this project?", plugin.name) : t("Replace {0} for this project?", plugin.name),
+				detail: t("Review these instructions. Selecting a skill shares its instructions with the model. Tool calls still require approval.\n\n{0}", JSON.stringify(plugin, null, 2)),
+				primaryButton: t("Install")
+			})).confirmed) { return; }
+			const entry = { plugin, enabled: true, custom: choice.action === 'new' };
+			if (index < 0) { library.push(entry); } else { library[index] = entry; }
+			this.skill = undefined;
+		}
+		if (!active() || this.storage.get(key, StorageScope.WORKSPACE, '[]') !== saved) { return; }
+		this.storage.store(key, JSON.stringify(library), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		this.publish();
+		this.warn(t("Updated project skills. Open Skills to select a workflow."));
+	}
+
+	private liveTools(skill?: Skill): LiveTool[] {
+		const list: LiveTool[] = [];
+		for (const host of this.mcp.servers.get()) {
+			if (host.connectionState.get().state !== McpConnectionState.Kind.Running || host.cacheState.get() !== McpServerCacheState.Live) { continue; }
+			const connection = host.connection.get();
+			for (const tool of host.tools.get()) {
+				const schema = JSON.stringify(tool.definition.inputSchema);
+				if (schema.length > 4000) { continue; }
+				const current = () => !!connection && host.connection.get() === connection && this.mcp.servers.get().includes(host) &&
+					host.connectionState.get().state === McpConnectionState.Kind.Running && host.cacheState.get() === McpServerCacheState.Live && host.tools.get().includes(tool);
+				list.push({ host, tool, current, server: host.definition.label, name: tool.definition.name, description: (tool.definition.description ?? '').slice(0, 400), schema });
+			}
+		}
+		return permittedTools(list, skill);
+	}
+
+	private async answerTool(call: ToolCall, entry: LiveTool | undefined, session: Session, source: CancellationTokenSource): Promise<void> {
+		let text: string | undefined;
+		try {
+			if (!entry) { return; }
+			const current = () => entry.current() && this.trust.isWorkspaceTrusted() && this.running === session &&
+				this.current === session && this.root === session.root && this.mode === 'agent' && this.automaticTools;
+			const { host, tool } = entry;
+			const name = t("MCP · {0} · {1}", entry.server, entry.name);
+			const output = await reviewTool(call.input, {
+				name, current,
+				confirmCall: async args => (await this.dialogs.confirm({
+					message: t("Allow the agent to run {0}?", name),
+					detail: t("Source: {0}\nServer: {1}\nTool: {2}\nArguments: {3}\n\nThis sends the arguments to the server. The tool may change files or external services.", host.collection.label, entry.server, entry.name, args),
+					primaryButton: t("Run Tool")
+				})).confirmed,
+				invoke: (args, token) => tool.call(args, undefined, token),
+				confirmAttachment: async result => (await this.dialogs.confirm({
+					message: t("Share this result with {0} and continue?", this.model.name),
+					detail: result, primaryButton: t("Share Result")
+				})).confirmed
+			}, source.token);
+			if (current()) { text = output?.text; }
+		} catch {
+			if (!source.token.isCancellationRequested) { this.warn(t("MCP request failed. No result was shared.")); }
+		} finally {
+			await this.channel.call('toolReply', { replyId: call.id, text }).catch(() => source.cancel());
+		}
+	}
+
+	/** Manual MCP calls use a separate review and attach results to the composer. */
 	private async pickTool(): Promise<void> {
 		const root = this.root;
 		const thread = this.current;
@@ -805,19 +938,33 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		try {
 			const live = (server: IMcpServer) => server.connectionState.get().state === McpConnectionState.Kind.Running &&
 				server.cacheState.get() === McpServerCacheState.Live;
-			const choices: { label: string; description?: string; server?: IMcpServer; tool?: IMcpTool; command?: McpCommandIds }[] = [];
+			const choices: { label: string; description?: string; server?: IMcpServer; tool?: IMcpTool; command?: McpCommandIds; toggle?: boolean }[] = [];
 			for (const server of this.mcp.servers.get()) {
 				if (!live(server)) { continue; }
 				for (const tool of server.tools.get()) {
 					choices.push({ label: tool.definition.name, description: server.definition.label, server, tool });
 				}
 			}
+			choices.push({ label: this.automaticTools ? t("Disable Automatic Selection") : t("Enable Automatic Selection"), toggle: true });
 			choices.push({ label: t("Manage MCP Servers"), command: McpCommandIds.ListServer },
 				{ label: t("Add MCP Server"), command: McpCommandIds.AddConfiguration });
 			const choice = await this.quick.pick(choices, {
-				title: t("MCP Tools"), placeHolder: choices.length > 2 ? t("Choose a tool from a running server") : t("Start a server to see its tools here")
+				title: t("MCP Tools"), placeHolder: choices.length > 3 ? t("Choose a tool from a running server") : t("Start a server to see its tools here")
 			}, source.token);
 			if (!choice || source.token.isCancellationRequested || !available()) { return; }
+			if (choice.toggle) {
+				if (this.automaticTools) { this.automaticTools = false; }
+				else if (model.provider === 'local') { this.warn(t("Select a connected model to use automatic tool selection.")); }
+				else {
+					const confirm = await this.dialogs.confirm({
+						message: t("Enable automatic MCP selection for this window?"),
+						detail: t("Agent prompts may share up to 20 live tool names, descriptions and schemas with {0}. Each call and each result still require approval. Skills can restrict the tool list.", model.name),
+						primaryButton: t("Enable")
+					});
+					if (confirm.confirmed && available() && !source.token.isCancellationRequested) { this.automaticTools = true; }
+				}
+				return;
+			}
 			if (choice.command) { await this.commands.executeCommand(choice.command); return; }
 			const { server, tool } = choice;
 			if (!server || !tool) { return; }
@@ -863,13 +1010,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const root = this.root;
 		const model = this.model;
 		const attachments = [...this.files];
+		const skill = this.skill;
 		const available = () => this.trust.isWorkspaceTrusted() && this.mode === 'agent' && !this.activeTask && !this.delegates.size &&
-			!this.applying && parent === this.current && root === this.root && model === this.model;
+			!this.applying && parent === this.current && root === this.root && model === this.model && skill === this.skill;
 		if (!goal || goal.length > 4000 || request.id !== parent?.id || !available()) { return; }
 		const permission = researchOnly ? t("Research only") : t("Research and proposed edits");
 		const decision = await this.dialogs.confirm({
 			message: t("Plan and start up to three agents?"),
-			detail: t("{0}\n\nFolder: {1}\nModel: {2}\nFiles: {3}\nAccess: {4}\n\nThe planner gets your goal and attached file names. Workers can read eligible saved Git files. Planning and worker requests may incur separate charges. Review changes before applying them.", goal, root, model.name, attachments.join(', ') || '0', permission),
+			detail: t("{0}\n\nFolder: {1}\nModel: {2}\nFiles: {3}\nAccess: {4}\n\nThe planner gets your goal and attached file names. Workers can read eligible saved Git files. Planning and worker requests may incur separate charges. Review changes before applying them.", goal, root, model.name, attachments.join(', ') || '0', permission) + (skill ? '\n' + t("Worker skill · {0}", skill.name) : ''),
 			primaryButton: t("Auto Delegate")
 		});
 		if (!decision.confirmed || !available()) { return; }
@@ -877,6 +1025,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		if (!available()) { return; }
 		const origin = parent ?? { id: generateUuid(), title: goal.split('\n')[0].slice(0, 72), root, turns: [], when: Date.now() };
 		const report: Turn = { prompt: goal, mode: 'agent', answer: '', steps: [t("Planning independent tasks…")], edits: [] };
+		this.skill = undefined;
 		const controller = this.begin(origin, report);
 		try {
 			const assignments = await this.channel.call<Assignment[]>('planAssignments', {
@@ -884,7 +1033,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}, controller.token);
 			if (controller.token.isCancellationRequested || !this.trust.isWorkspaceTrusted()) { return; }
 			report.steps.push(t("Started {0} agents", assignments.length));
-			const sessions = await this.startWorkers(origin, assignments, credentials, attachments, controller);
+			const sessions = await this.startWorkers(origin, assignments, credentials, attachments, skill, controller);
 			report.answer = sessions.map(session => {
 				const turn = session.turns[0];
 				const files = turn.edits.map(edit => edit.path).join(', ');
@@ -901,6 +1050,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	/** Dispatch independent requests. No parent transcript, permissions or model-generated commands are inherited. */
 	private async delegate(request: Request): Promise<void> {
 		const assignments = request.assignments;
+		const skill = this.skill;
 		const root = this.root;
 		const parent = this.current;
 		const model = this.model;
@@ -908,11 +1058,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		if (request.id !== parent?.id || !Array.isArray(assignments) || !assignments.length || assignments.length > 3 ||
 			assignments.some(item => !item || typeof item.prompt !== 'string' || !item.prompt.trim() || item.prompt.length > 4000 || typeof item.readOnly !== 'boolean')) { return; }
 		const available = () => this.trust.isWorkspaceTrusted() && this.mode === 'agent' && !this.activeTask && !this.applying &&
-			parent === this.current && root === this.root && model === this.model && this.delegates.size + assignments.length <= 3;
+			parent === this.current && root === this.root && model === this.model && skill === this.skill && this.delegates.size + assignments.length <= 3;
 		if (!available()) { this.warn(t("Finish an active task or switch to Agent first.")); return; }
 		const decision = await this.dialogs.confirm({
 			message: t("Start {0} delegated tasks?", assignments.length),
-			detail: t("Folder: {0}\nModel: {1}\nFiles: {2}\n\nEach agent reads its own temporary copy of eligible saved Git files. The parent chat and other context stay out of these requests. Each task may incur separate model charges.", root, model.name, attachments.join(', ') || '0'),
+			detail: t("Folder: {0}\nModel: {1}\nFiles: {2}\n\nEach agent reads its own temporary copy of eligible saved Git files. The parent chat and other context stay out of these requests. Each task may incur separate model charges.", root, model.name, attachments.join(', ') || '0') + (this.skill ? '\n' + t("Worker skill · {0}", this.skill.name) : ''),
 			primaryButton: t("Start Agents")
 		});
 		if (!decision.confirmed || !available()) { return; }
@@ -923,10 +1073,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.current = origin;
 			this.threads.unshift(origin);
 		}
-		await this.startWorkers(origin, assignments, credentials, attachments);
+		this.skill = undefined;
+		await this.startWorkers(origin, assignments, credentials, attachments, skill);
 	}
 
-	private async startWorkers(origin: Session, assignments: Assignment[], credentials: Model, attachments: string[], batch?: CancellationTokenSource): Promise<Session[]> {
+	private async startWorkers(origin: Session, assignments: Assignment[], credentials: Model, attachments: string[], skill?: Skill, batch?: CancellationTokenSource): Promise<Session[]> {
 		const sessions = assignments.map(({ prompt, readOnly }) => {
 			const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode: readOnly ? 'ask' : 'agent' };
 			const role = readOnly ? t("Research") : t("Implement");
@@ -941,11 +1092,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.saveHistory();
 		this.publish();
 		this.surfaces.forEach(surface => void surface.postMessage({ type: 'delegated' }));
-		await Promise.all(sessions.map(session => this.runDelegate(session, credentials, attachments)));
+		await Promise.all(sessions.map(session => this.runDelegate(session, credentials, attachments, skill)));
 		return sessions;
 	}
 
-	private async runDelegate(session: Session, model: Model, attachments: string[]): Promise<void> {
+	private async runDelegate(session: Session, model: Model, attachments: string[], skill?: Skill): Promise<void> {
 		const controller = this.delegates.get(session)!;
 		const turn = session.turns[0];
 		const requestId = session.id;
@@ -959,7 +1110,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		});
 		try {
 			const payload: AgentRequest = {
-				requestId, root: session.root, prompt: turn.prompt, attachments, history: [], selection: '',
+				requestId, skill, root: session.root, prompt: turn.prompt, attachments, history: [], selection: '',
 				plan: false, ask: turn.mode === 'ask', model
 			};
 			const result = await this.channel.call<Turn>('delegate', payload, controller.token);
@@ -995,6 +1146,10 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const snapshot = this.selection;
 		const selection = snapshot?.text ?? '';
 		const attachments = snapshot ? [snapshot.path, ...[...this.files].filter(path => path !== snapshot.path)] : [...this.files];
+		const skill = editOffset === undefined && !check ? this.skill : undefined;
+		if (skill) { this.skill = undefined; }
+		const catalog = this.automaticTools && mode === 'agent' && this.model.provider !== 'local' && !check && editOffset === undefined ? this.liveTools(skill) : [];
+		const tools = catalog.length ? catalog.map(({ server, name, description, schema }) => ({ server, name, description, schema })) : undefined;
 		const context = [...this.extra.values()];
 		const problems = context.find(item => item.kind === 'problems');
 		const folder = this.roots.find(folder => folder.uri.fsPath === session.root);
@@ -1012,6 +1167,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const controller = this.begin(session, turn);
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
+			if (update.call) { void this.answerTool(update.call, catalog[update.call.index], session, controller); return; }
 			turn.draft = update.draft;
 			if (update.step) { turn.steps.push(update.step); }
 			if (update.draft !== undefined) {
@@ -1023,7 +1179,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (snapshot && (snapshot.document.isDisposed() || snapshot.document.getVersionId() !== snapshot.version)) {
 				throw Error(t("The selected code changed. Select it again before sending."));
 			}
-			const payload: AgentRequest = { context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
+			const payload: AgentRequest = { tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
 			if (!controller.token.isCancellationRequested) { Object.assign(turn, result); }
 			else { turn.answer = t("Stopped. No edits applied."); }

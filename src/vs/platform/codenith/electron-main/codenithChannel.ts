@@ -3,12 +3,13 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { randomUUID } from 'node:crypto';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../base/common/event.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { t } from '../common/labels.js';
-import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, Turn } from '../common/codenith.js';
+import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, ToolReply, Turn } from '../common/codenith.js';
 import { planAssignments } from './delegation.js';
 import { inAgentWorktree } from './agentWorktree.js';
 import { namedImport } from './workspaceFiles.js';
@@ -26,11 +27,13 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 	constructor(private readonly createBrowser?: () => PreviewBrowser) { super(); }
 
 	override dispose(): void {
+		for (const pending of this.pendingTools.values()) { pending.finish(); }
 		for (const browser of this.browsers.values()) { browser.dispose(); }
 		this.browsers.clear();
 		super.dispose();
 	}
 
+	private readonly pendingTools = new Map<string, { owner: string; finish: (text?: string) => void }>();
 	private readonly delegates = new Map<string, number>();
 	private readonly steering = new Map<string, (context: string, note: string) => boolean>();
 	private readonly index = new SemanticIndex();
@@ -41,13 +44,19 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
 		try {
 			if (token.isCancellationRequested) { controller.abort(); }
 			signal.throwIfAborted();
+			if ('replyId' in data) {
+				const pending = this.pendingTools.get(data.replyId);
+				if (command !== 'toolReply' || !pending || pending.owner !== _ctx) { return false as T; }
+				pending.finish(typeof data.text === 'string' ? data.text.slice(0, 4000) : undefined);
+				return true as T;
+			}
 			if (command === 'preview' && 'preview' in data && this.createBrowser) {
 				if (data.preview.action === 'close') {
 					this.browsers.get(_ctx)?.dispose();
@@ -113,7 +122,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 						const complete = model.provider === 'local' ? undefined : connect(model, signal, t, draft => {
 							this.progress.fire({ requestId, step: '', draft });
 						});
-						await runTask({ root, turn, history: [], attachments, selection: '', plan: false, ask: data.ask === true, signal, progress, complete, t });
+						await runTask({ root, turn, skill: data.skill, history: [], attachments, selection: '', plan: false, ask: data.ask === true, signal, progress, complete, t });
 						return turn;
 					}) as T;
 				} finally {
@@ -158,7 +167,20 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 						progress();
 					}
 				};
-				await runTask({ index: this.index, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
+				const requestTool = (index: number, input: string) => new Promise<string | undefined>(resolve => {
+					signal.throwIfAborted();
+					const id = randomUUID();
+					const cancel = () => finish();
+					const finish = (text?: string) => {
+						signal.removeEventListener('abort', cancel);
+						this.pendingTools.delete(id);
+						resolve(text);
+					};
+					this.pendingTools.set(id, { owner: _ctx, finish });
+					signal.addEventListener('abort', cancel, { once: true });
+					this.progress.fire({ requestId, step: '', call: { id, index, input } });
+				});
+				await runTask({ index: this.index, tools: data.tools, skill: data.skill, requestTool, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
 				return turn as T;
 			}
 			throw new Error('Unknown Codenith request');

@@ -73,7 +73,12 @@ export interface Session {
 
 
 export const codenithChannel = 'codenith';
+export interface AgentTool { server: string; name: string; description: string; schema: string }
+export interface ToolCall { id: string; index: number; input: string }
+export interface ToolReply { replyId: string; text?: string }
 export interface AgentRequest {
+	tools?: AgentTool[];
+	skill?: { name: string; instructions: string };
 	context?: ContextItem[];
 	root: string;
 	requestId: string;
@@ -90,6 +95,7 @@ export interface AgentRequest {
 }
 
 export interface AgentProgress {
+	call?: ToolCall;
 	requestId: string;
 	step: string;
 	draft?: string;
