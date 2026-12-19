@@ -611,3 +611,77 @@ test('health rejects anonymous reads, detects missing schema and recovers interr
 	await env.DB.prepare('ALTER TABLE unavailable RENAME TO sync_points').bind().run();
 	assert.equal((await (await health()).json()).ready,true);
 });
+
+test('concurrent deliveries and later replay share one job, model call and usage entry', async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	providers(env);
+	env.CODENITH_DAILY_MODEL_LIMIT='1';
+	const space=await create();
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>{calls++;return answer();});
+	const input={action:'trigger',space,rev:1,source:'manual',event:'review:42',kind:'gemini',route:'openai/openai-test',task:'Review'};
+	assert.equal((await call(input)).status,400);
+	input.confirmModel=true;
+	const both=await Promise.all([call(input),call(input)]);
+	assert.deepEqual(both.map(row=>row.status).sort(),[200,202]);
+	assert.equal(both[0].id,both[1].id);
+	await Promise.all(pending);
+	const replay=await call(input);
+	assert.equal(replay.id,both[0].id);
+	assert.equal(replay.replay,true);
+	const current=await call();
+	assert.equal(calls,1);
+	assert.equal(current.jobs.length,1);
+	assert.equal(current.jobs[0].source,'manual');
+	assert.equal(current.jobs[0].status,'completed');
+	assert.equal(current.quota.used,1);
+	assert.equal(current.costs[0].attempts,1);
+	assert.equal((await call({...input,event:'another'})).status,429);
+});
+
+test('paused workspaces keep receipts, block new triggers and allow explicit direct runs',async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	const space=await create();
+	const task={action:'trigger',space,rev:1,kind:'audit',source:'webhook',event:'delivery-1'};
+	assert.equal((await call(task,'other')).status,404);
+	const first=await call(task);
+	assert.equal(first.status,202);
+	await Promise.all(pending);
+	const pause={action:'pauseTriggers',space,rev:1,paused:true};
+	assert.equal((await call(pause,'other')).status,404);
+	assert.equal((await call(pause)).paused,true);
+	assert.equal((await call()).space.paused,1);
+	assert.equal((await call(task)).id,first.id);
+	assert.equal((await call({...task,kind:'tidy'})).status,409);
+	const next={...task,event:'delivery-2'};
+	assert.equal((await call(next)).status,409);
+	assert.equal((await call({...task,action:'run'})).status,202);
+	assert.equal((await call({...pause,paused:false})).paused,false);
+	assert.equal((await call(next)).status,202);
+	await Promise.all(pending);
+	await env.DB.prepare('DELETE FROM jobs WHERE id=?').bind(first.id).run();
+	assert.equal((await call(task)).id,first.id);
+	assert.equal((await call({action:'accountExport',section:'deliveries'})).rows.length,2);
+	assert.equal((await call({action:'delete',space,rev:1})).status,200);
+	assert.equal((await call({action:'accountExport',section:'deliveries'})).rows.length,0);
+});
+
+test('automatic trigger templates stay offline and invalid events never reserve a job',async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	const base={action:'trigger',space,rev:1,source:'issue',kind:'audit',event:'case-7'};
+	for(const patch of [{event:''},{event:'bad id'},{event:'x'.repeat(129)},{source:'unknown'},
+		{kind:'gemini',task:'Send',confirmModel:true},{kind:'replace',from:'a',to:'b'}]){
+		assert.equal((await call({...base,...patch})).status,400);
+	}
+	assert.equal(pending.length,0);
+	for(const source of ['issue','schedule','ci','webhook']){
+		assert.equal((await call({...base,source,kind:'tidy'})).status,202);
+		await Promise.all(pending);
+	}
+	const data=await call();
+	assert.equal(data.jobs.length,4);
+	assert.ok(data.jobs.every(job=>job.status==='completed'));
+	assert.equal(data.quota.used,0);
+});

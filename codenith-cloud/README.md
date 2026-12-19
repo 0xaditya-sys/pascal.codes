@@ -12,6 +12,20 @@ Each account can have 20 synchronized threads. Each stores the latest 25 revisio
 
 The dashboard can create threads, save prompts and plans, download a checkpoint, show changed text, record or withdraw a decision on the current diff and restore old content as a fresh revision. Notifications are in-app while connected. Concurrent saves use an atomic revision check. A stale tab keeps its draft and offers a comparison. A changed proposal or restored web checkpoint clears its approval. Desktop import never runs a prompt, writes a file, inherits an approval to run tools or enables undo of a remote file write. It checks pending edits against both the local editor and disk. Recovering different conversation history opens a separate thread in Ask mode. Switch to Agent and review locally to apply.
 
+## Trigger inbox
+
+Apply migration 0017 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
+
+A trusted signed-in client may POST JSON to /api using the current workspace ID and revision. This example simulates an event. It does not register a public webhook.
+
+```json
+{"action":"trigger","space":"WORKSPACE_ID","rev":1,"kind":"audit","source":"webhook","event":"delivery-42"}
+```
+
+Use the same event ID when retrying a delivery. Use a different ID for each new task. Each owner, workspace and source has its own ID namespace. IDs must be 1–128 letters, digits, periods, hyphens, underscores or colons. Never include a secret. A new delivery returns HTTP 202. A duplicate for the same revision and task kind returns HTTP 200 and the original job ID, even if the result has aged out of the 50-job history. A stale revision or conflicting kind returns HTTP 409. Receipts expire after seven days and are cleaned up on the next eligible delivery. Deleting a workspace also deletes its receipts.
+
+Manual triggers can run audit and tidy or request a model review after confirmation. The schedule, issue, webhook and ci sources support only audit and tidy. These labels are supplied by the authenticated client. They do not establish who sent an external event. No external listener or timer runs in this build.
+
 ## Desktop threads
 
 Preview 5 development adds explicit import and download of codenith.thread.v1 conversations. The importer accepts six turns and a follow-up draft up to 16,000 characters, subject to the API request limit of 70,000 bytes. Keep at most 30 threads per account. Saves and deletions require the current revision. Downloads include text and unsaved edits to the draft. A downloaded thread carries no permission to run tools or apply edits.
@@ -90,7 +104,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0016 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0017 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

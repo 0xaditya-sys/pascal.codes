@@ -8,6 +8,10 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 0.9.0 Preview 2 in development
+
+The private Cloud workspace now records agent deliveries, shows the trigger source in Recent jobs and lets you pause triggers without interrupting active work. Replaying the same delivery within seven days returns the original job ID. See [trigger setup and limits](codenith-cloud/README.md#trigger-inbox). External event subscriptions and the timer service are still in development.
+
 ## 0.9.0 Preview 1
 
 [Install and configure the PR reviewer](build/codenith/REVIEW.md). Opening, reopening, updating or marking a pull request ready triggers static checks and Qwen2.5-Coder on the runner. Review the changed-line evidence, severity and proposed corrections in Actions. The reviewer operates on GitHub independently of the desktop app.

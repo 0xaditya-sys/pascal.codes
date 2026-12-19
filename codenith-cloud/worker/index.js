@@ -23,7 +23,7 @@ function validate(files) {
 function query(db, sql, ...values) {
 	return db.prepare(sql).bind(...values);
 }
-const ownSpace = (db, user, id) => query(db, 'SELECT id,name,files,rev,modified FROM spaces WHERE owner=? AND id=?', user, id).first();
+const ownSpace = (db, user, id) => query(db, 'SELECT id,name,files,rev,modified,paused FROM spaces WHERE owner=? AND id=?', user, id).first();
 // A route is a concrete provider and model. Only the names cross the trust boundary.
 const endpoints = {
 	openai: 'https://api.openai.com/v1/chat/completions',
@@ -134,7 +134,8 @@ async function linked(db, user, key) {
 // Export only account content. Keep session handles, credentials and internal owner IDs out of the archive.
 const sections = new Map([
 	['profiles', ['nickname', 1]],
-	['spaces', ['id,name,rev,modified,files', 8]],
+	['spaces', ['id,name,rev,modified,files,paused', 8]],
+	['deliveries', ['space,source,event,job,rev,kind,created', 100]],
 	['environments', ['id,repo,branch,machine,created', 30]],
 	['tasks', ['id,space,prompt,created,archived', 50]],
 	['threads', ['id,title,transcript,draft,rev,modified', 6]],
@@ -477,7 +478,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.8.0';
+const release = '0.9.0-preview.2';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
@@ -566,7 +567,7 @@ async function route(request, env, ctx) {
 		const jobs = [];
 		if (space) {
 			space.files = JSON.parse(space.files);
-			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent,route,approved,calls FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
+			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent,route,approved,calls,(SELECT source FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS source FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
 			for (const row of rows.results) {
 				if (['running','queued'].includes(row.status) && Date.now() - row.created > 45000) {
 					await query(db, "UPDATE jobs SET status='failed',report='Worker interrupted. Run again.' WHERE owner=? AND id=? AND status=?", user, row.id, row.status).run();
@@ -697,6 +698,12 @@ async function route(request, env, ctx) {
 		return json({ ok: true });
 	}
 	requireValue(rev === current.rev, 'This workspace changed. Copy any unsaved work and reload.', 409);
+	if (action === 'pauseTriggers') {
+		requireValue(typeof input.paused === 'boolean', 'Choose pause or resume.');
+		const result = await query(db, 'UPDATE spaces SET paused=? WHERE owner=? AND id=? AND rev=?', Number(input.paused), user, space, rev).run();
+		requireValue(result.meta.changes, 'Workspace changed.', 409);
+		return json({ paused:input.paused });
+	}
 	if (action === 'delete') {
 		const result = await query(db, 'DELETE FROM spaces WHERE owner=? AND id=? AND rev=?', user, space, rev).run();
 		requireValue(result.meta.changes, 'Workspace changed.', 409);
@@ -723,7 +730,25 @@ async function route(request, env, ctx) {
 		}
 	}
 	const kind = parent?.kind ?? input.kind;
-	requireValue((action === 'run' || parent) && checks.includes(kind), 'Unknown task.');
+	const trigger = action === 'trigger';
+	const { source, event } = input;
+	requireValue((action === 'run' || parent || trigger) && checks.includes(kind), 'Unknown task.');
+	const receipt = async () => {
+		const row = await query(db, 'SELECT job,rev,kind FROM deliveries WHERE owner=? AND space=? AND source=? AND event=? AND created>?',
+			user,space,source,event,Date.now()-7*86400000).first();
+		if (!row) { return; }
+		requireValue(row.rev === rev && row.kind === kind, 'Delivery ID already used for another task.', 409);
+		return json({ id:row.job, replay:true });
+	};
+	if (trigger) {
+		requireValue(['manual','schedule','issue','webhook','ci'].includes(source) &&
+			typeof event === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(event), 'Choose a trigger and a stable delivery ID.');
+		const prior = await receipt();
+		if (prior) { return prior; }
+		requireValue(!current.paused, 'Triggers are paused for this workspace.', 409);
+		requireValue(kind === 'audit' || kind === 'tidy' || (source === 'manual' && kind === 'gemini' && input.confirmModel === true),
+			'Only a confirmed manual trigger can use a model. Other triggers support audit and tidy.');
+	}
 	let task = parent?.task ?? '';
 	if (!parent && kind === 'replace') {
 		requireValue(typeof input.from === 'string' && input.from && input.from.length <= 200 && typeof input.to === 'string' && input.to.length <= 500, 'Choose text to find and replace.');
@@ -739,14 +764,39 @@ async function route(request, env, ctx) {
 	const route = routes.length > 1 ? 'auto' : routes[0] ?? null;
 	if(kind==='gemini'){
 		const quota=await usageToday(db,user,env);
+		if (trigger && quota && quota.limit !== null && quota.used >= quota.limit) {
+			const prior = await receipt();
+			if (prior) { return prior; }
+		}
 		requireValue(quota && (quota.limit===null || quota.used<quota.limit),'Daily model request limit reached. Resets at 00:00 UTC.',429);
 	}
 	const created = Date.now();
-	const inserted = await query(db, `INSERT OR IGNORE INTO jobs (id,owner,space,rev,kind,task,status,created,retry_parent,attempt,route,approved)
+	const enqueue = `INSERT OR IGNORE INTO jobs (id,owner,space,rev,kind,task,status,created,retry_parent,attempt,route,approved)
 		SELECT ?,?,?,?,?,?,'queued',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=?)
 		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>? AND status IN ('running','queued'))<3
-		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>?)<20`,
-	id,user,space,rev,kind,task,created,parent?.id ?? null,(parent?.attempt ?? 0)+1,route,JSON.stringify(routes),space,user,rev,user,created-45000,user,created-60000).run();
+		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>?)<20`;
+	const args = [id,user,space,rev,kind,task,created,parent?.id ?? null,(parent?.attempt ?? 0)+1,route,JSON.stringify(routes),space,user,rev,user,created-45000,user,created-60000];
+	let inserted;
+	if (trigger) {
+		// Commit the receipt with the job. Keep it even after the 50-job history rolls over.
+		const batch = await rawDB.batch([
+			guardEpoch(rawDB,user,epoch),
+			query(rawDB, 'DELETE FROM deliveries WHERE owner=? AND created<=?',user,created-7*86400000),
+			query(rawDB, enqueue + `
+				AND EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND paused=0)
+				AND NOT EXISTS(SELECT 1 FROM deliveries WHERE owner=? AND space=? AND source=? AND event=?)`,
+				...args,user,space,user,space,source,event),
+			query(rawDB, `INSERT INTO deliveries(owner,space,source,event,job,rev,kind,created)
+				SELECT owner,space,?,?,id,rev,kind,created FROM jobs WHERE id=? AND owner=?`,source,event,id,user)
+		]);
+		inserted = batch[2];
+		if (!inserted.meta.changes) {
+			const prior = await receipt();
+			if (prior) { return prior; }
+		}
+	} else {
+		inserted = await query(db,enqueue,...args).run();
+	}
 	requireValue(inserted.meta.changes, 'Workspace changed, retry already submitted or job limit reached. Refresh the job list.', 409);
 	ctx.waitUntil(execute(db,user,{ id,kind,task,routes,calls:[],day:utcDay() },files,env).then(() =>
 		query(db, 'DELETE FROM jobs WHERE owner=? AND space=? AND id NOT IN (SELECT id FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 50)', user,space,user,space).run()));
@@ -968,6 +1018,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <label for="kind">Task</label>
    <select id="kind"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option><option value="replace">Replace text across files</option></select>
    <div id="params"></div><p id="hint"></p><button id="run" class="primary">Run on saved files</button>
+   <div class="row"><button id="pauseTriggers" class="ghost">Pause triggers</button><small id="triggerStatus"></small></div>
    <div class="row"><h2>Recent jobs</h2><button id="refresh" class="ghost">Refresh</button></div>
    <div id="results"></div>
    <p><a style="color:inherit" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-cloud-agent.yml">Review public code on GitHub ↗</a></p>
@@ -1073,6 +1124,7 @@ async function request(body, id) {
 function flags() {
  $('save').disabled = busy || !dirty;
  $('run').disabled = busy || dirty;
+ $('pauseTriggers').disabled = busy || !state?.space;
  $('code').readOnly = busy;
  $('rev').textContent = state?.space ? 'Rev ' + state.space.rev + (dirty ? ' · unsaved' : '') : '';
  $('meta').textContent = state?.space ? Object.keys(state.space.files).length + (Object.keys(state.space.files).length === 1 ? ' file · ' : ' files · ') + new Blob([JSON.stringify(state.space.files)]).size + ' / 49152 bytes' : '';
@@ -1561,9 +1613,9 @@ function post(action, data = {}) {
   const s = state?.space;
   const result = await request({action,space:s?.id,rev:s?.rev,...data});
   const id = action === 'create' ? result.id : action === 'delete' ? undefined : s.id;
-  if (action === 'run' || action === 'retry' || action === 'cancel') {
+  if (action === 'trigger' || action === 'run' || action === 'retry' || action === 'cancel') {
    const data = await request(null,id);
-   state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
+   state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
    message(action !== 'cancel' ? 'Job submitted. You can close this tab and return later.' : 'Job cancelled. Any result will be discarded.');
   } else {
    update(await request(null,id),active,action==='delete');
@@ -1571,7 +1623,18 @@ function post(action, data = {}) {
   }
  });
 }
+function triggerStatus() {
+ $('pauseTriggers').textContent=state.space?.paused?'Resume triggers':'Pause triggers';
+ $('triggerStatus').textContent=state.space?.paused?'Paused · direct runs still available':'Triggers enabled';
+}
+$('pauseTriggers').onclick=()=>guard(async()=>{
+ const space=state.space;
+ const response=await request({action:'pauseTriggers',space:space.id,rev:space.rev,paused:!space.paused});
+ space.paused=response.paused;
+ triggerStatus();
+});
 function jobs() {
+ triggerStatus();
  const quota=state.quota;
  $('quota').hidden=!quota;
  if(quota){$('quota').textContent='Model requests today · '+quota.used+(quota.limit===null?'':' / '+quota.limit)+' · resets at 00:00 UTC';}
@@ -1587,6 +1650,7 @@ function jobs() {
   const card = el('div','','entry');
   const row = el('div','','row');
   row.append(el('strong',labels[job.kind]),el('span',job.status)); card.append(row,el('small','Rev ' + job.rev + ' · ' + new Date(job.created).toLocaleString()));
+  if(job.source){card.append(el('small','Trigger · '+job.source));}
   if(job.route){card.append(el('small',job.route==='auto'?'Auto':'Pinned · '+job.route));}
   for(const c of job.calls){
    card.append(el('small',c.id+' · '+c.status+(c.input===null?'':' · '+c.input+' in / '+c.output+' out')+' · '+(c.micros===null?'cost unknown':'~$'+(c.micros/1e6).toFixed(6))));
@@ -1616,7 +1680,7 @@ function refresh() {
  const id = state.space.id;
  request(null,id).then(data=>{
   if (state.space?.id !== id || data.space?.id !== id) { return; }
-  state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
+  state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
   if (data.space.rev !== state.space.rev) { message('Another session saved changes. Copy unsaved work before reopening the workspace.',true); }
  }).catch(e=>message(e.message,true));
 }
@@ -1902,7 +1966,9 @@ $('run').onclick=()=>{
  const route=$('route').value;
  const approved=route==='auto'?state.models:[route];
  if(kind==='gemini' && !confirm('Send the prompt and all saved workspace files to '+approved.join(', ')+'? Each attempt may incur charges.')) { return; }
- post('run',{kind,route,approved,from:values[0],to:values[1],task:values[0]});
+ const data={kind,route,approved,from:values[0],to:values[1],task:values[0]};
+ if(kind==='replace' || state.space.paused){post('run',data);}
+ else{post('trigger',{...data,source:'manual',event:crypto.randomUUID(),confirmModel:kind==='gemini'});}
 };
 $('menu').onclick=()=>matchMedia('(max-width:690px)').matches?$('rail').classList.toggle('show'):document.body.classList.toggle('compact');
 $('rail').onclick=event=>{ if(event.target.tagName!=='BUTTON') { $('rail').classList.remove('show'); } };
