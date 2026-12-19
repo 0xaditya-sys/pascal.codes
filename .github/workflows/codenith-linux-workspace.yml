@@ -1,0 +1,39 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License. See License.txt in the project root for license information.
+name: Codenith Linux workspace
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        type: choice
+        description: Check inside the isolated workspace
+        options: [syntax, test]
+        default: test
+        required: true
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/codenith-linux-workspace.yml
+      - scripts/codenith-cloud-check.sh
+      - 'codenith-cloud/**'
+permissions:
+  contents: read
+jobs:
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the Linux environment
+        run: docker pull node:24-bookworm-slim
+      - name: Run the selected check on the committed snapshot
+        env:
+          TASK: ${{ inputs.check || 'test' }}
+        run: |
+          set -euo pipefail
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
+          trap 'echo "::$marker::"' EXIT
+          bash scripts/codenith-cloud-check.sh "$TASK"
