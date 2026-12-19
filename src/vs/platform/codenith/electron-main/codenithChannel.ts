@@ -8,7 +8,8 @@ import { Emitter, Event } from '../../../base/common/event.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { t } from '../common/labels.js';
-import { AgentProgress, AgentRequest, Edit, InlineRequest, Turn } from '../common/codenith.js';
+import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, Turn } from '../common/codenith.js';
+import { planAssignments } from './delegation.js';
 import { inAgentWorktree } from './agentWorktree.js';
 import { namedImport } from './workspaceFiles.js';
 import { SemanticIndex } from './semanticIndex.js';
@@ -40,7 +41,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
@@ -89,6 +90,12 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				if (replace === '' && !statement) { return insert as T; }
 				if (typeof replace !== 'string' || replace.length > 1200 || !data.after.startsWith(replace) || insert === replace) { return '' as T; }
 				return (statement ? { insert, replace, statement, importName } : { insert, replace }) as T;
+			}
+			if (command === 'planAssignments' && 'goal' in data) {
+				const complete = data.model.provider === 'local' ? undefined : connect(data.model, signal, t);
+				const tasks = await planAssignments(data.goal, data.files, data.researchOnly, complete);
+				signal.throwIfAborted();
+				return tasks as T;
 			}
 			if (command === 'delegate' && 'requestId' in data) {
 				const count = this.delegates.get(_ctx) ?? 0;

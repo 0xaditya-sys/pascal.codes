@@ -26,7 +26,7 @@ import { ITextModelService } from '../../../../editor/common/services/resolverSe
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
-import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { AgentMode, AgentProgress, AgentRequest, allowed, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
@@ -72,8 +72,8 @@ const historyKey = 'codenith.sessions.v3';
 const autoKey = 'codenith.inlineAutomatic';
 const modelKey = 'codenith.model';
 const local = (): Model => ({ provider: 'local', name: t("Local Tools") });
-interface Assignment { prompt: string; readOnly: boolean }
 interface Request {
+	researchOnly?: boolean;
 	assignments?: Assignment[];
 	preview?: PreviewAction;
 	type: string;
@@ -208,6 +208,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 		}));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
+			if (this.running && !this.roots.some(folder => folder.uri.fsPath === this.running?.root)) { this.controller?.cancel(); }
 			for (const [session, controller] of this.delegates) {
 				if (!this.roots.some(folder => folder.uri.fsPath === session.root)) { controller.cancel(); }
 			}
@@ -454,6 +455,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			slots: 3 - this.delegates.size,
+			offline: this.model.provider === 'local',
 			workers: [...this.delegates.keys()].filter(session => session.root === this.root).map(session => ({
 				id: session.id, title: session.title, step: session.turns[0].steps.at(-1)
 			})),
@@ -539,6 +541,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.checkWorkspace();
 		switch (request.type) {
 			case 'delegate': await this.delegate(request); return;
+			case 'autoDelegate': await this.autoDelegate(request); return;
 			case 'returnResult': {
 				const child = this.current;
 				if (!child?.parentId || child.id !== request.id || this.delegates.has(child)) { return; }
@@ -776,6 +779,49 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.publish();
 	}
 
+	/** One approved batch owns the foreground request until all workers have reported back. */
+	private async autoDelegate(request: Request): Promise<void> {
+		const goal = request.prompt?.trim();
+		const researchOnly = request.researchOnly === true;
+		const parent = this.current;
+		const root = this.root;
+		const model = this.model;
+		const attachments = [...this.files];
+		const available = () => this.trust.isWorkspaceTrusted() && this.mode === 'agent' && !this.activeTask && !this.delegates.size &&
+			!this.applying && parent === this.current && root === this.root && model === this.model;
+		if (!goal || goal.length > 4000 || request.id !== parent?.id || !available()) { return; }
+		const permission = researchOnly ? t("Research only") : t("Research and proposed edits");
+		const decision = await this.dialogs.confirm({
+			message: t("Plan and start up to three agents?"),
+			detail: t("{0}\n\nFolder: {1}\nModel: {2}\nFiles: {3}\nAccess: {4}\n\nThe planner gets your goal and attached file names. Workers can read eligible saved Git files. Planning and worker requests may incur separate charges. Review changes before applying them.", goal, root, model.name, attachments.join(', ') || '0', permission),
+			primaryButton: t("Auto Delegate")
+		});
+		if (!decision.confirmed || !available()) { return; }
+		const credentials = await this.credentials();
+		if (!available()) { return; }
+		const origin = parent ?? { id: generateUuid(), title: goal.split('\n')[0].slice(0, 72), root, turns: [], when: Date.now() };
+		const report: Turn = { prompt: goal, mode: 'agent', answer: '', steps: [t("Planning independent tasks…")], edits: [] };
+		const controller = this.begin(origin, report);
+		try {
+			const assignments = await this.channel.call<Assignment[]>('planAssignments', {
+				root, goal, researchOnly, files: attachments, model: credentials
+			}, controller.token);
+			if (controller.token.isCancellationRequested || !this.trust.isWorkspaceTrusted()) { return; }
+			report.steps.push(t("Started {0} agents", assignments.length));
+			const sessions = await this.startWorkers(origin, assignments, credentials, attachments, controller);
+			report.answer = sessions.map(session => {
+				const turn = session.turns[0];
+				const files = turn.edits.map(edit => edit.path).join(', ');
+				return [session.title, turn.answer.slice(0, 2000), files && t("Proposed files · {0}", files)].filter(Boolean).join('\n');
+			}).join('\n\n');
+		} catch (error) {
+			report.answer = t("Request failed. {0}", error.message);
+		} finally {
+			if (controller.token.isCancellationRequested) { report.answer = t("Batch stopped. Completed tasks remain in their threads."); }
+			this.finish(controller);
+		}
+	}
+
 	/** Dispatch independent requests. No parent transcript, permissions or model-generated commands are inherited. */
 	private async delegate(request: Request): Promise<void> {
 		const assignments = request.assignments;
@@ -801,14 +847,18 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.current = origin;
 			this.threads.unshift(origin);
 		}
+		await this.startWorkers(origin, assignments, credentials, attachments);
+	}
+
+	private async startWorkers(origin: Session, assignments: Assignment[], credentials: Model, attachments: string[], batch?: CancellationTokenSource): Promise<Session[]> {
 		const sessions = assignments.map(({ prompt, readOnly }) => {
 			const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode: readOnly ? 'ask' : 'agent' };
 			const role = readOnly ? t("Research") : t("Implement");
 			const session: Session = {
-				id: generateUuid(), parentId: origin.id, root, turns: [turn], when: Date.now(),
+				id: generateUuid(), parentId: origin.id, root: origin.root, turns: [turn], when: Date.now(),
 				title: t("{0} · {1}", role, prompt.trim().split('\n')[0].slice(0, 60))
 			};
-			this.delegates.set(session, new CancellationTokenSource());
+			this.delegates.set(session, new CancellationTokenSource(batch?.token));
 			return session;
 		});
 		this.threads.unshift(...sessions);
@@ -816,6 +866,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.publish();
 		this.surfaces.forEach(surface => void surface.postMessage({ type: 'delegated' }));
 		await Promise.all(sessions.map(session => this.runDelegate(session, credentials, attachments)));
+		return sessions;
 	}
 
 	private async runDelegate(session: Session, model: Model, attachments: string[]): Promise<void> {

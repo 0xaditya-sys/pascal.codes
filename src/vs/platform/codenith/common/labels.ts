@@ -277,6 +277,21 @@ const labels = new Map<string, string>([
 	["Each task gets a temporary Git worktree. Attach tracked files with @. Research is read-only.", localize('codenith.268', "Each task gets a temporary Git worktree. Attach tracked files with @. Research is read-only.")],
 	["Add Task", localize('codenith.269', "Add Task")],
 	["Attach Result to Parent Thread", localize('codenith.270', "Attach Result to Parent Thread")],
+	["Could not create a valid plan. Try one to three distinct tasks or assign them manually.", localize('codenith.271', "Could not create a valid plan. Try one to three distinct tasks or assign them manually.")],
+	["Research only", localize('codenith.272', "Research only")],
+	["Research and proposed edits", localize('codenith.273', "Research and proposed edits")],
+	["Plan and start up to three agents?", localize('codenith.274', "Plan and start up to three agents?")],
+	["{0}\n\nFolder: {1}\nModel: {2}\nFiles: {3}\nAccess: {4}\n\nThe planner gets your goal and attached file names. Workers can read eligible saved Git files. Planning and worker requests may incur separate charges. Review changes before applying them.", localize('codenith.275', "{0}\n\nFolder: {1}\nModel: {2}\nFiles: {3}\nAccess: {4}\n\nThe planner gets your goal and attached file names. Workers can read eligible saved Git files. Planning and worker requests may incur separate charges. Review changes before applying them.")],
+	["Auto Delegate", localize('codenith.276', "Auto Delegate")],
+	["Planning independent tasks…", localize('codenith.277', "Planning independent tasks…")],
+	["Started {0} agents", localize('codenith.278', "Started {0} agents")],
+	["Proposed files · {0}", localize('codenith.279', "Proposed files · {0}")],
+	["Batch stopped. Completed tasks remain in their threads.", localize('codenith.280', "Batch stopped. Completed tasks remain in their threads.")],
+	["Manual", localize('codenith.281', "Manual")],
+	["Project goal", localize('codenith.282', "Project goal")],
+	["Describe one goal for up to three agents…", localize('codenith.283', "Describe one goal for up to three agents…")],
+	["Local Tools splits commands on new lines or semicolons. Try Explore project and Find TODOs on separate lines.", localize('codenith.284', "Local Tools splits commands on new lines or semicolons. Try Explore project and Find TODOs on separate lines.")],
+	["Plan and Start", localize('codenith.285', "Plan and Start")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

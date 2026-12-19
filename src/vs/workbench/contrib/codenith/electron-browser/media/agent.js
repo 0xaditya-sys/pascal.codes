@@ -246,7 +246,22 @@
 	}
 
 	const assignments = $('assignments');
+	const goal = $('goal');
+	function chooseAssignmentMode(auto) {
+		$('manualMode').setAttribute('aria-pressed', String(!auto));
+		$('autoMode').setAttribute('aria-pressed', String(auto));
+		$('manualTasks').hidden = auto;
+		$('autoTasks').hidden = !auto;
+		(auto ? goal : assignments.querySelector('textarea'))?.focus();
+	}
+	$('manualMode').onclick = () => chooseAssignmentMode(false);
+	$('autoMode').onclick = () => chooseAssignmentMode(true);
+	goal.oninput = updateAssignments;
+	$('autoDispatch').onclick = () => send('autoDelegate', { id: state.id, prompt: goal.value.trim(), researchOnly: $('researchOnly').checked });
 	function updateAssignments() {
+		$('autoMode').disabled = state.slots !== 3;
+		$('localGoal').hidden = !state.offline;
+		$('autoDispatch').disabled = state.busy || state.slots !== 3 || !goal.value.trim();
 		const rows = [...assignments.children];
 		$('addWorker').disabled = rows.length >= state.slots;
 		const filled = rows.filter(row => row.querySelector('textarea').value.trim()).length;
@@ -280,7 +295,11 @@
 	function hideAssignments(clear = false) {
 		$('parallel').setAttribute('aria-expanded', 'false');
 		$('assign').hidden = true;
-		if (clear) { assignments.replaceChildren(); }
+		if (clear) {
+			assignments.replaceChildren();
+			goal.value = '';
+			chooseAssignmentMode(false);
+		}
 	}
 	$('parallel').onclick = () => {
 		if (!$('assign').hidden) { hideAssignments(); return; }
@@ -290,7 +309,7 @@
 			addAssignment();
 			if (state.slots > 1) { addAssignment(true); }
 		}
-		assignments.querySelector('textarea').focus();
+		chooseAssignmentMode(!$('autoTasks').hidden && state.slots === 3);
 	};
 	$('dismiss').onclick = () => hideAssignments();
 	$('addWorker').onclick = () => addAssignment().focus();

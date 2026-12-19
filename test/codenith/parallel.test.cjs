@@ -133,3 +133,57 @@ test('reopening an interrupted worker only restores its parent link and prompt',
 	assert.equal(reopened.turns[0].answer, '');
 	assert.deepEqual(reopened.turns[0].steps, ['Interrupted']);
 });
+
+test('Local Tools auto-assigns research and edits, preserving quoted separators', async ctx => {
+	const { root, channel, request } = await project(ctx);
+	const tasks = await channel.call('auto', 'planAssignments', {
+		root, model: { provider: 'local' }, files: ['main.js'], researchOnly: false,
+		goal: 'Find saved; replace "saved" with "new; value"\nExplore project'
+	});
+	assert.deepEqual(tasks.map(task => task.readOnly), [true, false, true]);
+	const turns = await Promise.all(tasks.map((task, i) =>
+		channel.call('auto', 'delegate', request('auto-' + i, task.prompt, task.readOnly))));
+	assert.match(turns[0].answer, /main.js:1/);
+	assert.equal(turns[1].edits[0].after, 'const title = "new; value";');
+	assert.equal(await readFile(join(root, 'main.js'), 'utf8'), 'const title = "saved";');
+});
+
+test('model planner gets only goal and file names, research-only overrides suggested implementation', async ctx => {
+	const { root, channel } = await project(ctx);
+	ctx.mock.method(globalThis, 'fetch', async (_url, options) => {
+		const body = JSON.parse(options.body);
+		assert.equal(body.stream, false);
+		assert.deepEqual(JSON.parse(body.messages[1].content), { goal: 'Analyze imports', files: ['main.js'], researchOnly: true });
+		const content = JSON.stringify({ tasks: [{ role: 'implement', prompt: 'replace "saved" with "other"' }] });
+		return Response.json({ choices: [{ message: { content } }] });
+	});
+	const tasks = await channel.call('auto', 'planAssignments', {
+		root, model: { provider: 'ollama', name: 'test' }, files: ['main.js'], researchOnly: true,
+		goal: 'Analyze imports', history: ['private transcript'], context: ['private context']
+	});
+	assert.deepEqual(tasks, [{ prompt: 'replace "saved" with "other"', readOnly: true }]);
+});
+
+test('invalid plans reject the whole batch before any worker can start', async () => {
+	const { planAssignments } = require('../../out/vs/platform/codenith/electron-main/delegation.js');
+	const task = { role: 'research', prompt: 'Review' };
+	for (const tasks of [null, [], [task, task], ['x'], [{ ...task, command: 'npm test' }], [{ ...task, role: 'admin' }],
+		[{ ...task, prompt: ' ' }], [{ ...task, prompt: 'x'.repeat(4001) }], [task, task, task, task]]) {
+		await assert.rejects(planAssignments('Goal', [], false, async () => JSON.stringify({ tasks })), /valid plan/);
+	}
+	await assert.rejects(planAssignments('Goal', [], false, async () => 'bad JSON'), /valid plan/);
+	await assert.rejects(planAssignments('a;b;c;d', [], false), /valid plan/);
+});
+
+test('cancelling the planner stops the request before dispatch', async ctx => {
+	const { channel, root } = await project(ctx);
+	const token = new CancellationTokenSource();
+	ctx.mock.method(globalThis, 'fetch', async (_url, options) => {
+		token.cancel();
+		options.signal.throwIfAborted();
+	});
+	await assert.rejects(channel.call('auto', 'planAssignments', {
+		root, model: { provider: 'ollama', name: 'test' }, files: [], goal: 'Review', researchOnly: false
+	}, token.token), { name: 'AbortError' });
+	token.dispose();
+});

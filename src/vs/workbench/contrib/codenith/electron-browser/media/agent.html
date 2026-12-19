@@ -92,8 +92,16 @@
 			<section id="assign" hidden>
 				<div class="assign-header"><strong>[[Parallel Agents]]</strong><button id="dismiss" aria-label="[[Close]]"><svg><use href="#close"/></svg></button></div>
 				<div class="assign-description">[[Each task gets a temporary Git worktree. Attach tracked files with @. Research is read-only.]]</div>
-				<div id="assignments"></div>
-				<div class="assign-footer"><button id="addWorker">[[Add Task]]</button><button id="dispatch">[[Start Agents]]</button></div>
+				<div class="task-modes"><button id="manualMode" aria-pressed="true">[[Manual]]</button><button id="autoMode" aria-pressed="false">[[Auto Delegate]]</button></div>
+				<div id="manualTasks">
+					<div id="assignments"></div>
+					<div class="assign-footer"><button id="addWorker">[[Add Task]]</button><button id="dispatch">[[Start Agents]]</button></div>
+				</div>
+				<div id="autoTasks" hidden>
+					<textarea id="goal" rows="3" maxlength="4000" aria-label="[[Project goal]]" placeholder="[[Describe one goal for up to three agents…]]"></textarea>
+					<div id="localGoal" class="assign-description">[[Local Tools splits commands on new lines or semicolons. Try Explore project and Find TODOs on separate lines.]]</div>
+					<div class="assign-footer"><label><input id="researchOnly" type="checkbox"> [[Research only]]</label><button id="autoDispatch">[[Plan and Start]]</button></div>
+				</div>
 			</section>
 			<button id="returnResult" hidden>[[Attach Result to Parent Thread]]</button>
 			<div id="skills" hidden>

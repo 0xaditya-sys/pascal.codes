@@ -6,6 +6,8 @@
 export type Provider = 'local' | 'openai' | 'ollama' | 'anthropic' | 'gemini';
 export type Translate = (text: string, ...values: (string | number)[]) => string;
 export interface Model { provider: Provider; name: string; key?: string }
+export interface Assignment { prompt: string; readOnly: boolean }
+export interface PlanningRequest { goal: string; files: string[]; researchOnly: boolean; model: Model; root: string }
 export interface Edit {
 	path: string;
 	before: string | null;

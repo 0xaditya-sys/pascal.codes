@@ -271,7 +271,12 @@ body.dock footer { font-size: 11px; }
 .assignment { background: var(--canvas); border-radius: 8px; padding: 7px 4px; margin-bottom: 8px; }
 .assignment textarea { min-width: 0; flex: 1; resize: vertical; line-height: 1.5; }
 .assignment select { border: 0; color: var(--soft); background: var(--canvas); font: inherit; font-size: .88rem; }
-#dispatch { color: var(--canvas); background: var(--ink); }
+#dispatch, #autoDispatch { color: var(--canvas); background: var(--ink); }
+.task-modes { display: flex; gap: 4px; margin-bottom: 8px; }
+.task-modes button[aria-pressed=true] { color: var(--ink); background: var(--hover); }
+#goal { width: 100%; box-sizing: border-box; background: var(--canvas); border-radius: 8px; padding: 8px; resize: vertical; line-height: 1.5; margin-bottom: 6px; }
+#goal:focus-visible { outline: 1px solid var(--muted); }
+#autoTasks .assign-footer { flex-wrap: wrap; }
 #returnResult { background: var(--surface); margin-bottom: 7px; }
 #workers { border-bottom: 1px solid var(--edge); padding: 4px 10px; max-height: 24vh; overflow-y: auto; }
 .worker-open { justify-content: start; min-width: 0; flex: 1; }
