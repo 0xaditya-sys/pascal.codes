@@ -302,3 +302,26 @@ test('retry after an interrupted job creates a fresh proposal without applying i
 	assert.equal(data.space.rev,1);
 	assert.equal((await call({action:'retry',space,rev:1,job:again.id})).status,409);
 });
+
+test('desktop handoff round trips text only and refuses stale edits or cross-account access',async ctx=>{
+	const {call}=fixture(ctx);
+	const thread={format:'codenith.thread.v1',messages:[{prompt:'Review',answer:'OK',edits:['hidden']}],draft:'Follow up',approvals:['hidden']};
+	const {id}=await call({action:'transfer',thread});
+	assert.ok(id);
+	assert.equal((await call({action:'threads'})).list[0].title,'Review');
+	assert.deepEqual((await call({action:'threads'},'other')).list,[]);
+	assert.equal((await call({action:'readThread',id},'other')).status,404);
+	const first=await call({action:'readThread',id});
+	assert.deepEqual(first.thread,{format:thread.format,messages:[{prompt:'Review',answer:'OK'}],draft:'Follow up'});
+	const save={action:'saveDraft',id,rev:first.rev,draft:'Updated'};
+	assert.equal((await call(save,'other')).status,409);
+	assert.equal((await call(save)).rev,2);
+	assert.equal((await call({...save,draft:'Stale'})).status,409);
+	assert.equal((await call({action:'readThread',id})).thread.draft,'Updated');
+	assert.equal((await call({action:'removeThread',id,rev:1})).status,409);
+	assert.equal((await call({action:'removeThread',id,rev:2})).status,200);
+	assert.equal((await call({action:'readThread',id})).status,404);
+	for (const bad of [null,{...thread,messages:[]},{...thread,format:'other'},{...thread,messages:Array(7).fill(thread.messages[0])},{...thread,draft:'x'.repeat(16001)}]){
+		assert.equal((await call({action:'transfer',thread:bad})).status,400);
+	}
+});

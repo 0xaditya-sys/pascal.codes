@@ -2,6 +2,12 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
+## 0.8.0 Preview 5 in development
+
+The first increment adds manual thread transfer to the cloud dashboard. Use **Copy for Web** in desktop Agent, then **Desktop threads** in a deployment with the new migration. Review the JSON before import. Up to six conversation turns and a draft transfer as text. Files, tool calls, credentials from session metadata and approval records are excluded. Never put secrets in a message. Draft saves detect conflicting revisions. Download the draft before reloading a conflict. Open its JSON in the offline companion or copy the prompt to desktop Agent.
+
+The hosted page currently serves Preview 4. Automatic synchronization, checkpoints and approval handoff are still planned.
+
 ## 0.8.0 Preview 4
 
 Choose **Run Autonomous Cloud Agent** in desktop Agent or **Cloud agents** on the hosted dashboard. Both open the [Codenith Autonomous Agent workflow](https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml). Maintainers can select **Run workflow** on main, choose files and describe a public task. The runner keeps working when you close the app. No local files or private hosted workspaces are transferred. Inputs, logs, checkpoints and screenshots can be public.

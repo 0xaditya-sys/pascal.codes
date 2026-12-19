@@ -4,6 +4,10 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Desktop threads
+
+Preview 5 development adds explicit import and download of codenith.thread.v1 conversations. The importer accepts six turns and a follow-up draft up to 16,000 characters, subject to the API request limit of 70,000 bytes. Keep at most 30 threads per account. Saves and deletions require the current revision. Downloads include text and unsaved edits to the draft. A downloaded thread carries no permission to run tools or apply edits.
+
 ## Tasks and environments
 
 The dashboard saves up to 100 task drafts per user. Select a workspace to associate a task with its files. Archiving keeps the task available for restore or deletion. Deleting a workspace also deletes its associated drafts. Prepare review opens the Gemini form when configured. Run requires confirmation. Code reviews links to projects with model reports or proposed edits.

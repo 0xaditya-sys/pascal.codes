@@ -309,6 +309,38 @@ async function route(request, env, ctx) {
 	try { input = JSON.parse(raw); } catch { throw json({ error: 'Invalid request.' }, 400); }
 	requireValue(input && typeof input.action === 'string', 'Choose an action.');
 	const { action, space, rev } = input;
+	if (action === 'threads') {
+		return json({list:(await query(db,'SELECT id,title,rev FROM threads WHERE owner=? ORDER BY modified DESC',user).all()).results});
+	}
+	if (action === 'transfer') {
+		const data=input.thread;
+		requireValue(data?.format==='codenith.thread.v1' && Array.isArray(data.messages) && data.messages.length>0 && data.messages.length<=6,'Paste a Codenith thread with one to six replies.');
+		const messages=data.messages.map(m=>{
+			requireValue(typeof m?.prompt==='string' && m.prompt.trim() && m.prompt.length<=16000 && typeof m.answer==='string' && m.answer.trim() && m.answer.length<=12000,'Invalid message.');
+			return {prompt:m.prompt,answer:m.answer};
+		});
+		const draft=data.draft??'';
+		requireValue(typeof draft==='string' && draft.length<=16000,'Draft exceeds 16,000 characters.');
+		const id=crypto.randomUUID();
+		const added=await query(db,'INSERT INTO threads (id,owner,title,transcript,draft,modified) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM threads WHERE owner=?)<30',
+			id,user,messages[0].prompt.trim().slice(0,80),JSON.stringify(messages),draft,Date.now(),user).run();
+		requireValue(added.meta.changes,'Remove a saved thread before importing another.',409);
+		return json({id},201);
+	}
+	if (action === 'readThread') {
+		const row=await query(db,'SELECT rev,transcript,draft FROM threads WHERE owner=? AND id=?',user,String(input.id)).first();
+		requireValue(row,'Thread not found.',404);
+		return json({rev:row.rev,thread:{format:'codenith.thread.v1',messages:JSON.parse(row.transcript),draft:row.draft}});
+	}
+	if (action === 'saveDraft' || action === 'removeThread') {
+		requireValue(Number.isSafeInteger(rev) && rev>0,'Missing revision.');
+		if(action==='saveDraft'){requireValue(typeof input.draft==='string' && input.draft.length<=16000,'Draft exceeds 16,000 characters.');}
+		const result=action==='saveDraft'
+			? await query(db,'UPDATE threads SET draft=?,rev=rev+1,modified=? WHERE owner=? AND id=? AND rev=?',input.draft,Date.now(),user,String(input.id),rev).run()
+			: await query(db,'DELETE FROM threads WHERE owner=? AND id=? AND rev=?',user,String(input.id),rev).run();
+		requireValue(result.meta.changes,'Another session changed or removed this thread. Download your draft before reopening.',409);
+		return json({ok:true,rev:rev+1});
+	}
 	if (action === 'environment') {
 		const {repo,branch='',machine=''} = input;
 		requireValue(typeof repo==='string' && repositoryPattern.test(repo) && !repo.endsWith('.git'),'Use owner/repository without .git.');
@@ -540,12 +572,14 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 @media(min-width:691px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact aside{display:none}}
 @media(max-width:690px){#home{padding:10vh 14px 22px}#tabs{gap:16px}#target{flex:1}#compose{padding:12px 8px 8px}#compose .row{gap:1px}#cloud svg{display:none}.bar{gap:4px}}
 .launchAgent{display:flex;gap:9px;border-radius:8px;align-items:center;padding:8px 11px;color:var(--ink);text-decoration:none}.launchAgent:hover{background:var(--panel)}
+#transfer{width:min(640px,94vw)}#transfer .row{margin:12px 0;justify-content:space-between}#transfer textarea,#threadList{display:block;width:100%;padding:12px;background:var(--panel);border:1px solid var(--line)}#turns{max-height:26vh;overflow:auto;padding:14px 0}#turns p{white-space:pre-wrap;overflow-wrap:anywhere}#threadStatus{font-size:14px}
 </style>
 </head>
 <body>
 <aside id="rail">
  <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
  <button id="fresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8-4 1Z"/></svg> New task</button>
+ <button id="threads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg> Desktop threads</button>
  <a class="launchAgent" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml" title="Run an autonomous task in the public pascal.codes repository"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg> Cloud agents ↗</a>
  <button id="environments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Environments</button>
  <button id="new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11Z"/></svg> New workspace</button>
@@ -606,6 +640,19 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
   </section>
  </section>
 </main>
+<dialog id="transfer">
+ <div class="row"><strong>Desktop threads</strong><button id="threadDone">Done</button></div>
+ <p>Use Copy for Web in desktop Agent. Review the conversation before saving a private copy. Keep secrets out of messages.</p>
+ <textarea id="threadPaste" aria-label="Thread JSON" placeholder="Paste a Codenith conversation…" maxlength="69000"></textarea>
+ <div class="row"><button id="threadImport">Import to cloud</button><button id="threadFile">Open JSON</button><input hidden type="file" accept=".json,application/json" id="threadPicker"></div>
+ <label for="threadList">Saved threads</label><select id="threadList"></select>
+ <section id="threadView" hidden>
+  <div id="turns"></div>
+  <textarea id="threadDraft" placeholder="Draft your next prompt…" aria-label="Next prompt" maxlength="16000"></textarea>
+  <div class="row"><button id="threadDelete">Delete</button><button id="threadDownload">Download JSON</button><button id="threadSave" class="primary">Save draft</button></div>
+ </section>
+ <div role="status" id="threadStatus"></div>
+</dialog>
 <dialog id="naming"><form id="nameform"><label for="name">Workspace name</label><div class="row"><input id="name" required maxlength="60" autofocus placeholder="My project"><button class="primary">Create</button><button type="button" id="dismiss">Cancel</button></div></form></dialog>
 <dialog id="settings">
  <div class="row"><strong>Account</strong><button id="closeSettings">Done</button></div>
@@ -661,6 +708,82 @@ function choose(path) {
  $('code').value = state.space.files[path];
  flags();
 }
+let thread, moving=false;
+const changedDraft=()=>thread && thread.thread.draft!==$('threadDraft').value;
+const leaveThread=()=>!moving && (!changedDraft() || confirm('Discard the unsaved draft?'));
+async function movingThread(fn){
+ if(moving){return;}
+ moving=true;
+ $('threadStatus').textContent='';
+ $('threadDraft').readOnly=$('threadList').disabled=true;
+ try{await fn();}
+ catch(error){$('threadStatus').textContent=error.message;}
+ finally{moving=false;$('threadDraft').readOnly=$('threadList').disabled=false;$('threadList').value=thread?.id||'';}
+}
+async function readThread(id){
+ const value=id?await request({action:'readThread',id}):null;
+ thread=value?{id,...value}:null;
+ $('threadView').hidden=!thread;
+ $('turns').replaceChildren();
+ if(thread){
+  for(const m of value.thread.messages){$('turns').append(el('strong','You'),el('p',m.prompt),el('strong','Codenith'),el('p',m.answer));}
+  $('threadDraft').value=value.thread.draft;
+ }
+}
+async function listThreads(id){
+ const {list}=await request({action:'threads'});
+ $('threadList').replaceChildren(option('Choose a thread',''),...list.map(x=>option(x.title,x.id)));
+ await readThread(id);
+}
+$('threads').onclick=()=>{
+ $('rail').classList.remove('show');$('transfer').showModal();movingThread(()=>listThreads());
+};
+$('threadDone').onclick=()=>{if(leaveThread()){$('transfer').close();thread=null;}};
+$('transfer').oncancel=e=>{if(!leaveThread()){e.preventDefault();}else{thread=null;}};
+$('threadList').onchange=e=>{
+ if(!leaveThread()){$('threadList').value=thread?.id||'';return;}
+ movingThread(()=>readThread(e.target.value));
+};
+$('threadFile').onclick=()=>$('threadPicker').click();
+$('threadPicker').onchange=()=>movingThread(async()=>{
+ const file=$('threadPicker').files[0];$('threadPicker').value='';
+ if(!file){return;}
+ if(file.size>69000){throw Error('Choose a thread up to 69 KB.');}
+ $('threadPaste').value=await file.text();
+});
+$('threadImport').onclick=()=>{
+ if(!leaveThread()){return;}
+ movingThread(async()=>{
+  let raw;
+  try{raw=JSON.parse($('threadPaste').value);}catch{throw Error('Paste a valid conversation JSON file.');}
+  if(!Array.isArray(raw?.messages)){throw Error('Expected a Codenith thread.');}
+  const clean={format:raw.format,messages:raw.messages.map(m=>({prompt:m?.prompt,answer:m?.answer})),draft:raw.draft};
+  const {id}=await request({action:'transfer',thread:clean});
+  $('threadPaste').value='';
+  await listThreads(id);
+ });
+};
+$('threadSave').onclick=()=>movingThread(async()=>{
+ const draft=$('threadDraft').value;
+ const {rev}=await request({action:'saveDraft',id:thread.id,rev:thread.rev,draft});
+ thread.rev=rev;thread.thread.draft=draft;
+ $('threadStatus').textContent='Saved revision '+rev+'.';
+});
+$('threadDelete').onclick=()=>{
+ if(!thread || !confirm('Remove this cloud conversation and its draft?')){return;}
+ movingThread(async()=>{
+  await request({action:'removeThread',id:thread.id,rev:thread.rev});
+  await listThreads();
+ });
+};
+$('threadDownload').onclick=()=>{
+ if(!thread || moving){return;}
+ const text=JSON.stringify({...thread.thread,draft:$('threadDraft').value});
+ const a=el('a','');
+ a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+ a.download='codenith-thread.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+
 let view='Tasks';
 function dashboard(open) {
  $('home').hidden=!open;
@@ -1033,7 +1156,7 @@ $('run').onclick=()=>{
 $('menu').onclick=()=>matchMedia('(max-width:690px)').matches?$('rail').classList.toggle('show'):document.body.classList.toggle('compact');
 $('rail').onclick=event=>{ if(event.target.tagName!=='BUTTON') { $('rail').classList.remove('show'); } };
 $('title').onclick=()=>$('rail').classList.remove('show');
-window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
+window.addEventListener('beforeunload',event=>{if(dirty || changedDraft()){event.preventDefault();event.returnValue='';}});
 $('kind').onchange();
 load().then(()=>{
  if (location.hash==='#account' && state) { $('settingsButton').click(); }
