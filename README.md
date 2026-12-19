@@ -2,7 +2,9 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
-## Codenith 0.7.0 Preview 6
+## Codenith 0.7.0 Preview 6.1
+
+This patch fixes local review of concurrent SSH changes in projects with a short thread history. Existing Preview 6 working copies and saved reviews use the same profile. Extract into a fresh application folder and reopen your existing working copy.
 
 ### Remote SSH projects
 

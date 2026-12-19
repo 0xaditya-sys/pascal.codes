@@ -142,6 +142,20 @@ test('the checkpoint budget keeps whole proposals ahead of older accepted edits'
 	assert.ok(turn.edits.slice(0, -1).every(edit => edit.after.length === 262144));
 });
 
+test('a new SSH review can become active before insertion into an empty or short thread list', () => {
+	for (const count of [0, 1, 12, 39, 40]) {
+		const { history, save } = fixture([{ ...change, before: 'saved on disk', after: 'server update' }]);
+		history.current.title = 'SSH changes · example.ts';
+		history.threads = Array.from({ length: count }, (_, i) => ({ ...history.current, id: 'previous-' + i, turns: [] }));
+		const reopened = loadSessions(save(), [history.root], new WeakMap());
+		assert.equal(reopened.threads.length, Math.min(40, count + 1));
+		assert.equal(reopened.current.id, history.current.id);
+		assert.equal(reopened.current.turns[0].edits[0].after, 'server update');
+		assert.equal(reopened.current.turns[0].edits[0].state, 'pending');
+		assert.equal(history.threads.length, count);
+	}
+});
+
 test('bounded history keeps the selected older thread and only its last 14 turns', () => {
 	const { history, turn, save } = fixture();
 	history.current.turns = Array.from({ length: 18 }, (_, i) => ({ ...turn, prompt: String(i) }));

@@ -838,12 +838,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			const edit: Edit = { path, before: review.local, after: review.remote, state: 'pending' };
 			const title = t("SSH changes · {0}", path);
 			const session: Session = { id: generateUuid(), title, when: Date.now(), root, turns: [] };
-			this.select(session);
+			this.select();
 			this.mode = 'agent';
-			this.finish(this.begin(session, {
+			const controller = this.begin(session, {
 				prompt: title, steps: [], edits: [edit], mode: 'agent',
 				answer: t("The remote file changed. Upload blocked. Review the server version against your local file before applying. Save and compare matching copies again to resume uploads.")
-			}));
+			});
+			this.finish(controller);
 			this.switchMode(true);
 			return;
 		}

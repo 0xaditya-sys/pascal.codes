@@ -30,7 +30,11 @@ function isMode(mode: unknown): mode is AgentMode {
 export function saveSessions(history: History, reviews: WeakMap<Edit, EditReview>, running: Session | undefined, interrupted: string): string {
 	const { current, mode, root } = history;
 	const sessions = history.threads.slice(0, maxThreads);
-	if (current && !sessions.includes(current)) { sessions[maxThreads - 1] = current; }
+	// A newly selected session may not have reached the thread list yet.
+	if (current && !sessions.includes(current)) {
+		sessions.unshift(current);
+		if (sessions.length > maxThreads) { sessions.pop(); }
+	}
 	const edits = new Map<Edit, SavedEdit>();
 	let remaining = maxCheckpointBytes;
 	const encoder = new TextEncoder();
