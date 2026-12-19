@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'b97f61d484980ee7d7c3625b43bde465f871f47f'
+          ref: '8489b8154188b19b92dff995c60a85d1279c062f'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -28,6 +28,7 @@ jobs:
       - name: Typecheck client and run desktop tests
         run: |
           npm run gulp compile-client
+          node --test codenith-cloud/scripts/tests.mjs
           docker pull node:22-bookworm-slim
           if [ ! -x /usr/sbin/sshd ]; then sudo apt-get update -qq && sudo apt-get install -y openssh-server; fi
           if [ ! -d /run/sshd ]; then sudo mkdir -p /run/sshd; fi
@@ -50,6 +51,8 @@ jobs:
           for n in {1..30}; do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
           for n in {1..3}; do docker exec test-model ollama pull qwen2.5-coder:1.5b >/tmp/pull.log 2>&1 && break; tail -c 500 /tmp/pull.log; sleep 3; done
           docker exec test-model ollama list
+          AGENT_PATH=codenith-cloud/package.json AGENT_TASK='Read the attached package.json. What is the value of name? Finish with the literal name in message.' node scripts/codenith-cloud-agent.mjs
+          tail -n +4 "$RUNNER_TEMP/review.txt" | grep -i 'codenith-cloud' >/dev/null
           node --input-type=module <<'JS'
           import { connect } from './out/vs/platform/codenith/electron-main/agent.js';
           import { CodenithChannel } from './out/vs/platform/codenith/electron-main/codenithChannel.js';
