@@ -16,6 +16,7 @@
 	const folded = new Set();
 	const expanded = new Set();
 	const drafts = new Map();
+	const revisions = new Map();
 	let pointer = -1;
 	let state;
 	const dock = document.body.classList.contains('dock');
@@ -159,6 +160,45 @@
 		return row;
 	}
 
+	function renderPlan(turn, index, section) {
+		const key = state.id + '/' + index;
+		const bar = node('div', 'check-buttons');
+		const action = (title, fn) => {
+			const control = button(title, 'rerun', fn);
+			control.append(node('span', '', title));
+			bar.append(control);
+		};
+		const redraw = () => render(state);
+		if (revisions.has(key)) {
+			const editor = node('textarea', 'plan-editor');
+			editor.value = revisions.get(key);
+			editor.maxLength = 12000;
+			editor.setAttribute('aria-label', label('editPlan'));
+			editor.addEventListener('input', () => revisions.set(key, editor.value));
+			section.append(editor);
+			action(label('savePlan'), () => {
+				if (!editor.value.trim() || editor.value.length > editor.maxLength) { editor.focus(); return; }
+				revisions.delete(key);
+				send('revisePlan', { id: state.id, index, prompt: editor.value });
+			});
+			action(label('cancelPlan'), () => { revisions.delete(key); redraw(); });
+		} else {
+			action(label('editPlan'), () => {
+				revisions.set(key, turn.answer);
+				redraw();
+				$('conversation').children[index]?.querySelector('.plan-editor')?.focus();
+			});
+			action(label('usePlan'), () => {
+				const text = label('planPrefix') + '\n\n' + turn.answer;
+				prompt.value = prompt.value.trim() ? prompt.value + '\n\n' + text : text;
+				send('mode', { mode: 'agent' });
+				resize();
+				prompt.focus();
+			});
+		}
+		section.append(bar);
+	}
+
 	function renderCheck(turn, index, section) {
 		if (turn.check) {
 			const check = turn.check;
@@ -171,7 +211,7 @@
 			section.append(details);
 		}
 		const command = turn.check?.command || turn.recommendation;
-		if (!command || state.mode !== 'agent' || state.busy) { return; }
+		if (!command || !['agent', 'debug'].includes(state.mode) || state.busy) { return; }
 		const actions = node('div', 'check-buttons');
 		const caption = turn.check ? label('retry') : label('test') + ' · ' + command;
 		const run = button(command, 'rerun', () => send('verify', { command }), 'terminal');
@@ -193,10 +233,11 @@
 		}
 		if (changed || !next.trusted || next.mode !== state?.mode) { paths = undefined; closeMenu(); }
 		state = next;
+		$('mode').disabled = state.busy;
 		$('mode').dataset.mode = state.mode;
 		$('mode').querySelector('span').textContent = label(modes[state.mode]);
 		$('checks').disabled = !state.trusted || !state.root || state.busy;
-		$('checks').hidden = state.mode !== 'agent';
+		$('checks').hidden = !['agent', 'debug'].includes(state.mode);
 		$('context').hidden = !state.activeFile || state.files.includes(state.activeFile);
 		$('context').querySelector('span').textContent = state.activeFile || '';
 		$('useFile').disabled = $('editFile').disabled = !state.activeFile;
@@ -256,7 +297,8 @@
 				}
 				section.append(refs);
 			}
-			if (turn.answer) { section.append(node('div', 'answer', turn.answer)); }
+			if (turn.answer && (state.busy || !revisions.has(state.id + '/' + index))) { section.append(node('div', 'answer', turn.answer)); }
+			if (turn.mode === 'plan' && turn.answer && !state.busy) { renderPlan(turn, index, section); }
 			if (turn.edits.length) { section.append(...turn.edits.map(edit => renderChange(edit, index))); }
 			renderCheck(turn, index, section);
 			$('conversation').append(section);
@@ -276,6 +318,7 @@
 	function resize() {
 		prompt.style.height = 'auto';
 		prompt.style.height = prompt.scrollHeight + 'px';
+		$('steer').hidden = !state?.steerable || !prompt.value.trim();
 		$('submit').disabled = !state || (!state.busy && !prompt.value.trim());
 	}
 
@@ -288,7 +331,7 @@
 		closeMenu();
 		const test = prompt.value.trim().match(/^\/test(?:\s+(.+))?$/);
 		if (test) {
-			if (state.mode !== 'agent') { toast(label('checkHint')); return; }
+			if (!['agent', 'debug'].includes(state.mode)) { toast(label('checkHint')); return; }
 			if (test[1] && !state.checks.includes(test[1])) { $('checks').click(); return; }
 			send('verify', { command: test[1] });
 			prompt.value = '';
@@ -383,7 +426,7 @@
 	let highlighted = 0;
 	let mentionRequest = 0;
 	let paths;
-	const modes = { agent: 'agent', plan: 'plan', ask: 'read' };
+	const modes = { agent: 'agent', plan: 'plan', ask: 'read', debug: 'debug' };
 	function closeMenu() {
 		menuKind = undefined;
 		menu.hidden = true;
@@ -468,7 +511,7 @@
 	};
 	$('checks').onclick = () => {
 		if (menuKind === 'checks') { closeMenu(); return; }
-		if (state.mode !== 'agent') { toast(label('checkHint')); return; }
+		if (!['agent', 'debug'].includes(state.mode)) { toast(label('checkHint')); return; }
 		choices('checks', label('test'), state.checks.map(command => ({
 			name: command, icon: 'terminal', choose: () => send('verify', { command })
 		})));
@@ -498,8 +541,12 @@
 	prompt.onkeydown = event => {
 		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
 			event.preventDefault();
-			if (!state?.busy) { submit(); }
+			if (state?.steerable && prompt.value.trim()) { $('steer').click(); }
+			else if (!state?.busy) { submit(); }
 		}
+	};
+	$('steer').onclick = () => {
+		if (state?.steerable && prompt.value.trim()) { send('steer', { id: state.id, prompt: prompt.value }); }
 	};
 	$('submit').onclick = submit;
 	document.addEventListener('keydown', event => {
@@ -522,6 +569,10 @@
 			showFiles();
 		}
 		if (event.data?.type === 'focus') { prompt.focus(); }
+		if (event.data?.type === 'steered' && state?.id === event.data.id && prompt.value === event.data.text) {
+			prompt.value = '';
+			resize();
+		}
 		if (event.data?.type === 'draft' && state?.id === event.data.id && state.busy) {
 			const section = $('conversation').lastElementChild;
 			if (section) {

@@ -11,7 +11,7 @@ import { CheckResult, checks } from '../common/codenith.js';
 import { t } from '../common/labels.js';
 
 /** The workbench asks before each run. Never interpolate user or model strings into a shell. */
-export async function verify(root: string, requested: string, signal: AbortSignal, timeout = 120000): Promise<CheckResult> {
+export async function verify(root: string, requested: string, signal: AbortSignal, timeout = 120000, onOutput?: (text: string) => void): Promise<CheckResult> {
 	const command = checks.find(item => item === requested);
 	if (!command) { throw Error(t("Unsupported verification command.")); }
 	const cwd = await realpath(root);
@@ -31,7 +31,21 @@ export async function verify(root: string, requested: string, signal: AbortSigna
 	return new Promise((resolve, reject) => {
 		let output = '';
 		let timedOut = false;
-		const append = (data: string) => { output = (output + data).slice(-16000); };
+		const snapshot = () => stripVTControlCharacters(output).replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').slice(-8000);
+		let last = 0;
+		let trailing: ReturnType<typeof setTimeout> | undefined;
+		const publish = () => {
+			trailing = undefined;
+			last = Date.now();
+			if (!signal.aborted && !timedOut) { onOutput?.(snapshot()); }
+		};
+		const append = (data: string) => {
+			output = (output + data).slice(-16000);
+			if (!onOutput || trailing) { return; }
+			const delay = last + 80 - Date.now();
+			if (delay <= 0) { publish(); }
+			else { trailing = setTimeout(publish, delay); }
+		};
 		child.stdout.setEncoding('utf8').on('data', append);
 		child.stderr.setEncoding('utf8').on('data', append);
 		const stop = () => {
@@ -47,6 +61,7 @@ export async function verify(root: string, requested: string, signal: AbortSigna
 		signal.addEventListener('abort', stop, { once: true });
 		const cleanup = () => {
 			clearTimeout(timer);
+			if (trailing) { clearTimeout(trailing); }
 			signal.removeEventListener('abort', stop);
 		};
 		child.once('error', error => { cleanup(); reject(error); });
@@ -54,7 +69,7 @@ export async function verify(root: string, requested: string, signal: AbortSigna
 			cleanup();
 			if (signal.aborted) { reject(signal.reason); return; }
 			if (timedOut) { reject(Error(t("Check timed out."))); return; }
-			resolve({ command, exitCode, output: stripVTControlCharacters(output).replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').slice(-8000) });
+			resolve({ command, exitCode, output: snapshot() });
 		});
 	});
 }

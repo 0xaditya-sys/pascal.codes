@@ -314,3 +314,64 @@ test('a model cannot declare pending edits approved or saved', async ctx => {
 	assert.equal(task.turn.edits[0].state, 'pending');
 	assert.equal(await readFile(join(task.root, path), 'utf8'), task.turn.edits[0].before);
 });
+
+test('Debug diagnoses failures without file edits and can only recommend a permitted check', async ctx => {
+	const task = await fixture(ctx);
+	task.debug = true;
+	task.check = { command: 'node --test', exitCode: 1, output: 'expected true' };
+	const events = [
+		{ action: 'write', path: 'invented.js', content: 'no' },
+		{ action: 'read', path: 'src/index.js' },
+		{ action: 'replace', path: 'src/index.js', oldText: 'old', newText: 'new' },
+		{ action: 'finish', message: 'Mismatch in the fixture.', check: 'node --test' }
+	];
+	task.complete = async messages => {
+		assert.match(messages[0].content, /Diagnose the failure/);
+		assert.equal(JSON.parse(messages[1].content).verification.output, 'expected true');
+		return JSON.stringify(events.shift());
+	};
+	await runTask(task);
+	assert.deepEqual(task.turn.edits, []);
+	assert.equal(task.turn.recommendation, 'node --test');
+	assert.equal(await readFile(join(task.root, 'src/index.js'), 'utf8'), 'const mode = "old";');
+	assert.equal(await source(task.root, 'invented.js', t), null);
+	task.turn = { prompt: 'again', steps: [], edits: [], answer: '' };
+	task.complete = async () => JSON.stringify({ action: 'finish', message: 'guess', check: 'node --test && echo extra' });
+	await runTask(task);
+	assert.equal(task.turn.recommendation, undefined);
+});
+
+test('only Agent and Debug permit user-approved checks', () => {
+	const { canRunChecks } = require('../../out/vs/platform/codenith/common/codenith.js');
+	for (const mode of ['agent', 'debug']) { assert.equal(canRunChecks(mode), true); }
+	for (const mode of ['ask', 'plan', 'unknown']) { assert.equal(canRunChecks(mode), false); }
+});
+
+test('check output arrives on its own request before exit, stripped of terminal controls and bounded', async ctx => {
+	const { root, channel } = await fixture(ctx);
+	const chunks = [], other = [];
+	let active = true;
+	const output = channel.listen('window', 'progress', 'mine')(event => {
+		assert.equal(active, true);
+		chunks.push(event.draft);
+		if (event.draft.includes('ready') && !require('node:fs').existsSync(join(root, 'released'))) {
+			require('node:fs').writeFileSync(join(root, 'released'), 'ok');
+		}
+	});
+	const unrelated = channel.listen('window', 'progress', 'other')(event => other.push(event));
+	ctx.after(() => { output.dispose(); unrelated.dispose(); });
+	await writeFile(join(root, 'live.test.cjs'), [
+		"const fs = require('node:fs');",
+		"console.log('\\x1b[31mready\\x1b[0m');",
+		"const timer = setTimeout(() => process.exit(2), 5000);",
+		"const poll = setInterval(() => { if (fs.existsSync('released')) { clearInterval(poll); clearTimeout(timer); console.log('x'.repeat(9000) + ' done'); } }, 30);"
+	].join('\n'));
+	const result = await channel.call('window', 'verify', { root, command: 'node --test', progressId: 'mine' });
+	active = false;
+	assert.equal(result.exitCode, 0);
+	assert.ok(chunks.some(text => text.includes('ready')));
+	assert.ok(chunks.every(text => text.length <= 8000 && !text.includes('\x1b')));
+	assert.match(result.output, /done/);
+	assert.ok(result.output.length <= 8000);
+	assert.deepEqual(other, []);
+});

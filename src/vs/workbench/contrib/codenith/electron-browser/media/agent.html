@@ -19,7 +19,8 @@
 		data-test="[[Run Check]]" data-passed="[[Passed]]" data-failed="[[Failed]]" data-retry="[[Run Again]]" data-diagnose="[[Diagnose]]"
 		data-no-files="[[No matching files]]" data-loading="[[Finding files…]]" data-files="[[Project Files]]" data-local-log="[[Output is local]]"
 		data-agent-hint="[[Edit files and run approved checks]]" data-plan-hint="[[Plan a change without editing]]" data-read-hint="[[Explore the code in read-only mode]]"
-		data-mode-title="[[Choose Mode]]" data-mention-hint="[[Type @ for files, folders, Git, problems, images or threads]]" data-check-hint="[[Switch to Agent to run checks.]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
+		data-edit-plan="[[Edit Plan]]" data-save-plan="[[Save Plan]]" data-use-plan="[[Copy to Agent]]" data-cancel-plan="[[Cancel]]" data-plan-prefix="[[Implement this plan]]"
+		data-debug="[[Debug]]" data-debug-hint="[[Investigate failures and run approved checks without proposing edits]]" data-mode-title="[[Choose Mode]]" data-mention-hint="[[Type @ for files, folders, Git, problems, images or threads]]" data-check-hint="[[Switch to Agent or Debug to run checks.]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
 		data-ask="[[Ask anything]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
 	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 		<symbol id="new" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l1-4 8-8 3 3-8 8z"/></symbol>
@@ -100,6 +101,7 @@
 					<button id="provider" data-action="configure"><span>[[Local Tools]]</span><svg class="tiny"><use href="#down"/></svg></button>
 					<div class="spacer"></div>
 					<button id="checks" aria-haspopup="listbox" aria-expanded="false" aria-controls="choices" title="[[Run Project Check]]" aria-label="[[Run Project Check]]"><svg><use href="#terminal"/></svg></button>
+					<button id="steer" hidden title="[[Redirect the current reply]]">[[Steer]]</button>
 					<button id="submit" aria-label="[[Send]]"><svg><use href="#send"/></svg></button>
 				</div>
 			</div>

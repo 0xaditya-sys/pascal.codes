@@ -242,3 +242,6 @@ body.dock footer { font-size: 11px; }
 .source span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .draft { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 230px; overflow: auto; padding: 10px 12px; border-left: 2px solid #70b990; background: var(--surface); border-radius: 5px; color: var(--ink); font-size: .91rem; }
 .draft::after { content: '▏'; color: #9cd6b8; }
+
+.plan-editor { box-sizing: border-box; width: 100%; min-height: 160px; padding: 10px; background: var(--surface); color: var(--ink); font: inherit; line-height: 1.5; border: 1px solid var(--edge); border-radius: 8px; resize: vertical; }
+.plan-editor:focus { outline: 1px solid #8fb9ae; }

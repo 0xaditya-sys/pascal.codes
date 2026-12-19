@@ -205,6 +205,22 @@ const labels = new Map<string, string>([
 	["Search with Ollama Embeddings", localize('codenith.196', "Search with Ollama Embeddings")],
 	["OpenAI receives prompts, file names, relevant code excerpts and attachments. API charges may apply.", localize('codenith.197', "OpenAI receives prompts, file names, relevant code excerpts and attachments. API charges may apply.")],
 	["8 files · 4,000 characters each · 16,000 extra context characters · 2 images", localize('codenith.198', "8 files · 4,000 characters each · 16,000 extra context characters · 2 images")],
+	["Plans must contain 1 to 12,000 characters.", localize('codenith.199', "Plans must contain 1 to 12,000 characters.")],
+	["Switch to Agent to apply or restore edits.", localize('codenith.200', "Switch to Agent to apply or restore edits.")],
+	["Choose Agent or Debug and finish the current task before running a check.", localize('codenith.201', "Choose Agent or Debug and finish the current task before running a check.")],
+	["Diagnose the failure from {0} and suggest a verification step.", localize('codenith.202', "Diagnose the failure from {0} and suggest a verification step.")],
+	["Edit Plan", localize('codenith.203', "Edit Plan")],
+	["Save Plan", localize('codenith.204', "Save Plan")],
+	["Copy to Agent", localize('codenith.205', "Copy to Agent")],
+	["Cancel", localize('codenith.206', "Cancel")],
+	["Implement this plan", localize('codenith.207', "Implement this plan")],
+	["Debug", localize('codenith.208', "Debug")],
+	["Investigate failures and run approved checks without proposing edits", localize('codenith.209', "Investigate failures and run approved checks without proposing edits")],
+	["Switch to Agent or Debug to run checks.", localize('codenith.210', "Switch to Agent or Debug to run checks.")],
+	["Redirected · {0}", localize('codenith.211', "Redirected · {0}")],
+	["Redirect an active model reply with up to 4,000 characters, at most four times per turn.", localize('codenith.212', "Redirect an active model reply with up to 4,000 characters, at most four times per turn.")],
+	["Redirect the current reply", localize('codenith.213', "Redirect the current reply")],
+	["Steer", localize('codenith.214', "Steer")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

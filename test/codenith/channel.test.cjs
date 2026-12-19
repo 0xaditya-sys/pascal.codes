@@ -76,3 +76,35 @@ test('multiline inline edits require an exact suffix at the cursor', async ctx =
 	reply = { insert: input.after, replace: input.after };
 	assert.equal(await ask(), '');
 });
+
+test('steering aborts only the matching model reply and keeps the new instruction in the same turn', { timeout: 8000 }, async ctx => {
+	const { root, channel } = await fixture(ctx);
+	const ready = Promise.withResolvers();
+	const bodies = [];
+	ctx.mock.method(globalThis, 'fetch', async (_url, options) => {
+		bodies.push(JSON.parse(options.body));
+		if (bodies.length === 1) {
+			ready.resolve();
+			return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+		}
+		return Response.json({ choices: [{ message: { content: '{"action":"finish","message":"Plan only."}' } }] });
+	});
+	const run = channel.call('window', 'task', {
+		root, requestId: 'abc', prompt: 'Improve the page', history: [], plan: false,
+		attachments: ['app.ts'], selection: '', model: { provider: 'ollama', name: 'fixture' }
+	});
+	await ready.promise;
+	const steer = (window, id, note) => channel.call(window, 'steer', { root, steerId: id, note });
+	assert.equal(await steer('other', 'abc', 'other window'), false);
+	assert.equal(await steer('window', 'other', 'wrong turn'), false);
+	assert.equal(await steer('window', 'abc', 'x'.repeat(4001)), false);
+	assert.equal(await steer('window', 'abc', 'Plan only'), true);
+	const result = await run;
+	assert.deepEqual(result.edits, []);
+	assert.match(result.prompt, /Improve the page[\s\S]+Plan only/);
+	assert.equal(result.answer, 'Plan only.');
+	assert.equal(bodies.length, 2);
+	assert.deepEqual(bodies[1].messages.slice(0, 2), bodies[0].messages);
+	assert.deepEqual(JSON.parse(bodies[1].messages.at(-1).content), { followUp: 'Plan only' });
+	assert.equal(await steer('window', 'abc', 'too late'), false);
+});

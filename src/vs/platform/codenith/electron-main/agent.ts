@@ -61,6 +61,7 @@ export interface Task {
 	editOffset?: number;
 	plan: boolean;
 	ask?: boolean;
+	debug?: boolean;
 	check?: CheckResult;
 	complete?: Completion;
 	signal: AbortSignal;
@@ -70,7 +71,7 @@ export interface Task {
 
 export async function runTask(task: Task): Promise<void> {
 	const { root, turn, history, attachments, selection, complete, signal, progress, t } = task;
-	const plan = task.plan || task.ask;
+	const plan = task.plan || task.ask || task.debug;
 	const rules = new ProjectRules(root);
 	const step = (label: string) => { turn.steps.push(label); progress(); };
 	const paths = await listFiles(root, signal);
@@ -206,7 +207,8 @@ export async function runTask(task: Task): Promise<void> {
 			attachedCode.push({ path, text: text.slice(0, 4000), length: text.length });
 		}
 		const projectRules = await conventions();
-		const instructions = task.ask ? ' Answer the question with relevant file references. Read, search and finish only.'
+		const instructions = task.debug ? ' Diagnose the failure, distinguish observed evidence from hypotheses, cite relevant files, and propose the smallest reproduction. Do not edit. You may suggest a single verification command via the "check" field of finish. Allowed checks: ' + checks.join(', ')
+			: task.ask ? ' Answer the question with relevant file references. Read, search and finish only.'
 			: plan ? ' Provide an ordered implementation plan with files, risks and tests. Read, search and finish only.'
 				: ' Allowed checks: ' + checks.join(', ');
 		const visible = [...new Set([...attachments, ...(matches?.hits.map(hit => hit.path) ?? []), ...paths])].slice(0, 900);
@@ -224,7 +226,7 @@ export async function runTask(task: Task): Promise<void> {
 			const action = JSON.parse(content) as { check?: string; action: string; path: string; content: string; query: string; offset: number; oldText: string; newText: string; message: string };
 			if (action?.action === 'finish' && typeof action.message === 'string' && action.message.trim()) {
 				turn.answer = action.message;
-				if (!plan) { turn.recommendation = checks.find(command => command === action.check); }
+				if (!plan || (task.debug && !task.ask && !task.plan)) { turn.recommendation = checks.find(command => command === action.check); }
 				break;
 			}
 			if (finishing) { break; }

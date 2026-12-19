@@ -12,11 +12,12 @@ import { AgentProgress, AgentRequest, InlineRequest, Turn } from '../common/code
 import { namedImport } from './workspaceFiles.js';
 import { SemanticIndex } from './semanticIndex.js';
 import { verify } from './verification.js';
-import { connect, listFiles, resolveFile, runTask, source } from './agent.js';
+import { Completion, connect, listFiles, resolveFile, runTask, source } from './agent.js';
 
 
 /** Host local project tools and model requests outside the renderer. Only the workbench can apply changes. */
 export class CodenithChannel extends Disposable implements IServerChannel {
+	private readonly steering = new Map<string, (context: string, note: string) => boolean>();
 	private readonly index = new SemanticIndex();
 	private readonly progress = this._register(new Emitter<AgentProgress>());
 
@@ -25,15 +26,22 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: AgentRequest | InlineRequest | { root: string; command: string } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: AgentRequest | InlineRequest | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
 		try {
 			if (token.isCancellationRequested) { controller.abort(); }
 			signal.throwIfAborted();
+			if (command === 'steer' && 'steerId' in data) {
+				const note = typeof data.note === 'string' ? data.note.trim() : '';
+				return (!!note && note.length <= 4000 && !!this.steering.get(data.steerId)?.(_ctx, note)) as T;
+			}
 			if (command === 'verify' && 'command' in data) {
-				return await verify(data.root, data.command, signal) as T;
+				const requestId = data.progressId;
+				return await verify(data.root, data.command, signal, undefined, requestId ? draft => {
+					this.progress.fire({ requestId, step: '', draft });
+				} : undefined) as T;
 			}
 			if (command === 'mentions') { return await listFiles(data.root, signal, true) as T; }
 			if (command === 'list') {
@@ -61,11 +69,41 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 			if (command === 'task' && 'requestId' in data) {
 				const { requestId, root, prompt, history, plan, model, selection, attachments } = data;
 				const turn: Turn = { prompt, steps: [], answer: '', edits: [] };
-				const complete = model.provider === 'local' ? undefined : connect(model, signal, t, draft => {
-					if (!signal.aborted) { this.progress.fire({ requestId, step: '', draft }); }
-				});
 				const progress = () => this.progress.fire({ requestId, step: turn.steps[turn.steps.length - 1] });
-				await runTask({ index: this.index, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, plan, ask: data.ask, check: data.check, complete, signal, progress, t });
+				let redirects = 0;
+				// Redirect only an active provider request. Preserve prior evidence and the turn's permissions.
+				const complete: Completion | undefined = model.provider === 'local' ? undefined : async messages => {
+					while (true) {
+						signal.throwIfAborted();
+						let guidance = '';
+						const attempt = new AbortController();
+						const active = AbortSignal.any([signal, attempt.signal]);
+						const steer = (context: string, note: string) => {
+							if (context !== _ctx || active.aborted || redirects >= 4) { return false; }
+							guidance = note;
+							attempt.abort();
+							return true;
+						};
+						if (!plan && !data.ask && !data.debug && data.editOffset === undefined) { this.steering.set(requestId, steer); }
+						try {
+							const response = await connect(model, active, t, draft => {
+								if (!active.aborted) { this.progress.fire({ requestId, step: '', draft }); }
+							})(messages);
+							if (!guidance) { return response; }
+						} catch (error) {
+							if (!guidance || signal.aborted) { throw error; }
+						} finally {
+							if (this.steering.get(requestId) === steer) { this.steering.delete(requestId); }
+						}
+						signal.throwIfAborted();
+						redirects++;
+						messages.push({ role: 'user', content: JSON.stringify({ followUp: guidance }) });
+						turn.prompt += '\n\n' + guidance;
+						turn.steps.push(t("Redirected · {0}", guidance.slice(0, 160)));
+						progress();
+					}
+				};
+				await runTask({ index: this.index, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
 				return turn as T;
 			}
 			throw new Error('Unknown Codenith request');

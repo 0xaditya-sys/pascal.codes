@@ -15,7 +15,11 @@ export interface Edit {
 
 export const checks = ['npm test', 'npm run lint', 'npm run typecheck', 'npm run build', 'node --test', 'python -m pytest', 'python3 -m pytest', 'cargo test', 'go test ./...'] as const;
 export type CheckCommand = typeof checks[number];
-export type AgentMode = 'agent' | 'ask' | 'plan';
+export type AgentMode = 'agent' | 'ask' | 'plan' | 'debug';
+
+export function canRunChecks(mode: AgentMode): boolean {
+	return mode === 'agent' || mode === 'debug';
+}
 
 export interface CheckResult {
 	command: CheckCommand;
@@ -74,6 +78,7 @@ export interface AgentRequest {
 	editOffset?: number;
 	plan: boolean;
 	ask?: boolean;
+	debug?: boolean;
 	check?: CheckResult;
 	model: Model;
 }

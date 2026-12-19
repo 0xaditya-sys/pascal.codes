@@ -26,7 +26,7 @@ import { ITextModelService } from '../../../../editor/common/services/resolverSe
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
-import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
+import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
@@ -138,6 +138,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private current?: Session;
 	private running?: Session;
 	private controller?: CancellationTokenSource;
+	private activeAgentId: string | undefined;
 	private model: Model;
 	private root: string;
 	private selection?: { path: string; text: string; document: ITextModel; version: number };
@@ -383,7 +384,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		const state = {
 			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
-			id: this.current?.id, title: this.current?.title, turns, busy: !!this.running, running: this.running?.id,
+			id: this.current?.id, title: this.current?.title, turns, busy: !!this.running, running: this.running?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], extra: [...this.extra.keys()], earlier: this.threads.filter(item => item.root === this.root && item !== this.current).slice(0, 30).map(item => ({ id: item.id, title: item.title })), selection: this.selection?.path ?? '',
 			activeFile: this.activeFile()?.path, automatic: this.automatic && this.model.provider !== 'local'
 		};
@@ -400,7 +401,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private async handle(request: Request): Promise<void> {
 		switch (request?.type) {
 			case 'mode':
-				if (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask') {
+				if (!this.running && (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask' || request.mode === 'debug')) {
 					this.mode = request.mode;
 					this.publish();
 				}
@@ -506,6 +507,29 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				this.publish();
 				break;
 			}
+			case 'steer': {
+				const session = this.current;
+				const requestId = this.activeAgentId;
+				if (!requestId || !session || this.running !== session || request.id !== session.id || typeof request.prompt !== 'string') { return; }
+				const accepted = await this.channel.call<boolean>('steer', { root: session.root, steerId: requestId, note: request.prompt });
+				if (accepted) {
+					this.surfaces.forEach(surface => void surface.postMessage({ type: 'steered', id: session.id, text: request.prompt }));
+				} else {
+					this.warn(t("Redirect an active model reply with up to 4,000 characters, at most four times per turn."));
+				}
+				return;
+			}
+			case 'revisePlan': {
+				const session = this.current;
+				const turn = session?.turns[request.index ?? -1];
+				if (!session || session.id !== request.id || this.running || turn?.mode !== 'plan' || typeof request.prompt !== 'string') { return; }
+				const revised = request.prompt.trim();
+				if (!revised || revised.length > 12000) { this.warn(t("Plans must contain 1 to 12,000 characters.")); return; }
+				turn.answer = revised;
+				this.saveHistory();
+				this.publish();
+				return;
+			}
 			case 'verify': await this.runCheck(request.command); break;
 			case 'diagnose': await this.diagnose(request); break;
 			case 'attach': {
@@ -539,6 +563,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				const edit = this.current.turns[request.index!]?.edits.find(e => e.path === request.path);
 				if (!edit) { return; }
 				if (request.type === 'review') { await this.review(edit); return; }
+				if ((request.type === 'restore' || request.type === 'apply') && this.mode !== 'agent') { this.warn(t("Switch to Agent to apply or restore edits.")); return; }
 				if (request.type === 'restore') {
 					if (edit.state !== 'applied' || this.running) { return; }
 					this.applying = true;
@@ -638,6 +663,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.selection = undefined;
 		this.files.clear();
 		this.extra.clear();
+		this.activeAgentId = mode === 'agent' && this.model.provider !== 'local' && editOffset === undefined ? requestId : undefined;
 		const controller = this.begin(session, turn);
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
@@ -652,7 +678,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (snapshot && (snapshot.document.isDisposed() || snapshot.document.getVersionId() !== snapshot.version)) {
 				throw Error(t("The selected code changed. Select it again before sending."));
 			}
-			const payload: AgentRequest = { context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', model, check };
+			const payload: AgentRequest = { context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
 			if (!controller.token.isCancellationRequested) { Object.assign(turn, result); }
 			else { turn.answer = t("Stopped. No edits applied."); }
@@ -756,11 +782,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private async runCheck(requested?: string): Promise<void> {
 		this.checkWorkspace();
 		const root = this.root;
+		const mode = this.mode;
 		const session = this.current;
 		const validate = () => {
 			this.checkWorkspace();
-			if (root !== this.root || session !== this.current || this.running || this.applying || this.mode !== 'agent') {
-				throw Error(t("Choose Agent and finish the current task before running a check."));
+			if (root !== this.root || session !== this.current || this.running || this.applying || mode !== this.mode || !canRunChecks(mode)) {
+				throw Error(t("Choose Agent or Debug and finish the current task before running a check."));
 			}
 			if (session?.turns.some(turn => turn.edits.some(edit => edit.state === 'pending'))) {
 				throw Error(t("Review the pending edits before continuing."));
@@ -781,11 +808,17 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		});
 		if (!approval.confirmed) { return; }
 		validate();
-		const turn: Turn = { prompt: command, answer: '', steps: [t("Running {0}", command)], edits: [], mode: 'agent' };
+		const turn: Turn = { prompt: command, answer: '', steps: [t("Running {0}", command)], edits: [], mode };
 		const thread = session ?? { id: generateUuid(), title: command, when: Date.now(), root, turns: [] };
 		const controller = this.begin(thread, turn);
+		const progressId = generateUuid();
+		const progress = this.channel.listen<AgentProgress>('progress', progressId)(update => {
+			if (controller.token.isCancellationRequested || update.draft === undefined) { return; }
+			turn.draft = update.draft;
+			this.surfaces.forEach(surface => void surface.postMessage({ type: 'draft', id: thread.id, text: update.draft }));
+		});
 		try {
-			const result = await this.channel.call<CheckResult>('verify', { root, command }, controller.token);
+			const result = await this.channel.call<CheckResult>('verify', { root, command, progressId }, controller.token);
 			turn.check = result;
 			turn.answer = result.exitCode === 0 ? t("Check passed") : t("Check failed");
 			turn.steps = [];
@@ -793,6 +826,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			turn.steps = [];
 			turn.answer = controller.token.isCancellationRequested ? t("Check stopped.") : t("Check failed. {0}", error.message);
 		} finally {
+			progress.dispose();
+			turn.draft = undefined;
 			this.finish(controller);
 		}
 	}
@@ -800,7 +835,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private async diagnose(request: Request): Promise<void> {
 		const session = this.current;
 		const check = session && session.id === request.id && Number.isInteger(request.index) && session.turns[request.index!]?.check;
-		if (!check || this.running || this.mode !== 'agent') { return; }
+		const mode = this.mode;
+		if (!check || this.running || !canRunChecks(mode)) { return; }
 		if (this.model.provider === 'local') { await this.configure(); }
 		const model = this.model;
 		if (model.provider === 'local' || session !== this.current) { return; }
@@ -809,8 +845,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			detail: t("The displayed output may contain sensitive information. It will be included in the next model request with project context."),
 			primaryButton: t("Diagnose")
 		});
-		if (decision.confirmed && session === this.current && model === this.model && this.mode === 'agent') {
-			await this.send(t("Diagnose the failure from {0} and propose a fix.", check.command), check);
+		if (decision.confirmed && session === this.current && model === this.model && this.mode === mode) {
+			const prompt = mode === 'debug' ? t("Diagnose the failure from {0} and suggest a verification step.", check.command) : t("Diagnose the failure from {0} and propose a fix.", check.command);
+			await this.send(prompt, check);
 		}
 	}
 
@@ -829,6 +866,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private finish(controller: CancellationTokenSource): void {
 		controller.dispose();
 		this.controller = undefined;
+		this.activeAgentId = undefined;
 		this.running = undefined;
 		this.publish();
 		this.saveHistory();
