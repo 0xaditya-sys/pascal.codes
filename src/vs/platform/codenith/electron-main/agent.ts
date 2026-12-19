@@ -18,7 +18,29 @@ export { listFiles, resolveFile, source } from './workspaceFiles.js';
 export interface Message { role: 'user' | 'system' | 'assistant'; content: string; images?: string[] }
 export type Completion = (messages: Message[]) => Promise<string>;
 
-export function connect(model: Model, signal: AbortSignal, t: Translate, publish?: (text: string) => void, charge?: () => void, ledger?: BudgetLedger): Completion {
+class TemporaryFailure extends Error { }
+
+export function connect(model: Model, signal: AbortSignal, t: Translate, publish?: (text: string) => void, charge?: () => void, ledger?: BudgetLedger, fast = false, serving?: (name: string) => void): Completion {
+	// Only explicit Auto sessions can cross providers. Never replay a partial stream.
+	if (model.routes?.length && providerInfo(model.provider)?.secret) {
+		const candidates = model.routes.filter(route => providerInfo(route.provider)?.secret && route.key && !route.routes).slice(0, 3);
+		return async messages => {
+			const large = messages.some(m => m.images?.length) || messages.reduce((n, m) => n + m.content.length, 0) > 12000;
+			const order = large ? ['anthropic', 'openai', 'gemini'] : ['gemini', 'openai', 'anthropic'];
+			const sorted = candidates.slice().sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider));
+			for (const route of sorted) {
+				signal.throwIfAborted();
+				try {
+					const result = await connect(route, signal, t, publish, charge, ledger, fast)(messages);
+					serving?.(route.provider + ' / ' + route.name);
+					return result;
+				} catch (error) {
+					if (!(error instanceof TemporaryFailure) || route === sorted.at(-1)) { throw error; }
+				}
+			}
+			throw Error(t("No connected Auto models. Select a provider again."));
+		};
+	}
 	return async messages => {
 		const provider = providerInfo(model.provider);
 		if (!provider || (provider.secret && !model.key?.trim())) {
@@ -35,21 +57,30 @@ export function connect(model: Model, signal: AbortSignal, t: Translate, publish
 		try {
 			charge?.();
 			dispatched = true;
+			const output = fast ? 192 : reserve?.output;
 			const response = await fetch(provider.url, {
 				method: 'POST', redirect: 'error',
 				headers: { 'Content-Type': 'application/json', ...(cloud ? { Authorization: 'Bearer ' + model.key } : {}) },
 				body: JSON.stringify({
 					model: model.name, messages: payload, stream: !!publish,
-					max_completion_tokens: provider.id === 'openai' ? reserve?.output : undefined,
-					max_tokens: provider.id !== 'openai' ? reserve?.output : undefined,
+					max_completion_tokens: provider.id === 'openai' ? output : undefined,
+					max_tokens: provider.id !== 'openai' ? output : undefined,
 					stream_options: reserve && publish && provider.id === 'openai' ? { include_usage: true } : undefined,
 					// Claude's compatibility endpoint rejects json_object. The tool parser validates each response.
 					response_format: provider.id === 'anthropic' ? undefined : { type: 'json_object' },
 					store: provider.id === 'openai' ? false : undefined,
 					temperature: cloud ? undefined : 0
 				}),
-				signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])
+				signal: AbortSignal.any([signal, AbortSignal.timeout(fast ? 4500 : 120000)])
+			}).catch(error => {
+				signal.throwIfAborted();
+				if (error instanceof TypeError || error?.name === 'TimeoutError') { throw new TemporaryFailure(t("Model connection failed or timed out.")); }
+				throw error;
 			});
+			if ([408, 429, 500, 502, 503, 504].includes(response.status)) {
+				await response.body?.cancel();
+				throw new TemporaryFailure(t("Model temporarily unavailable (HTTP {0}).", response.status));
+			}
 			if (!response.ok) { throw Error(t("Model request failed (HTTP {0}). Check your credentials and model ID.", response.status)); }
 			let text: string | undefined;
 			if (publish && response.headers.get('content-type')?.includes('text/event-stream')) {

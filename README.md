@@ -4,13 +4,19 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 ## Downloads
 
-[Windows x64 portable ZIP](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/Codenith-0.8.0-preview.5-windows-x64.zip) · [Offline web companion](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/Codenith-Web-0.8.0-preview.5.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.5/SHA256SUMS.txt)
+[Windows x64 portable ZIP](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-0.8.0-preview.6-windows-x64.zip) · [Offline web companion](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-Web-0.8.0-preview.6.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/SHA256SUMS.txt)
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. This Windows preview is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 0.8.0 Preview 6 in development
+## 0.8.0 Preview 6
 
-The first increment adds per-account daily request limits and usage reporting to hosted Gemini reviews. Local Tools and personal desktop keys are independent. Multi-provider routing, model pinning and public web onboarding remain in development.
+[Website and setup guide](https://codenith.aditya-shank-1160.chatgpt.site) · [Gateway configuration](codenith-cloud/README.md#preview-6-model-gateway)
+
+In Agent, configure a model and key for each desired provider. Selecting one pins it. **Auto Routing** lets you choose which connected providers may receive prompts and project context for this window. Short requests prefer Gemini, large requests prefer Anthropic, with OpenAI next when available. Each temporary failure before a response can try the next allowed model. Authentication errors and partial streams stop the request. Check the Auto step for the model used. Local Tools and Ollama stay outside Auto.
+
+**Fast Tab Model** sets a separate model ID for the selected provider in this workspace. Choose a fast JSON-capable model. Clear the name to restore standard inline edits. Re-enable automatic suggestions after changing models. Fast requests include up to 1,800 preceding and 500 following characters, request up to 192 output tokens and time out after 4.5 seconds. Latency depends on the model and network. Tab uses the selected provider even in Auto.
+
+Set **Cloud Budget** rates separately for each desktop model before enabling a cap. To price a Tab model, temporarily select that ID in the provider menu and set its rates. An unpriced model is blocked when the cap is active. Failed or interrupted requests can retain a conservative reservation. Hosted review costs are accounted separately.
 
 ## 0.8.0 Preview 5
 

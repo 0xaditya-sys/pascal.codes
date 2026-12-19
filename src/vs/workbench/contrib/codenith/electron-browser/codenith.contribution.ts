@@ -193,6 +193,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private sidebar?: IWebviewElement;
 	private inlineRequested = false;
 	private automatic = false;
+	private autoRoutes?: Model[];
+	private tabName?: string;
 	private template?: Promise<string>;
 
 	constructor(
@@ -238,7 +240,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const limit = storage.getNumber(limitKey, StorageScope.WORKSPACE, 12);
 		if (validRequestLimit(limit)) { this.maxCalls = limit; }
 		this.model = storage.getObject<Model>(modelKey, StorageScope.PROFILE, local());
-		this.automatic = storage.get(autoKey, StorageScope.WORKSPACE) === JSON.stringify(this.model);
+		this.tabName = storage.get('codenith.tab.' + this.model.provider, StorageScope.WORKSPACE);
+		this.automatic = storage.get(autoKey, StorageScope.WORKSPACE) === JSON.stringify(this.tabModel());
 		this._register(this.textModels.registerTextModelContentProvider(scheme, {
 			provideTextContent: async uri => {
 				const text = this.reviews.get(uri.toString());
@@ -279,7 +282,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(this.editors.onDidActiveEditorChange(() => { this.completion?.cancel(); this.publish(); }));
 		this._register(languages.inlineCompletionsProvider.register({ scheme: 'file' }, {
-			displayName: 'Codenith', debounceDelayMs: 350,
+			displayName: 'Codenith', debounceDelayMs: 160,
 			provideInlineCompletions: async (doc, position, _context, token) => {
 				if ((!this.inlineRequested && !this.automatic) || !this.overlay.hidden || !this.trust.isWorkspaceTrusted() || this.model.provider === 'local') { return; }
 				const folder = this.workspace.getWorkspaceFolder(doc.uri);
@@ -294,11 +297,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				const offset = doc.getOffsetAt(position);
 				const text = doc.getValue();
 				try {
-					const credentials = await this.credentials();
+					const fast = !!this.tabName;
+					const credentials = await withCredentials(this.tabModel(), key => this.secrets.get(key));
 					if (source.token.isCancellationRequested || model !== this.model || !this.trust.isWorkspaceTrusted() || version !== doc.getVersionId()) { return; }
 					const suggestion = await this.channel.call<string | { insert: string; replace: string; statement?: string; importName?: string }>('inline', {
-						model: credentials, root: folder.uri.fsPath, path,
-						before: text.slice(Math.max(0, offset - 4500), offset), after: text.slice(offset, offset + 1600)
+						model: credentials, fast, root: folder.uri.fsPath, path,
+						before: text.slice(Math.max(0, offset - (fast ? 1800 : 4500)), offset), after: text.slice(offset, offset + (fast ? 500 : 1600))
 					}, source.token);
 					if (suggestion && !source.token.isCancellationRequested && !doc.isDisposed() && version === doc.getVersionId() &&
 						this.overlay.hidden && this.trust.isWorkspaceTrusted() && this.model === model && doc === getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) {
@@ -529,7 +533,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				id: session.id, title: session.title, step: session.turns[0].steps.at(-1)
 			})),
 			parentId: this.current?.parentId && this.threads.find(item => item.id === this.current?.parentId && item.root === this.root)?.id,
-			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.model.name, files: [...this.files], extra: [...this.extra.keys()], earlier: this.threads.filter(item => item.root === this.root && item !== this.current).slice(0, 30).map(item => ({ id: item.id, title: item.title })), selection: this.selection?.path ?? '',
+			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.autoRoutes ? t("Auto · {0} models", this.autoRoutes.length) : this.model.name, files: [...this.files], extra: [...this.extra.keys()], earlier: this.threads.filter(item => item.root === this.root && item !== this.current).slice(0, 30).map(item => ({ id: item.id, title: item.title })), selection: this.selection?.path ?? '',
 			activeFile: this.activeFile()?.path, automatic: this.automatic && this.model.provider !== 'local'
 		};
 		this.surfaces.forEach(panel => void panel.postMessage(state));
@@ -567,12 +571,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (this.model.provider === 'local') { return; }
 				if (!this.automatic && !(await this.dialogs.confirm({
 					message: t("Enable automatic Tab suggestions in this workspace?"),
-					detail: t("While you type, nearby code from eligible files will be sent to {0}. Model charges may apply.", this.model.name),
+					detail: t("While you type, nearby code from eligible files will be sent to {0}. Model charges may apply.", this.tabModel().name),
 					primaryButton: t("Enable Suggestions")
 				})).confirmed) { return; }
 				this.automatic = !this.automatic;
 				this.completion?.cancel();
-				this.storage.store(autoKey, this.automatic ? JSON.stringify(this.model) : '', StorageScope.WORKSPACE, StorageTarget.MACHINE);
+				this.storage.store(autoKey, this.automatic ? JSON.stringify(this.tabModel()) : '', StorageScope.WORKSPACE, StorageTarget.MACHINE);
 				this.publish();
 				return;
 			}
@@ -1389,12 +1393,48 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				description: this.storage.get('codenith.lastModel.' + provider.id, StorageScope.PROFILE) ??
 					(provider.secret ? t("Use an API key") : t("Local server on port 11434"))
 			})),
+			{ label: t("Auto Routing"), description: t("Choose connected models for this window"), id: 'auto' },
+			{ label: t("Fast Tab Model"), description: this.tabName ?? t("Use the selected provider"), id: 'tab' },
 			{ label: t("Cloud Budget"), description: t("Spending and model rates"), id: 'budget' },
 			{ label: t("Model Request Limit"), description: t("{0} per task", this.maxCalls), id: 'limit' },
 			{ label: t("Remove Provider Key"), description: '', id: 'forget' }
 		];
 		const picked = await this.quick.pick(choices, { title: t("Codenith Provider") });
 		if (!picked || this.running || this.delegates.size) { return; }
+		if (picked.id === 'auto') {
+			if (this.model.provider === 'local' || this.model.provider === 'ollama') { this.warn(t("Connect a cloud provider first.")); return; }
+			const options = [];
+			for (const provider of providers) {
+				const name = this.storage.get('codenith.lastModel.' + provider.id, StorageScope.PROFILE);
+				if (provider.secret && name && await this.secrets.get(provider.secret)) {
+					options.push({ label: provider.label, description: name, model: { name, provider: provider.id } });
+				}
+			}
+			if (!options.length) { this.warn(t("Connect a cloud model first.")); return; }
+			const selected = await this.quick.pick(options, { canPickMany: true, title: t("Auto · Select providers that may receive prompts and project context") });
+			if (!selected?.length || this.running || this.delegates.size) { return; }
+			if (!(await this.dialogs.confirm({
+				message: t("Allow model routing and fallback in this window?"),
+				detail: t("Any selected provider may receive your code and images. Retries count separately. Tab stays on {0}. Select a single provider from the main menu to pin it.", this.tabModel().name) + '\n' + selected.map(s => s.label + ' / ' + s.description).join('\n')
+			})).confirmed || this.running || this.delegates.size) { return; }
+			this.autoRoutes = selected.map(s => s.model);
+			this.automaticTools = false;
+			this.publish();
+			return;
+		}
+		if (picked.id === 'tab') {
+			if (this.model.provider === 'local') { this.warn(t("Select a provider or Ollama first.")); return; }
+			const name = (await this.quick.input({ title: t("Fast Tab Model · {0}", this.model.provider), value: this.tabName ?? this.model.name,
+				prompt: t("Use a low-latency JSON model on this provider. Clear to restore standard completions.") }))?.trim();
+			if (name === undefined) { return; }
+			this.tabName = name || undefined;
+			this.storage.store('codenith.tab.' + this.model.provider, this.tabName, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			this.automatic = false;
+			this.storage.remove(autoKey, StorageScope.WORKSPACE);
+			this.completion?.cancel();
+			this.publish();
+			return;
+		}
 		if (picked.id === 'budget') { await this.cloudBudget(); return; }
 		if (picked.id === 'limit') {
 			const input = await this.quick.input({
@@ -1413,6 +1453,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			const remove = await this.quick.pick(options, { title: t("Remove Provider Key") });
 			if (!remove || this.running || this.delegates.size) { return; }
 			await this.secrets.delete(remove.secret);
+			this.autoRoutes = undefined;
+			this.publish();
 			if (this.model.provider !== remove.id) { return; }
 			this.model = local();
 		} else if (picked.id === 'local') {
@@ -1442,6 +1484,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.completion?.cancel();
 		this.automaticTools = false;
 		this.skill = undefined;
+		this.autoRoutes = undefined;
+		this.tabName = this.storage.get('codenith.tab.' + this.model.provider, StorageScope.WORKSPACE);
 		this.storage.store(modelKey, this.model, StorageScope.PROFILE, StorageTarget.MACHINE);
 		this.automatic = false;
 		this.storage.remove(autoKey, StorageScope.WORKSPACE);
@@ -1877,9 +1921,16 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
+	private tabModel(): Model {
+		return { provider: this.model.provider, name: this.tabName || this.model.name };
+	}
+
 	private async credentials(): Promise<Model> {
-		const model = this.model;
-		return withCredentials(model, key => this.secrets.get(key));
+		const resolve = (model: Model) => withCredentials(model, key => this.secrets.get(key));
+		if (this.autoRoutes) {
+			return { provider: this.model.provider, name: 'Auto', routes: await Promise.all(this.autoRoutes.map(resolve)) };
+		}
+		return resolve(this.model);
 	}
 
 	private async send(prompt: string, check?: CheckResult, editOffset?: number): Promise<void> {

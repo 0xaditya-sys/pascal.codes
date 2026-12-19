@@ -58,7 +58,7 @@ test('a cancelled model task cannot publish a late result',async ctx=>{
 	const { call,create,env,pending }=fixture(ctx);
 	const space=await create();
 	assert.equal((await call({action:'run',space,rev:1,kind:'gemini',task:'Check'})).status,409);
-	env.GEMINI_API_KEY='fixture'; env.GEMINI_MODEL='fixture';
+	env.GEMINI_API_KEY='fixture'; env.GEMINI_MODEL='review-model';
 	let release;
 	const hold=new Promise(resolve=>release=resolve);
 	ctx.mock.method(globalThis,'fetch',async()=>{ await hold; return Response.json({choices:[{message:{content:JSON.stringify({report:'OK', changes:{'app.js':'bad'}})}}]}); });
@@ -409,4 +409,96 @@ test('model quota reserves atomically, counts failed dispatches and resets on a 
 	env.CODENITH_DAILY_MODEL_LIMIT='0';
 	assert.equal((await call(run)).status,429);
 	assert.equal(calls,2);
+});
+
+function providers(env) {
+	for (const p of ['GEMINI','ANTHROPIC','OPENAI']) {
+		env[p+'_API_KEY']='private-'+p;
+		env[p+'_MODEL']=p.toLowerCase()+'-test';
+		env[p+'_INPUT_USD_PER_MILLION']='1.50';
+		env[p+'_OUTPUT_USD_PER_MILLION']='6';
+	}
+}
+const answer = () => Response.json({usage:{prompt_tokens:1000,completion_tokens:100},choices:[{message:{content:'{"report":"Reviewed","changes":{}}'}}]});
+test('Auto falls back on temporary errors, isolates credentials and shows partial costs per account',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	const approved=(await call()).models;
+	assert.equal(approved.length,3);
+	const calls=[];
+	ctx.mock.method(globalThis,'fetch',async(url,options)=>{
+		const body=JSON.parse(options.body);
+		calls.push([new URL(url).hostname,options.headers.Authorization,body.model,body.max_completion_tokens]);
+		assert.equal(options.redirect,'error');
+		assert.ok(!options.body.includes('private-'));
+		return calls.length===1 ? new Response(null,{status:503}) : answer();
+	});
+	const task={action:'run',kind:'gemini',space,rev:1,route:'auto',task:'Inspect'};
+	assert.equal((await call(task)).status,409);
+	assert.equal((await call({...task,approved:['other']})).status,409);
+	assert.equal((await call({...task,approved})).status,202);
+	await Promise.all(pending);
+	assert.deepEqual(calls,[
+		['generativelanguage.googleapis.com','Bearer private-GEMINI','gemini-test',undefined],
+		['api.openai.com','Bearer private-OPENAI','openai-test',2500]
+	]);
+	const data=await call();
+	assert.equal(data.jobs[0].status,'completed');
+	assert.deepEqual(data.jobs[0].calls.map(c=>c.micros),[null,2100]);
+	assert.equal(data.quota.used,2);
+	assert.equal(data.costs.reduce((a,b)=>a+b.micros,0),2100);
+	assert.equal(data.costs.reduce((a,b)=>a+b.unpriced,0),1);
+	assert.deepEqual((await call(null,'other')).costs,[]);
+	assert.ok(!JSON.stringify(data).includes('private-'));
+});
+test('a pinned review cannot fail over or change provider on retry',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	const seen=[];
+	ctx.mock.method(globalThis,'fetch',async(url,options)=>{
+		const data=JSON.parse(options.body);
+		assert.equal(data.response_format,undefined);
+		seen.push(data.model);
+		return new Response(null,{status:429});
+	});
+	const req={action:'run',space,kind:'gemini',task:'Review',rev:1,route:'anthropic/anthropic-test'};
+	const job=await call(req);
+	await Promise.all(pending);
+	const retry={...req,action:'retry',confirmModel:true,job:job.id,route:'openai/openai-test'};
+	const second=await call(retry);
+	await Promise.all(pending);
+	env.ANTHROPIC_MODEL='changed';
+	assert.equal((await call({...retry,job:second.id})).status,409);
+	assert.deepEqual(seen,['anthropic-test','anthropic-test']);
+});
+test('Auto selects a large context route and respects daily limits on each attempt',async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	await call({action:'save',space,rev:1,files:{'long.js':'a'.repeat(13000)}});
+	const seen=[];
+	ctx.mock.method(globalThis,'fetch',async(url,options)=>{
+		seen.push(JSON.parse(options.body).model);
+		return new Response(null,{status:503});
+	});
+	env.CODENITH_DAILY_MODEL_LIMIT='1';
+	await call({action:'run',space,rev:2,kind:'gemini',task:'Review',route:'auto',approved:(await call()).models});
+	await Promise.all(pending);
+	assert.deepEqual(seen,['anthropic-test']);
+	assert.match((await call()).jobs[0].report,/Daily model/);
+});
+test('built-in jobs stay offline and a permanent model error never crosses providers',async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>{calls++;return new Response(null,{status:401});});
+	await call({action:'run',space,rev:1,kind:'audit'});
+	await Promise.all(pending);
+	assert.equal(calls,0);
+	await call({action:'run',space,rev:1,kind:'gemini',task:'Review',route:'auto',approved:(await call()).models});
+	await Promise.all(pending);
+	assert.equal(calls,1);
 });

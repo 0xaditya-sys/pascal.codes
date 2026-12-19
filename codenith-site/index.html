@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codenith — AI code editor for Windows</title>
+<meta name="description" content="Download the Codenith desktop preview. Work with an agent, edit code and review changes in one Windows app.">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--paper:#f5f4f2;--dim:#b6b4b1;--border:#ffffff24;--orange:#ffa87c}
+body{margin:0;background:#0c0c0d;color:var(--paper);font:1rem/1.55 system-ui,sans-serif;letter-spacing:-.018em}
+a{color:inherit;text-decoration:none}
+button{font:inherit;cursor:pointer;color:inherit}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #fda67d;outline-offset:4px}
+header,footer,.guide{max-width:1180px;margin:auto;padding:0 5%}
+header,nav,.brand,.actions,footer,.framebar,.switch,.row{display:flex;align-items:center}
+header,footer,.framebar,.row{justify-content:space-between}
+header{height:78px}
+.brand{font-size:1.36rem;letter-spacing:-.055em;font-weight:600;gap:9px}
+nav,.actions{gap:24px}
+nav a,footer,.guide p,.note{color:var(--dim)}
+nav a,footer a,.btn,button,.note{font-size:.9rem}
+a:hover:not(.btn){color:white;text-decoration:underline;text-underline-offset:5px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;border-radius:9px;border:1px solid #ffffff38;background:#19191bf2;color:white;padding:12px 20px;font-weight:550;transition:background .16s}
+.btn:hover{background:#313133}
+.btn.primary{background:#f8f6f3;color:#161613}
+.btn.primary:hover{background:#ffccb3}
+nav .btn{padding:7px 16px}
+.hero{text-align:center;padding:clamp(42px,6vw,90px) 18px 0;position:relative;isolation:isolate;overflow:hidden}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(2.9rem,6.2vw,6.1rem);letter-spacing:-.076em;line-height:1.04;font-weight:530;text-wrap:balance}
+.lede{margin:20px auto 26px;font-size:clamp(1.05rem,1.5vw,1.23rem);line-height:1.5;color:#cfcdcb;max-width:590px;text-wrap:balance}
+.actions{justify-content:center;gap:12px;flex-wrap:wrap}
+.note{margin:14px auto;display:block;font-size:.82rem}
+#landscape{position:absolute;z-index:-1;width:100%;height:660px;bottom:0;left:0;pointer-events:none}
+.demo{margin:74px auto 0;text-align:left;max-width:968px;border:1px solid #ffffff42;border-radius:15px;overflow:hidden;background:#18181a;box-shadow:0 28px 80px #09080999,0 0 0 7px #f8c5ac18}
+.framebar{padding:12px 20px;background:#111113;border-bottom:1px solid var(--border);font-size:.85rem;color:#c4c3c2;gap:8px}
+.switch{background:#222225;border-radius:7px;padding:3px}
+.switch button{line-height:1;border-radius:5px;padding:8px 18px;background:transparent;border:0;color:#bbb}
+.switch [aria-pressed=true]{background:#434346;color:#fff}
+.window{display:grid;grid-template-columns:22% 37% 41%;min-height:326px}
+.window>div{padding:25px 20px;border-right:1px solid var(--border);font-size:.93rem;min-width:0}
+.window .side{background:#121214;display:flex;flex-direction:column;gap:13px;color:#adacae;font-size:.86rem}
+.window .side b{background:#262628;border-radius:6px;padding:6px 9px;color:#fff;font-weight:500;margin:0 -9px}
+.chat{display:flex;flex-direction:column;gap:19px}
+.prompt,.composer{border-radius:12px;padding:12px 14px;background:#29292c;border:1px solid #ffffff12}
+.composer{margin-top:auto;color:#c5c5ca;font-size:.86rem}
+small{font-size:.8rem;color:#aba9ac}
+pre{font:clamp(.8rem,1.3vw,.97rem)/1.9 ui-monospace,Consolas,monospace;letter-spacing:-.04em;white-space:pre-wrap;overflow-wrap:anywhere;margin:24px 0 0}
+.file{background:#161618}
+em{color:#f9a980;font-style:normal}
+ins,del{display:block;text-decoration:none}
+ins{background:#1b3528;color:#acf0ba}
+del{background:#3e2026;color:#ffa5ac}
+.window.editor{grid-template-columns:22% 51% 27%}
+.editor .file{grid-row:1;grid-column:2}
+.editor .chat{grid-column:3}
+.guide{margin:96px auto;display:grid;grid-template-columns:42% 58%;gap:0}
+h2{font-weight:500;letter-spacing:-.06em;font-size:clamp(2.2rem,4vw,3.4rem);line-height:1.1}
+.guide p{margin:14px 0 18px;max-width:35rem}
+details{border-top:1px solid var(--border);padding:22px 0}
+details:last-child{border-bottom:1px solid var(--border)}
+summary{cursor:pointer;list-style:none;font-size:1.13rem;display:flex;justify-content:space-between;gap:16px}
+summary::-webkit-details-marker{display:none}
+summary:after{content:'+';color:var(--orange)}
+details[open] summary:after{content:'−'}
+details a{color:var(--orange);text-decoration:underline;text-underline-offset:4px}
+footer{margin-bottom:48px;gap:18px;flex-wrap:wrap}
+@media(max-width:760px){
+nav{gap:16px}nav .extra{display:none}
+.hero{padding-top:42px}
+.window,.window.editor{display:block}
+.window .side,#work .file,#work.editor .chat{display:none}
+#work.editor .file{display:block}
+.chat,.file{min-height:320px}
+.guide{display:block;margin:64px auto}
+h2{margin-bottom:32px}
+.framebar{padding:10px 12px}
+.switch button{padding:9px 13px}
+.demo{margin-top:54px}
+#landscape{height:560px}
+}
+@media(max-width:500px){.actions{display:grid;gap:10px}.btn{padding:11px 16px}header{height:64px}nav a:first-child{display:none}.framebar>small{display:none}.note{max-width:260px}}
+</style>
+</head>
+<body>
+<header>
+<a class="brand" href="#top"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1 30 9 23 13 16 9 5 15 5 23 1 21 1 9Z" fill="#fff"/><path d="M6 16 16 10.5 22 14 13 19 20 23 31 17 31 23 16 31 6 25Z" fill="#ffae83"/></svg>Codenith</a>
+<nav><a href="#setup">Get started</a><a class="extra" href="https://github.com/0xaditya-sys/pascal.codes">GitHub</a><a class="btn" href="https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.8.0-preview.6">Release notes</a></nav>
+</header>
+<main id="top">
+<section class="hero">
+<canvas id="landscape" aria-hidden="true"></canvas>
+<h1>From prompt to patch.</h1>
+<p class="lede">Ask an agent to make a change, then open the diff and refine it in the same editor. Bring your own model or run one locally.</p>
+<div class="actions">
+<a class="btn primary" href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-0.8.0-preview.6-windows-x64.zip"><svg width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M0 2 7 1v6H0Zm8-1 8-1v7H8ZM0 8h7v7l-7-1Zm8 0h8v8l-8-1Z"/></svg>Download for Windows</a>
+<a class="btn" href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/Codenith-Web-0.8.0-preview.6.zip">Offline web ZIP</a>
+</div>
+<a href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/SHA256SUMS.txt" class="note">0.8.0 Preview 6 · Windows x64 · Unsigned · SHA-256</a>
+<div class="demo" aria-label="Interactive example">
+<div class="framebar"><span>storefront</span><div class="switch" role="group" aria-label="Example view"><button aria-pressed="true" id="agent">Agent</button><button aria-pressed="false" id="editor">Editor</button></div><small>Example project</small></div>
+<div class="window" id="work">
+<div class="side" id="side"><small>Threads</small><b>Fix free shipping</b><span>Update cart totals</span><span>Review checkout tests</span></div>
+<div class="chat"><div class="prompt">Give customers free shipping on orders of exactly $50, too.</div>
+<div><small>Read shipping.ts</small><p style="margin-top:8px">The threshold excludes $50. I changed the comparison to include the boundary.</p></div>
+<div class="composer row"><span>shipping.ts</span><span style="color:#acf0ba">+1 <span style="color:#ffa5ac">−1</span></span></div></div>
+<div class="file"><div class="row"><span>shipping.ts</span><small id="review">Proposed change</small></div>
+<pre id="patch"><em>export function</em> shipping(
+  total: number
+) {
+<del>−  if (total &gt; 50) return 0;</del><ins>+  if (total &gt;= 50) return 0;</ins>   return 5;
+}</pre>
+<pre id="source" hidden><em>export function</em> shipping(
+  total: number
+) {
+  <em>if</em> (total &gt;= 50) <em>return</em> 0;
+  <em>return</em> 5;
+}</pre></div></div></div>
+</section>
+<section class="guide" id="setup">
+<h2>First steps</h2>
+<div>
+<details open><summary>Open your first project</summary><p>Extract the entire Windows ZIP to a new folder. Check the <a href="https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.8.0-preview.6/SHA256SUMS.txt">SHA-256 checksum</a> before opening Codenith.exe. This preview is unsigned and updates manually.</p><p>Open a trusted folder and choose Agent or Editor in the title bar. Local Tools works offline without an API key.</p></details>
+<details><summary>Connect a model</summary><p>Open the model menu in Agent. Choose OpenAI, Anthropic or Gemini and enter your model ID and key. Choose Ollama for a model running on your computer.</p><p>Choose Auto Routing to allow selected providers to handle a request. Pick a single provider to pin your model. For automatic completions, choose Fast Tab Model and enable Tab suggestions. Cloud providers may charge for each attempt.</p></details>
+<details><summary>Review changes in a browser</summary><p>Extract the offline web ZIP and open index.html. Choose Copy for Web in your desktop thread to bring a conversation into the browser. Review the text before sharing it.</p><p>Live thread sync requires a <a href="https://github.com/0xaditya-sys/pascal.codes/tree/main/codenith-cloud">private cloud deployment</a> and a paired browser tab. The public download page stores no project files.</p></details>
+</div></section>
+</main>
+<footer><span>Codenith · Built on Code – OSS</span><nav><a href="https://github.com/0xaditya-sys/pascal.codes">Source</a><a href="https://github.com/0xaditya-sys/pascal.codes/issues">Report an issue</a></nav></footer>
+<script>
+const byId=id=>document.getElementById(id);
+const threads=byId('side').innerHTML;
+function view(edit){
+ byId('work').classList.toggle('editor',edit);
+ byId('source').hidden=!edit;
+ byId('patch').hidden=edit;
+ byId('review').textContent=edit?'TypeScript':'Proposed change';
+ byId('side').innerHTML=edit?'<small>Explorer</small><b>shipping.ts</b><span>cart.ts</span><span>checkout.test.ts</span>':threads;
+ byId('agent').setAttribute('aria-pressed',String(!edit));
+ byId('editor').setAttribute('aria-pressed',String(edit));
+}
+byId('agent').onclick=()=>view(false);
+byId('editor').onclick=()=>view(true);
+// Deterministic contour illustration, drawn once per layout change.
+function landscape(){
+ const canvas=byId('landscape'),w=canvas.clientWidth,h=canvas.clientHeight,r=Math.min(devicePixelRatio,2);
+ canvas.width=w*r;canvas.height=h*r;
+ const c=canvas.getContext('2d');c.scale(r,r);
+ const sky=c.createLinearGradient(0,0,0,h);
+ for(const [offset,color] of [[0,'#0c0c0d'],[.21,'#20181e'],[.38,'#855053'],[.52,'#ff8954'],[.65,'#ffc28a'],[1,'#100e13']])sky.addColorStop(offset,color);
+ c.fillStyle=sky;c.fillRect(0,0,w,h);
+ let seed=948;
+ function rand(){seed=(seed*16807)%2147483647;return seed/2147483647}
+ for(let i=0;i<19000;i++){c.fillStyle='rgba(255,220,192,'+rand()*.14+')';c.fillRect(rand()*w,h*(.12+rand()*.8),1,1)}
+ for(let j=0;j<8;j++){
+  const y=h*(.55+j*.078),phase=j*3.24;
+  c.beginPath();c.moveTo(0,h);
+  for(let x=0;x<=w+2;x+=2){
+   const u=x/w;
+   const ridge=Math.sin(u*15+phase)*24+Math.sin(u*33+2*phase)*12+Math.sin(u*78-phase)*6+Math.sin(u*186+phase)*3+rand()*3;
+   c.lineTo(x,y+ridge-h*.23*Math.pow(Math.abs(2*u-1),1.35));
+  }
+  c.lineTo(w,h);c.fillStyle=['#a35746','#79403c','#582e31','#40262e','#34212a','#241c23','#161318','#0c0c0d'][j];c.fill();
+ }
+ const shade=c.createLinearGradient(0,h*.67,0,h);shade.addColorStop(0,'#0c0c0d00');shade.addColorStop(1,'#0c0c0d');c.fillStyle=shade;c.fillRect(0,0,w,h);
+}
+landscape();new ResizeObserver(landscape).observe(byId('landscape'));
+</script></body></html>

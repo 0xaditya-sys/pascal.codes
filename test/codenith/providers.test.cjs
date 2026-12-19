@@ -113,3 +113,44 @@ test('comparison CLI keeps model responses separate and removes temporary worktr
 	assert.equal((await git('worktree', 'list', '--porcelain')).stdout.match(/^worktree /gm).length, 1);
 	assert.equal(await readFile(join(root, 'config.js'), 'utf8'), 'const greeting = "hello";');
 });
+
+test('desktop Auto meters each attempt, reports the winning model and respects pins', async ctx => {
+	const { connect } = require('../../out/vs/platform/codenith/electron-main/agent.js');
+	const routes = ['openai','gemini','anthropic'].map(provider => ({ provider, name: provider + '-model', key: provider + '-key' }));
+	const calls = [];
+	const served = [];
+	let charges = 0;
+	const controller = new AbortController();
+	ctx.mock.method(globalThis, 'fetch', async (url, options) => {
+		const body = JSON.parse(options.body);
+		calls.push(body.model);
+		assert.equal(options.headers.Authorization, 'Bearer ' + body.model.replace('-model','-key'));
+		assert.doesNotMatch(options.body, /-key/);
+		if (body.model === 'gemini-model') { return new Response(null, { status: 503 }); }
+		return Response.json({ choices: [{ message: { content: '{"insert":"hello"}' } }] });
+	});
+	const run = (m, content) => connect(m, controller.signal, s => s, undefined, () => charges++, undefined, false, id => served.push(id))([{role:'user', content}]);
+	const auto = {provider:'openai',name:'Auto',routes};
+	await run(auto, 'short');
+	await run(auto, 'a'.repeat(13000));
+	await assert.rejects(run(routes[1], 'pinned'), /temporarily unavailable/);
+	controller.abort();
+	await assert.rejects(run(auto, 'cancelled'));
+	assert.deepEqual(calls, ['gemini-model','openai-model','anthropic-model','gemini-model']);
+	assert.deepEqual(served, ['openai / openai-model','anthropic / anthropic-model']);
+	assert.equal(charges,4);
+});
+
+test('Fast Tab caps output and never delegates a pinned request', async ctx => {
+	const { connect } = require('../../out/vs/platform/codenith/electron-main/agent.js');
+	const seen = [];
+	ctx.mock.method(globalThis, 'fetch', async (url, options) => {
+		const body = JSON.parse(options.body);
+		seen.push([body.model, body.max_completion_tokens, body.max_tokens]);
+		return Response.json({choices:[{message:{content:'{"insert":"text"}'}}]});
+	});
+	for (const provider of ['openai','ollama']) {
+		await connect({provider,name:'tab',key:'k'}, new AbortController().signal, s=>s, undefined, undefined, undefined, true)([{role:'user',content:'complete'}]);
+	}
+	assert.deepEqual(seen,[['tab',192,undefined],['tab',undefined,192]]);
+});

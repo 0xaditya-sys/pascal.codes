@@ -18,7 +18,7 @@ Preview 5 development adds explicit import and download of codenith.thread.v1 co
 
 ## Tasks and environments
 
-The dashboard saves up to 100 task drafts per user. Select a workspace to associate a task with its files. Archiving keeps the task available for restore or deletion. Deleting a workspace also deletes its associated drafts. Prepare review opens the Gemini form when configured. Run requires confirmation. Code reviews links to projects with model reports or proposed edits.
+The dashboard saves up to 100 task drafts per user. Select a workspace to associate a task with its files. Archiving keeps the task available for restore or deletion. Deleting a workspace also deletes its associated drafts. Prepare review opens the AI review form when configured. Run requires confirmation. Code reviews links to projects with model reports or proposed edits.
 
 Environments stores up to 30 shortcuts per user with a repository, optional branch and optional Codespace name. Copy the machine name from GitHub to resume that specific machine. Without a name, the link opens GitHub’s creation screen. Review GitHub's compute, retention and storage terms there. Terminal setup provides copyable install and full-history commands. These commands run in the external GitHub terminal. Manage secrets on GitHub. Forget removes the shortcut only. An environment does not synchronize files with the small hosted editor.
 
@@ -26,7 +26,7 @@ Environments stores up to 30 shortcuts per user with a repository, optional bran
 
 Ten workspaces per account, 24 text files and 48 KiB of serialized files per project. Save before running. The worker scans unfinished work, trims whitespace or proposes literal replacements. It keeps the 50 latest jobs per project and shows the last 20. You can leave the page after submission. Reopen the workspace to review. Cancellation discards late results and cannot recall a model request. Interrupted short tasks expire after 45 seconds. Select Retry in the job history to repeat a failed task on its original saved revision. The server reuses the original task, checks ownership and allows one successor per failed attempt, with three attempts total. Model retries require a fresh confirmation. No shell, VM, package installation or arbitrary code execution is provided in the browser.
 
-Optional Gemini reviews require server-only GEMINI_API_KEY and GEMINI_MODEL bindings. When selected, these send your task and all saved files to Google. Use a dedicated provider quota. Keep credentials and sensitive material out of files. The default installation has built-in jobs only. Model output is untrusted and always requires human review. Deleting the project deletes its stored job history.
+AI review sends the prompt and all saved files to the confirmed providers. Use a dedicated provider quota. Keep credentials and sensitive material out of files. The default installation has built-in jobs only. Model output is untrusted and always requires human review. Deleting the project deletes its stored job history.
 
 ## GitHub-hosted model
 
@@ -65,6 +65,14 @@ Each completed round saves a checkpoint. GitHub keeps artifacts for seven days. 
 
 An approved draft requires write access for contents and pull requests plus the repository setting allowing Actions to create pull requests. A clean GitHub-hosted job checks the selected paths and exact base, creates codenith/agent-RUN_ID and opens a draft against main. It does not merge, overwrite an existing branch or reopen a closed PR. A changed base or permission failure stops publication. If a branch was pushed before a failure, retries only reuse the identical commit tree. A verified proposal is still downloadable when PR creation is disabled.
 
-## Preview 6 model limits
+## Preview 6 model gateway
+
+The authenticated workspace API routes AI reviews to OpenAI, Anthropic or Gemini. Set server-only secrets OPENAI_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY and configure the corresponding OPENAI_MODEL, ANTHROPIC_MODEL or GEMINI_MODEL. Use IDs supporting the provider's chat compatibility endpoint and JSON output. Providers missing either binding are hidden. No key is bundled. Built-in jobs remain available with all keys unset.
+
+Choose **Pin** to use one exact model or **Auto** to allow the listed models. The review task retains its legacy API kind gemini for compatibility. Legacy submissions default to Gemini. A pinned request supplies route as provider/model. Auto requires route auto and approved, an explicit array of IDs from the authenticated models list. Save and retry preserve that list. Removing a pinned model or changing an approved ID blocks the retry. At up to 12,000 bytes, Auto prefers Gemini, OpenAI, Anthropic. Larger jobs prefer Anthropic, OpenAI, Gemini. Network errors, timeouts, HTTP 408, 429 and temporary server errors can trigger a new attempt. Each provider has an eight-second deadline. Review proposals before applying.
+
+For estimates, set each provider's INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILLION with its uppercase prefix, for example OPENAI_INPUT_USD_PER_MILLION and OPENAI_OUTPUT_USD_PER_MILLION. Configure both decimal rates in USD per million tokens for the selected model. The gateway multiplies reported input and output tokens by the rates and rounds to microdollars. It shows unpriced attempts separately. The estimate excludes discounts, tax, tier changes and extra provider charges. The provider invoice is authoritative. Daily per-account totals in model_cost survive workspace deletion. A worker interruption before recording a receipt may leave a counted request without a cost entry.
+
+### Limits
 
 The model_usage migration stores an account ID, UTC day and request count. Set CODENITH_DAILY_MODEL_LIMIT to an integer from 0 through 99999999 to cap hosted model calls per account per UTC day. Omit it to count requests without imposing a daily cap. An invalid value blocks hosted model requests. The server reserves a slot just before dispatch, including retries and provider failures. Built-in jobs and desktop requests do not consume this quota. The limit counts requests regardless of their price.
