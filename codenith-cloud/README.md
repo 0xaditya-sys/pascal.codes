@@ -76,3 +76,9 @@ For estimates, set each provider's INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILL
 ### Limits
 
 The model_usage migration stores an account ID, UTC day and request count. Set CODENITH_DAILY_MODEL_LIMIT to an integer from 0 through 99999999 to cap hosted model calls per account per UTC day. Omit it to count requests without imposing a daily cap. An invalid value blocks hosted model requests. The server reserves a slot just before dispatch, including retries and provider failures. Built-in jobs and desktop requests do not consume this quota. The limit counts requests regardless of their price.
+
+## Stable preparation · account archive
+
+Choose Settings, then Export account data. The download contains a JSON Lines header with format codenith-account-v1 followed by records tagged by section. It covers the profile, saved workspaces, task drafts, environment shortcuts, manual threads, retained sync checkpoints, jobs and model usage. Sign-in sessions, provider keys and active cloud machines are excluded. Private material contained in prompts or files remains in the archive. Store it securely.
+
+Each page is scoped to the signed-in owner. The archive reads saved data in batches and does not lock projects, so avoid changing records on other devices while it runs. Large histories can take several minutes. The existing workspace-only JSON download remains available.

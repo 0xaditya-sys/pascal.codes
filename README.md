@@ -8,6 +8,10 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. This Windows preview is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 0.8.0 stable preparation
+
+The first release candidate is in development. The hosted dashboard adds an account archive under Settings. Release downloads above stay on Preview 6 during validation. Stable still needs deployment recovery testing, account deletion, monitoring and repeated end-to-end verification.
+
 ## 0.8.0 Preview 6
 
 [Website and setup guide](https://codenith.aditya-shank-1160.chatgpt.site) · [Gateway configuration](codenith-cloud/README.md#preview-6-model-gateway)

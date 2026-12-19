@@ -502,3 +502,39 @@ test('built-in jobs stay offline and a permanent model error never crosses provi
 	await Promise.all(pending);
 	assert.equal(calls,1);
 });
+
+test('account export paginates only the signed-in user data and excludes credentials', async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	const space=await create();
+	await call({action:'create',name:'Other',files:{'file.js':'somebody else'}},'other');
+	await call({action:'profile',nickname:'Test User'});
+	await call({action:'run',space,rev:1,kind:'audit'});
+	await Promise.all(pending);
+	await env.DB.prepare("INSERT INTO github_sessions (id,owner,handle,expires,secret) VALUES(?,?,?,?,?)").bind('s','me','h',1,'excluded').run();
+	for (let rev=1;rev<=3;rev++) {
+		await env.DB.prepare("INSERT INTO sync_points VALUES(?,?,?,?,?,?,?)").bind('me','thread',rev,'title','test',1,JSON.stringify({draft:'rev'+rev})).run();
+	}
+	const action='accountExport';
+	const index=await call({action});
+	assert.equal(index.format,'codenith-account-v1');
+	assert.equal((await call({action,section:'github_sessions'})).status,400);
+	assert.equal((await call({action,section:'jobs',cursor:-1})).status,400);
+	assert.equal((await call({action,section:'jobs'},'')).status,401);
+	const all={};
+	for(const section of index.sections){
+		all[section]=[];
+		let cursor=0;
+		do {
+			const result=await call({action,section,cursor});
+			assert.equal(result.status,200);
+			assert.ok(result.next===null || result.next>cursor);
+			all[section].push(...result.rows);
+			cursor=result.next;
+		}while(cursor!==null);
+	}
+	assert.equal(all.profiles[0].nickname,'Test User');
+	assert.equal(all.spaces.length,1);
+	assert.equal(all.jobs[0].space,space);
+	assert.deepEqual(all.sync_points.map(p=>p.doc.draft),['rev1','rev2','rev3']);
+	assert.doesNotMatch(JSON.stringify(all),/excluded|somebody else|"owner"/);
+});

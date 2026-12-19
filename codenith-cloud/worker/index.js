@@ -131,6 +131,36 @@ async function sessionKey(request) {
 async function linked(db, user, key) {
 	return key ? query(db,'SELECT * FROM github_sessions WHERE owner=? AND id=? AND expires>? AND login IS NOT NULL',user,key,Date.now()).first() : null;
 }
+// Export only account content. Keep session handles, credentials and internal owner IDs out of the archive.
+const sections = new Map([
+	['profiles', ['nickname', 1]],
+	['spaces', ['id,name,rev,modified,files', 8]],
+	['environments', ['id,repo,branch,machine,created', 30]],
+	['tasks', ['id,space,prompt,created,archived', 50]],
+	['threads', ['id,title,transcript,draft,rev,modified', 6]],
+	['sync_points', ['id,rev,title,label,modified,doc', 1]],
+	['jobs', ['id,space,rev,kind,task,status,created,report,changes,retry_parent,attempt,route,approved,calls', 8]],
+	['model_usage', ['day,used', 1]],
+	['model_cost', ['day,model,attempts,unpriced,micros', 100]]
+]);
+async function exportPage(db, user, input) {
+	if (input.section === undefined) { return json({format:'codenith-account-v1',sections:[...sections.keys()]}); }
+	const cursor = input.cursor ?? 0;
+	const section = sections.get(input.section);
+	requireValue(section && Number.isSafeInteger(cursor) && cursor >= 0, 'Invalid export section or cursor.');
+	const [columns,limit] = section;
+	const rows = (await query(db, 'SELECT rowid AS serial,'+columns+' FROM '+input.section+
+		' WHERE owner=? AND rowid>? ORDER BY rowid LIMIT ?', user, cursor, limit).all()).results;
+	const next = rows.length === limit ? rows.at(-1).serial : null;
+	for (const row of rows) {
+		delete row.serial;
+		for (const column of ['files','transcript','doc','changes','approved','calls']) {
+			if (typeof row[column] === 'string') { row[column] = JSON.parse(row[column]); }
+		}
+	}
+	return json({ rows, next });
+}
+
 async function account(db,user,key,env) {
 	const profile = await query(db,'SELECT nickname FROM profiles WHERE owner=?',user).first();
 	const current = await linked(db,user,key);
@@ -567,6 +597,7 @@ async function route(request, env, ctx) {
 		const profile = await account(db,user,key,env);
 		return Response.json(profile,{headers:{...headers,...!profile.github && {'Set-Cookie':cookie('',0)}}});
 	}
+	if (action === 'accountExport') { return exportPage(db,user,input); }
 	if (action === 'export') {
 		const spaces = (await query(db,'SELECT name,rev,modified,files FROM spaces WHERE owner=? ORDER BY name',user).all()).results;
 		return json({workspaces:spaces.map(row=>({...row,files:JSON.parse(row.files)}))});
@@ -895,6 +926,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <p>Disconnect stops access in Codenith. Saved copies remain. Manage the underlying grant in your GitHub or ChatGPT settings.</p>
  <div role="status" id="accountMessage"></div><a hidden target="_top" id="reauth" href="/signin-with-chatgpt?return_to=%2F">Authorize GitHub access</a>
  <h2>Workspace data</h2><button id="export">Download saved workspaces</button>
+ <button id="accountExport">Export account data</button>
 </dialog>
 <dialog id="importer"><form id="repoform">
  <strong>Import from GitHub</strong>
@@ -1563,6 +1595,30 @@ $('endAll').onclick=()=>manage(async()=>{
  if (confirm('Disconnect GitHub from all your Codenith sessions? Saved files stay in their workspaces.')) {
   showProfile(await request({action:'disconnect',all:true}));
  }
+});
+$('accountExport').onclick=()=>manage(async()=>{
+ if(!confirm('Download your saved account data, including private code, prompts and checkpoints? Keep the archive private. Changes made during export may be missing.')){return;}
+ const action='accountExport';
+ const {format,sections}=await request({action});
+ const chunks=[JSON.stringify({format,started:new Date().toISOString()})+'\n'];
+ let bytes=0;
+ for(const section of sections){
+  let cursor=0;
+  do {
+   $('accountMessage').textContent='Exporting '+section+' · '+(bytes/1048576).toFixed(1)+' MB';
+   const page=await request({action,section,cursor});
+   const part=new Blob(page.rows.map(record=>JSON.stringify({section,record})+'\n'));
+   bytes+=part.size;
+   chunks.push(part);
+   cursor=page.next;
+  } while(cursor!==null);
+ }
+ const link=el('a','');
+ link.href=URL.createObjectURL(new Blob(chunks,{type:'application/x-ndjson'}));
+ link.download='codenith-account-'+new Date().toISOString().slice(0,10)+'.jsonl';
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+ $('accountMessage').textContent='Archive ready. Check your downloads and store the file privately.';
 });
 $('export').onclick=()=>manage(async()=>{
  const data=await request({action:'export'});
