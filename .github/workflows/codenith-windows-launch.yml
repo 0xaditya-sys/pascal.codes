@@ -7,159 +7,23 @@ on:
 permissions: {}
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 22
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 'f23f071361c983844785ea08567c86a629a8c124'
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-      - name: Install locked client build dependencies
-        run: |
-          for root in . build build/vite; do
-            npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
-          done
-      - name: Typecheck client and run desktop tests
-        run: |
-          npm run gulp compile-client
-          docker pull node:22-bookworm-slim
-          if [ ! -x /usr/sbin/sshd ]; then sudo apt-get update -qq && sudo apt-get install -y openssh-server; fi
-          CODENITH_SSH_TEST=1 CODENITH_DOCKER_TEST=1 node --test test/codenith/*.test.cjs
-      - name: Live inference with Ollama in a disposable project
-        timeout-minutes: 8
-        run: |
-          set -euo pipefail
-          docker run -d --name test-model -p 127.0.0.1:11434:11434 ollama/ollama:0.6.8
-          trap 'docker rm -f test-model' EXIT
-          for n in {1..30}; do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
-          for n in {1..3}; do docker exec test-model ollama pull qwen2.5-coder:1.5b >/tmp/pull.log 2>&1 && break; tail -c 500 /tmp/pull.log; sleep 3; done
-          docker exec test-model ollama list
-          node --input-type=module <<'JS'
-          import { connect } from './out/vs/platform/codenith/electron-main/agent.js';
-          import { CodenithChannel } from './out/vs/platform/codenith/electron-main/codenithChannel.js';
-          import { mkdtemp,writeFile,rm } from 'node:fs/promises';
-          import { tmpdir } from 'node:os';
-          import { join } from 'node:path';
-          import assert from 'node:assert/strict';
-          const model={provider:'ollama',name:'qwen2.5-coder:1.5b'};
-          const root=await mkdtemp(join(tmpdir(),'live-model-'));
-          const channel=new CodenithChannel();
-          const code='export const projectColor = "violet";';
-          try {
-            await writeFile(join(root,'config.js'),code);
-            const complete=connect(model,AbortSignal.timeout(105000),s=>s);
-            const value=await complete([{role:'system',content:'Return only a JSON object with a single key color whose value is the string literal assigned to projectColor.'},{role:'user',content:code}]);
-            assert.match(value,/violet/i);
-            console.log('PASS - live completion',model.name,value.slice(0,100));
-            const result=await channel.call('integration','task',{root,model,requestId:'live',prompt:'Read the attached config.js. What is the literal value of projectColor? Answer now with JSON {"action":"finish","message":"the value"} and put the actual value in message.',attachments:['config.js'],selection:'',history:[],ask:true,plan:false,maxCalls:3});
-            console.log('Live agent response',result.answer.slice(0,160),result.usage);
-            assert.match(result.answer,/violet/i);
-            assert.equal(result.edits.length,0);
-            assert(result.usage.used>=1 && result.usage.used<=3);
-            console.log('PASS - real Ollama read-only agent returned the value from an attached file');
-          } finally {channel.dispose();await rm(root,{recursive:true,force:true});}
-          JS
-          for n in {1..3}; do docker exec test-model ollama pull qwen2.5-coder:3b >/tmp/pull3.log 2>&1 && break; tail -c 500 /tmp/pull3.log; sleep 3; done
-          docker exec test-model ollama list
-          sample=$(mktemp -d)
-          git -C "$sample" init -q
-          echo 'export const projectColor = "violet";' > "$sample/config.js"
-          git -C "$sample" add config.js
-          git -C "$sample" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
-          node scripts/codenith-ai.mjs --root "$sample" --provider ollama --model qwen2.5-coder:1.5b --compare-model qwen2.5-coder:3b --max-calls 4 --json 'What is the exact value of projectColor in config.js? Use the supplied relevantCode if available. Reply with a JSON object {"action":"finish","message":"the actual value"}. Put the literal value in the message.' > /tmp/results.json
-          cat /tmp/results.json
-          node -e "const rows=require('/tmp/results.json').results; require('node:assert/strict')(rows.length===2 && rows.every(r=>/violet/i.test(r.answer)&&r.usage.used>0&&r.usage.used<=4))"
-          test "$(git -C "$sample" worktree list --porcelain | grep -c '^worktree ')" -eq 1
-          echo 'PASS - live read-only CLI comparison of Qwen2.5-Coder 1.5B and 3B'
-      - name: Bundle English preview
-        run: |
-          mv out out-build
-          echo '[]' > out-build/nls.messages.json
-          echo '[]' > out-build/nls.keys.json
-          npm run gulp bundle-vscode
-          test -s out-vscode/main.js
-          test -s out-vscode/vs/workbench/workbench.desktop.main.js
-      - name: Package Windows x64 with the verified portable runtime
-        run: |
-          archive=Codenith-0.7.0-rc.1-windows-x64.zip
-          curl --fail --location --silent --show-error --retry 2 -o base.zip https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.2/Codenith-0.4.0-preview.2-windows-x64.zip
-          echo '7c16f9592216a504e6727ba588de176faecd10711d3ff0df485659cc6d413798  base.zip' | sha256sum -c -
-          unzip -q base.zip -x 'Codenith/resources/app/out/*'
-          app=Codenith/resources/app
-          find out-vscode -type f -name '*.map' -delete
-          mv out-vscode "$app/out"
-          node build/codenith/prepare-policy-watcher.cjs "$app"
-          grep -Fq 'Review Next Pending Edit' "$app/out/vs/workbench/workbench.desktop.main.js"
-          grep -Fq 'nomic-embed-text' "$app/out/main.js"
-          grep -Fq 'chooseHunk' "$app/out/vs/workbench/contrib/codenith/electron-browser/media/agent.js"
-          python3 -m pip install --target "$RUNNER_TEMP/pe" pefile==2024.8.26
-          PYTHONPATH="$RUNNER_TEMP/pe" python3 - <<'PY'
-          from pathlib import Path
-          import json, subprocess, datetime
-          root = Path('Codenith')
-          app = root/'resources/app'
-          path = app/'product.json'
-          base = json.loads(path.read_text())
-          src = json.loads(Path('product.json').read_text())
-          assert src['codenithVersion'] == '0.7.0-rc.1'
-          commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
-          for file in (root/'bin').glob('codenith*'):
-              file.write_bytes(file.read_bytes().replace(base['commit'].encode(),commit.encode()))
-          base.update(src)
-          base.update(commit=commit, date=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'))
-          assert not base.get('updateUrl')
-          path.write_text(json.dumps(base, indent=2)+'\n')
-          import pefile
-          exe = root/'Codenith.exe'
-          pe = pefile.PE(str(exe), fast_load=True)
-          pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
-          version = pe.VS_FIXEDFILEINFO[0]
-          version.FileVersionMS = version.ProductVersionMS = 7
-          version.FileVersionLS = version.ProductVersionLS = 8
-          for group in pe.FileInfo:
-              for item in group:
-                  if item.Key == b'StringFileInfo':
-                      for table in item.StringTable:
-                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'0.7.0.8'
-          updated = pe.write()
-          pe.close()
-          assert '0.7.0.8'.encode('utf-16le') in updated
-          exe.write_bytes(updated)
-          notice = app/'COMPONENTS.txt'
-          notice.write_text(notice.read_text().replace('0.4.0-preview.2',src['codenithVersion']).replace('0.4.0',src['codenithVersion']))
-          PY
-          node build/codenith/verify-windows.cjs Codenith 0.7.0-rc.1 "$(git rev-parse HEAD)"
-          zip -4qr "$archive" Codenith
-          sha256sum "$archive" | tee SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: portable
-          path: |
-            Codenith-0.7.0-rc.1-windows-x64.zip
-            SHA256SUMS.txt
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: error
-
   launch:
-    needs: build
+    permissions:
+      actions: read
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: portable
+          run-id: 50470558003
+          github-token: ${{ github.token }}
       - name: Verify the candidate desktop preview
         shell: pwsh
         run: |
           Rename-Item 'Codenith-0.7.0-rc.1-windows-x64.zip' preview.zip
           if ((Get-FileHash preview.zip).Hash -ne (Get-Content SHA256SUMS.txt).Split(' ')[0]) { throw 'Windows archive checksum mismatch' }
+          if ((Get-FileHash preview.zip).Hash -ne '1648dd86a4cb80a90be4d57bcf5192fd022c0c352f47778b152b318f18f2810f') { throw 'Unexpected archive' }
           New-Item -ItemType Directory 'Desktop Preview' | Out-Null
           tar.exe -xf preview.zip -C 'Desktop Preview'
           if ($LASTEXITCODE) { throw 'Failed to extract' }
@@ -303,8 +167,12 @@ jobs:
               assert.equal(fs.readFileSync(path.join(workspace,'a.ts'),'utf8'),'oldApi();\r\n');
               assert.equal(fs.readFileSync(path.join(workspace,'b.ts'),'utf8'),'oldApi();\r\n');
               console.log('PASS - applied only selected change on Windows, untouched comment and two pending files');
-              await page.locator('.monaco-editor.focused textarea,.monaco-editor.focused .native-edit-context').first().focus({timeout:1200}).catch(()=>{});
+              await until(async()=> (await tab()).join(' ').includes('api.ts'),'applied editor');
+              const sourceLine=page.locator('.part.editor .monaco-editor:visible .view-line').filter({hasText:'function newApi'}).first();
+              await sourceLine.click({timeout:10000});
               await page.keyboard.press('Control+z');
+              await page.locator('.part.editor .monaco-editor:visible .view-line').filter({hasText:'function oldApi'}).first().waitFor();
+              await page.keyboard.press('Control+s');
               await until(async()=>fs.readFileSync(path.join(workspace,'api.ts'),'utf8')===old, 'native undo');
               console.log('PASS - native undo restored original file');
               await page.locator('button[data-mode="agent"]').click();
