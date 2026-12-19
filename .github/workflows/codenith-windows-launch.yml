@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '830b48e5aeed4a9d3507648a42d3899e8f841077'
+          ref: 'c7b6c688238ad14d5fe228a2c90f7121f831586a'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -504,6 +504,13 @@ jobs:
                 await agent.locator('.accept').first().waitFor();
                 assert.equal(fs.readFileSync(tracked,'utf8'),initial);
                 assert.equal(git('worktree','list','--porcelain').match(/^worktree /gm).length,1);
+                fs.writeFileSync(tracked,initial.replace('small','medium'));
+                await agent.locator('.accept').first().click();
+                await agent.locator('.resolve').first().click();
+                await dialog.locator('.monaco-button').filter({hasText:'Use Proposal'}).first().click();
+                await agent.locator('.accept').first().waitFor();
+                assert.equal(fs.readFileSync(tracked,'utf8'),initial.replace('small','medium'));
+                console.log('PASS - Windows resolved overlapping agent edits without writing before approval');
                 await agent.locator('.accept').first().click();
                 await until(async()=>fs.readFileSync(tracked,'utf8')===initial.replace('small','large'),'approved worktree proposal');
                 console.log('PASS - Windows parallel research, returning context, temporary worktree cleanup and explicit edit approval');
