@@ -10,6 +10,20 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
 - **OpenAI**, **Anthropic Claude** and **Google Gemini** use separate keys from the workbench secret store. Select a provider, enter an available model ID and paste that provider's key. The suggested ID is editable. Usage may incur charges. **Remove Provider Key** lets you delete one key. Removing the active key selects Local Tools.
 
+### Compare models in 0.7.0 Preview 5
+
+Open a trusted Git root with at least one commit. Select a connected model, attach any relevant tracked files and choose **Agent → Parallel → Compare Models**. Enter a question and select the second provider and model ID. Configure any cloud credentials and model rates in advance. Check both destinations before choosing **Start Comparison**.
+
+Each model gets a separate read-only worker, a temporary worktree of eligible saved files, the question, any selected skill and the same attachment names. Workers do not share answers, parent history or MCP access. Both use the shared desktop cloud budget and each gets its own request allowance. Open a model name for the full thread. You can stop either worker separately.
+
+For a same-provider comparison in the source CLI, run this command.
+
+```sh
+node scripts/codenith-ai.mjs --provider ollama --model qwen2.5-coder:1.5b --compare-model qwen2.5-coder:3b --json "Explain the main entry point"
+```
+
+Both models must be available. With a CLI budget, supply the higher input rate and the higher output rate across both models. The allowance is shared. If either request fails, the CLI reports both outcomes and exits with a failure status.
+
 ### Cloud Budget in 0.7.0 Preview 4
 
 Choose a cloud model, then **Model Settings → Cloud Budget → Set Spending Limit**. Set a cumulative USD allowance and enter the highest applicable input and output prices per million tokens for the selected model. Repeat for each model. A zero limit blocks all cloud model requests. The budget starts disabled and applies across desktop windows sharing the same app data directory. Its balance persists across restarts. Changing the limit retains existing spend. **Reset Recorded Spend** starts a new accounting period.

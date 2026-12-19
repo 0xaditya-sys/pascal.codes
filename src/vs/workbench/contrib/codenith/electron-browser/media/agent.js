@@ -257,10 +257,12 @@
 		(auto ? goal : assignments.querySelector('textarea'))?.focus();
 	}
 	$('manualMode').onclick = () => chooseAssignmentMode(false);
+	$('compare').onclick = () => send('compare', { id: state.id, prompt: $('autoTasks').hidden ? prompt.value : goal.value });
 	$('autoMode').onclick = () => chooseAssignmentMode(true);
 	goal.oninput = updateAssignments;
 	$('autoDispatch').onclick = () => send('autoDelegate', { id: state.id, prompt: goal.value.trim(), researchOnly: $('researchOnly').checked });
 	function updateAssignments() {
+		$('compare').disabled = state.slots !== 3 || state.busy;
 		$('autoMode').disabled = state.slots !== 3;
 		$('localGoal').hidden = !state.offline;
 		$('autoDispatch').disabled = state.busy || state.slots !== 3 || !goal.value.trim();
@@ -435,6 +437,18 @@
 					refs.append(link);
 				}
 				section.append(refs);
+			}
+			if (turn.comparison?.length) {
+				const grid = node('div', 'comparison');
+				for (const response of turn.comparison) {
+					const card = node('article', 'model-result');
+					const link = button(response.title, 'model-open', () => send('thread', { id: response.id }));
+					link.textContent = response.title;
+					card.append(link, node('div', 'answer', response.text || label('working')));
+					if (response.usage) { card.append(node('div', 'step', response.usage)); }
+					grid.append(card);
+				}
+				section.append(grid);
 			}
 			if (turn.answer && (state.busy || !revisions.has(state.id + '/' + index))) { section.append(node('div', 'answer', turn.answer)); }
 			if (turn.mode === 'plan' && turn.answer && !state.busy) { renderPlan(turn, index, section); }

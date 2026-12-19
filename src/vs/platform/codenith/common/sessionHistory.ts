@@ -55,7 +55,7 @@ export function saveSessions(history: History, reviews: WeakMap<Edit, EditReview
 		turns: session.turns.slice(-maxTurns).map(turn => {
 			const unfinished = (running === session || history.background?.has(session)) && turn === session.turns.at(-1);
 			return {
-				usage: turn.usage, mode: turn.mode, prompt: turn.prompt.slice(0, 16000), answer: unfinished ? '' : turn.answer.slice(0, 12000),
+				comparison: turn.comparison, usage: turn.usage, mode: turn.mode, prompt: turn.prompt.slice(0, 16000), answer: unfinished ? '' : turn.answer.slice(0, 12000),
 				steps: unfinished ? [interrupted] : turn.steps.slice(-24).map(step => step.slice(0, 512)),
 				edits: unfinished ? [] : turn.edits.flatMap(edit => edits.get(edit) ?? []),
 				expired: turn.expired || turn.edits.some(edit => (edit.state === 'applied' || edit.state === 'pending') && !edits.has(edit))
@@ -115,6 +115,8 @@ export function loadSessions(raw: string | undefined, roots: string[], reviews: 
 				}
 			}
 			turns.push({
+				comparison: Array.isArray(turn.comparison) && turn.comparison.length === 2 &&
+					turn.comparison.every((id: string) => typeof id === 'string' && id.length <= 100) ? turn.comparison : undefined,
 				usage: turn.usage && validRequestLimit(turn.usage.limit) && Number.isInteger(turn.usage.used) && turn.usage.used >= 0 && turn.usage.used <= turn.usage.limit
 					? { used: turn.usage.used, limit: turn.usage.limit } : undefined,
 				prompt: turn.prompt, answer: turn.answer, steps: turn.steps.filter(step => typeof step === 'string'),

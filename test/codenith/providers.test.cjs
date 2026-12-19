@@ -85,3 +85,31 @@ test('the source CLI uses project exclusions and rejects missing credentials wit
 	await assert.rejects(cli('--budget-usd', '-1', 'test'), /budget-usd/);
 	assert.equal(await readFile(join(root, 'index.js'), 'utf8'), '// TODO: improve');
 });
+
+test('comparison CLI keeps model responses separate and removes temporary worktrees on completion', async ctx => {
+	const root = await mkdtemp(join(tmpdir(), 'codenith-compare '));
+	ctx.after(() => rm(root, { recursive: true, force: true }));
+	const run = promisify(execFile);
+	const git = (...args) => run('git', args, { cwd: root });
+	await git('init', '-q');
+	await writeFile(join(root, 'config.js'), 'const greeting = "hello";');
+	await git('add', 'config.js');
+	await git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial');
+	const fixture = join(root, 'mock.mjs');
+	await writeFile(fixture, `
+		globalThis.fetch = async (url, options) => {
+			const body = JSON.parse(options.body);
+			const data = JSON.parse(body.messages[1].content);
+			if (data.history.length || data.tools || data.files.includes('mock.mjs') || !body.messages[0].content.includes('Do not edit')) throw Error('unexpected context');
+			const content = JSON.stringify({action:'finish',message:'Answer from '+body.model});
+			return Response.json({ choices: [{ message: { content } }] });
+		};
+	`);
+	const compare = other => run(process.execPath, ['--import', fixture, join(__dirname, '../../scripts/codenith-ai.mjs'), '--root', root, '--provider', 'ollama', '--model', 'a', '--compare-model', other, '--json', 'Explain greeting']);
+	const { results } = JSON.parse((await compare('b')).stdout);
+	assert.deepEqual(results.map(item => item.answer), ['Answer from a', 'Answer from b']);
+	assert.deepEqual(results.map(item => item.usage.used), [1, 1]);
+	await assert.rejects(compare('a'), /distinct model/);
+	assert.equal((await git('worktree', 'list', '--porcelain')).stdout.match(/^worktree /gm).length, 1);
+	assert.equal(await readFile(join(root, 'config.js'), 'utf8'), 'const greeting = "hello";');
+});

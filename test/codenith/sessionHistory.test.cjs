@@ -151,3 +151,18 @@ test('bounded history keeps the selected older thread and only its last 14 turns
 	assert.equal(reopened.current.turns.length, 14);
 	assert.equal(reopened.current.turns[0].prompt, '4');
 });
+
+test('recovery keeps comparison thread references without persisting extra model fields', () => {
+	const root = '/project';
+	const turn = { prompt: 'Explain', steps: [], answer: 'Open either thread', mode: 'ask', edits: [], comparison: ['a', 'b'], key: 'dummy-secret' };
+	const parent = { id: 'main', root, when: 1, title: 'Compare', turns: [turn] };
+	const children = ['a', 'b'].map(id => ({ ...parent, id, parentId: parent.id, turns: [{ ...turn, comparison: undefined, answer: id }] }));
+	const raw = saveSessions({ current: parent, root, threads: [parent, ...children], mode: 'agent' }, new WeakMap(), undefined, 'Stopped');
+	assert.doesNotMatch(raw, /dummy-secret/);
+	const restored = loadSessions(raw, [root], new WeakMap());
+	assert.deepEqual(restored.current.turns[0].comparison, ['a', 'b']);
+	assert.equal(restored.threads[1].parentId, parent.id);
+	const invalid = JSON.parse(raw);
+	invalid.threads[0].turns[0].comparison = [{ key: 'x' }, 'b'];
+	assert.equal(loadSessions(JSON.stringify(invalid), [root], new WeakMap()).current.turns[0].comparison, undefined);
+});

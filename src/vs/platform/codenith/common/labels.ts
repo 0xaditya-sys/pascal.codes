@@ -397,6 +397,20 @@ const labels = new Map<string, string>([
 	["Attach plugin output to your next prompt?", localize('codenith.388', "Attach plugin output to your next prompt?")],
 	["Plugin · {0}", localize('codenith.389', "Plugin · {0}")],
 	["Executable WebAssembly · runs only after confirmation", localize('codenith.390', "Executable WebAssembly · runs only after confirmation")],
+	["Select a connected model before comparing.", localize('codenith.391', "Select a connected model before comparing.")],
+	["Compare Models", localize('codenith.392', "Compare Models")],
+	["Ask both models the same read-only question.", localize('codenith.393', "Ask both models the same read-only question.")],
+	["Enter a question of up to 4,000 characters.", localize('codenith.394', "Enter a question of up to 4,000 characters.")],
+	["Second Provider", localize('codenith.395', "Second Provider")],
+	["Second Model", localize('codenith.396', "Second Model")],
+	["Use a different model ID or provider. The active model stays selected.", localize('codenith.397', "Use a different model ID or provider. The active model stays selected.")],
+	["Enter a different model or provider.", localize('codenith.398', "Enter a different model or provider.")],
+	["Compare {0} and {1}?", localize('codenith.399', "Compare {0} and {1}?")],
+	["{0}\nFolder: {1}\nFiles: {2}\nSkill: {3}\n\nBoth models can read eligible saved Git files in separate worktrees. Neither receives the parent transcript or MCP tools. Up to {4} model requests across both runs. Cloud charges may apply.", localize('codenith.400', "{0}\nFolder: {1}\nFiles: {2}\nSkill: {3}\n\nBoth models can read eligible saved Git files in separate worktrees. Neither receives the parent transcript or MCP tools. Up to {4} model requests across both runs. Cloud charges may apply.")],
+	["Start Comparison", localize('codenith.401', "Start Comparison")],
+	["Configure both providers in Model Settings before comparing.", localize('codenith.402', "Configure both providers in Model Settings before comparing.")],
+	["Comparison stopped.", localize('codenith.403', "Comparison stopped.")],
+	["Open either model thread to inspect its response.", localize('codenith.404', "Open either model thread to inspect its response.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

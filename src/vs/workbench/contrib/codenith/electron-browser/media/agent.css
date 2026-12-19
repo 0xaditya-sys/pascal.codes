@@ -272,7 +272,7 @@ body.dock footer { font-size: 11px; }
 .assignment textarea { min-width: 0; flex: 1; resize: vertical; line-height: 1.5; }
 .assignment select { border: 0; color: var(--soft); background: var(--canvas); font: inherit; font-size: .88rem; }
 #dispatch, #autoDispatch { color: var(--canvas); background: var(--ink); }
-.task-modes { display: flex; gap: 4px; margin-bottom: 8px; }
+.task-modes { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .task-modes button[aria-pressed=true] { color: var(--ink); background: var(--hover); }
 #goal { width: 100%; box-sizing: border-box; background: var(--canvas); border-radius: 8px; padding: 8px; resize: vertical; line-height: 1.5; margin-bottom: 6px; }
 #goal:focus-visible { outline: 1px solid var(--muted); }
@@ -292,3 +292,8 @@ body.dock #parallel span, body.split #parallel span { display: none; }
 body.dock #skills span, body.split #skills span { display: none; }
 @media (max-width: 800px) { #skills span { display: none; } }
 @media (max-width: 480px) { header button { padding: 4px; gap: 3px; } }
+
+.comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr)); gap: 10px; }
+.model-result { min-width: 0; padding: 11px 13px; background: var(--surface); border: 1px solid var(--edge); border-radius: 10px; }
+.model-result .model-open { max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-weight: 600; background: var(--hover); }
+.model-result .answer { max-height: 40vh; overflow-y: auto; line-height: 1.55; }

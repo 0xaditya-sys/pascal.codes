@@ -465,6 +465,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				busy: thread === this.running || this.delegates.has(thread)
 			})) }));
 		const turns = this.trust.isWorkspaceTrusted() && this.current ? this.current.turns.map(turn => ({
+			comparison: turn.comparison?.flatMap(id => {
+				const child = this.threads.find(item => item.id === id && item.parentId === this.current?.id && item.root === this.root);
+				if (!child) { return []; }
+				const response = child.turns[0];
+				return [{ id, title: child.title, text: response?.answer || response?.draft || response?.steps.at(-1) || '',
+					usage: response?.usage && t("Model requests · {0}/{1}", response.usage.used, response.usage.limit) }];
+			}),
 			usage: turn.usage && t("Model requests · {0}/{1}", turn.usage.used, turn.usage.limit), expired: turn.expired, prompt: turn.prompt, steps: turn.steps, answer: turn.answer, draft: turn.draft, index: turn.index,
 			sources: turn.sources, context: turn.context, contextSize: turn.contextSize, mode: turn.mode, check: turn.check, recommendation: turn.recommendation,
 			edits: turn.edits.map(edit => {
@@ -573,6 +580,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'clearSkill': this.skill = undefined; this.publish(); return;
 			case 'mcp': await this.pickTool(); return;
 			case 'cancelTool': this.toolRequest?.cancel(); return;
+			case 'compare': await this.compareModels(request); return;
 			case 'autoDelegate': await this.autoDelegate(request); return;
 			case 'returnResult': {
 				const child = this.current;
@@ -1108,6 +1116,59 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
+	/** Compare two read-only runs without forwarding either provider's answer to the other. */
+	private async compareModels(request: Request): Promise<void> {
+		const parent = this.current;
+		const root = this.root;
+		const first = this.model;
+		const skill = this.skill;
+		const files = [...this.files];
+		const active = () => parent === this.current && root === this.root && first === this.model && skill === this.skill &&
+			this.trust.isWorkspaceTrusted() && this.mode === 'agent' && !this.activeTask && !this.applying && !this.delegates.size;
+		if (!active() || request.id !== parent?.id) { return; }
+		if (first.provider === 'local') { this.warn(t("Select a connected model before comparing.")); return; }
+		const prompt = (await this.quick.input({
+			title: t("Compare Models"), value: request.prompt?.slice(0, 4000),
+			prompt: t("Ask both models the same read-only question."),
+			validateInput: async value => value.trim() && value.length <= 4000 ? undefined : t("Enter a question of up to 4,000 characters.")
+		}))?.trim();
+		if (!prompt || !active()) { return; }
+		const choice = await this.quick.pick(providers.map(item => ({
+			label: item.label, provider: item, description: this.storage.get('codenith.lastModel.' + item.id, StorageScope.PROFILE) ?? item.example
+		})), { title: t("Second Provider") });
+		if (!choice || !active()) { return; }
+		const name = (await this.quick.input({
+			title: t("Second Model"), value: choice.description,
+			prompt: t("Use a different model ID or provider. The active model stays selected."),
+			validateInput: async value => !value.trim() || value.length > 200 || (choice.provider.id === first.provider && first.name === value.trim()) ?
+				t("Enter a different model or provider.") : undefined
+		}))?.trim();
+		if (!name || !active()) { return; }
+		const second: Model = { provider: choice.provider.id, name };
+		const decision = await this.dialogs.confirm({
+			message: t("Compare {0} and {1}?", first.provider + '/' + first.name, second.provider + '/' + name),
+			detail: t("{0}\nFolder: {1}\nFiles: {2}\nSkill: {3}\n\nBoth models can read eligible saved Git files in separate worktrees. Neither receives the parent transcript or MCP tools. Up to {4} model requests across both runs. Cloud charges may apply.", prompt, root, files.join(', ') || '0', skill?.name ?? '—', this.maxCalls * 2),
+			primaryButton: t("Start Comparison")
+		});
+		if (!decision.confirmed || !active()) { return; }
+		const models = await Promise.all([first, second].map(item => withCredentials(item, key => this.secrets.get(key))));
+		if (!active()) { return; }
+		if (models.some(item => item.provider !== 'ollama' && !item.key?.trim())) {
+			this.warn(t("Configure both providers in Model Settings before comparing."));
+			return;
+		}
+		const origin = parent ?? { id: generateUuid(), title: prompt.slice(0, 72), root, turns: [], when: Date.now() };
+		const report: Turn = { prompt, mode: 'ask', answer: '', steps: [t("Compare Models")], edits: [] };
+		this.skill = undefined;
+		const controller = this.begin(origin, report);
+		try {
+			await this.startWorkers(origin, models.map(() => ({ prompt, readOnly: true })), models[0], files, skill, controller, { other: models[1], report });
+			report.answer = controller.token.isCancellationRequested ? t("Comparison stopped.") : t("Open either model thread to inspect its response.");
+		} finally {
+			this.finish(controller);
+		}
+	}
+
 	/** One approved batch owns the foreground request until all workers have reported back. */
 	private async autoDelegate(request: Request): Promise<void> {
 		const goal = request.prompt?.trim();
@@ -1183,22 +1244,24 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		await this.startWorkers(origin, assignments, credentials, attachments, skill);
 	}
 
-	private async startWorkers(origin: Session, assignments: Assignment[], credentials: Model, attachments: string[], skill?: Skill, batch?: CancellationTokenSource): Promise<Session[]> {
-		const sessions = assignments.map(({ prompt, readOnly }) => {
+	private async startWorkers(origin: Session, assignments: Assignment[], credentials: Model, attachments: string[], skill?: Skill, batch?: CancellationTokenSource, comparison?: { other: Model; report: Turn }): Promise<Session[]> {
+		const model = (index: number) => comparison && index === 1 ? comparison.other : credentials;
+		const sessions = assignments.map(({ prompt, readOnly }, index) => {
 			const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode: readOnly ? 'ask' : 'agent' };
 			const role = readOnly ? t("Research") : t("Implement");
 			const session: Session = {
 				id: generateUuid(), parentId: origin.id, root: origin.root, turns: [turn], when: Date.now(),
-				title: t("{0} · {1}", role, prompt.trim().split('\n')[0].slice(0, 60))
+				title: comparison ? model(index).provider + '/' + model(index).name : t("{0} · {1}", role, prompt.trim().split('\n')[0].slice(0, 60))
 			};
 			this.delegates.set(session, new CancellationTokenSource(batch?.token));
 			return session;
 		});
+		if (comparison) { comparison.report.comparison = sessions.map(session => session.id); }
 		this.threads.unshift(...sessions);
 		this.saveHistory();
 		this.publish();
 		this.surfaces.forEach(surface => void surface.postMessage({ type: 'delegated' }));
-		await Promise.all(sessions.map(session => this.runDelegate(session, credentials, attachments, skill)));
+		await Promise.all(sessions.map((session, index) => this.runDelegate(session, model(index), attachments, skill)));
 		return sessions;
 	}
 
