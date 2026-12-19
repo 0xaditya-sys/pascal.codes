@@ -44,6 +44,7 @@ export interface IndexHealth {
 	dense: boolean;
 }
 export interface Turn {
+	expired?: boolean;
 	sources?: Reference[];
 	context?: string[];
 	contextSize?: number;

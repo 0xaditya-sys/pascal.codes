@@ -10,13 +10,21 @@ Open a local project and grant workspace trust if you know the code. Click **Mod
 - **Ollama** connects to a running local server on port 11434. Enter an installed model that supports JSON responses.
 - **OpenAI** uses your own API key and model ID. Usage may incur charges. The key is stored using the workbench secret store. Use **Remove OpenAI Key** to delete it.
 
-### Review a change in 0.4.0
+### Review a change
 
 1. Start a project thread. Type `@` to find and attach up to eight project files. **Ask** answers questions and **Plan** outlines work. Both are read-only. Switch to **Agent** for proposed changes.
 2. Click a proposed file to review its diff in Editor. Accept or reject each file separately. Save any accepted edits or let auto-save finish. Codenith creates new files on approval.
 3. Use the terminal button in the composer or enter `/test` to choose a check. Try `/test node --test` in a project with Node tests. The confirmation shows the command and folder. Only approve scripts you trust. They run as your user and can modify files or use the network. You can stop a run, and each check times out after two minutes.
 4. Inspect the last 8,000 characters of output locally. After a failure, **Diagnose** asks permission to share this output with your configured model. Check for sensitive data first. Review any proposed fix, save and choose **Run Again**. Each run needs separate approval.
-5. To undo an accepted edit, use **Restore** on its file in the thread. Codenith checks the editor and disk for later changes. Restoring a newly created file removes it after confirmation. Checkpoints and pending proposals expire when you reload or close the window.
+5. To undo an accepted edit, use **Restore** on its file in the thread. Codenith checks the editor and disk for later changes. Restoring a newly created file removes it after confirmation. Save restored edits or let auto-save finish.
+
+### Resume a session in 0.6.0 Preview 2
+
+Reopen the same trusted workspace to resume the active thread, saved plan, mode and pending reviews. Hunk choices survive a reload. Interrupted requests stay stopped. Reattach context and start a new request to continue. Check output, streaming drafts, unsaved plan revisions and command approvals expire on reload.
+
+Codenith compares recovered changes with the file and open editor. If the file changed, review the original diff and keep your newer work. Use **Recheck Files** after resolving the difference, or reject a stale proposal. A newly excluded file cannot be reviewed or changed. Restoring an accepted edit still needs confirmation.
+
+Checkpoints are stored in local, machine-scoped workspace storage. Pending changes take priority within a 4 MiB budget for file contents. Older checkpoints can expire. Keep important work in version control. Earlier versions saved text only, so their expired edits cannot be recovered.
 
 ### Editor and preview
 
@@ -37,7 +45,7 @@ The provider receives prompts, recent conversation, project paths, selected text
 
 Model requests can include up to 6,000 characters of an eligible root `AGENTS.md`, 4,000 characters per attachment and 8,000 characters of selected code. The agent can read more in chunks. Local Tools operates without model requests.
 
-The agent handles local UTF-8 text files up to 256 KiB. It indexes at most 900 paths, searches up to 8 MiB per query and uses up to 12 model calls per task. It cannot run shell commands or tests autonomously. Review proposed changes before applying them. The last 40 thread summaries with up to 14 turns each are stored locally per workspace and may contain code. Unapplied edits expire on window reload.
+The agent handles local UTF-8 text files up to 256 KiB. It indexes at most 900 paths, searches up to 8 MiB per query and uses up to 12 model calls per task. It cannot run shell commands or tests autonomously. Review proposed changes before applying them. The last 40 thread summaries with up to 14 turns each are stored locally per workspace and may contain code. In 0.6.0 Preview 2, that local history can also contain full file snapshots. Delete a thread to remove it and its checkpoints from the saved history.
 
 ## Develop the desktop app
 
@@ -50,7 +58,7 @@ npm ci
 npm run watch
 ```
 
-Once the core and built-in extension builds show zero errors, launch from a second terminal with `./scripts/code.sh` on macOS and Linux or `scripts\code.bat` on Windows. Run the focused tests with `node --test test/codenith/agent.test.cjs test/codenith/channel.test.cjs test/codenith/workflow.test.cjs test/codenith/packaging.test.cjs`.
+Once the core and built-in extension builds show zero errors, launch from a second terminal with `./scripts/code.sh` on macOS and Linux or `scripts\code.bat` on Windows. Run the focused tests with `node --test test/codenith/*.test.cjs`.
 
 Native packaging tasks run on a matching host. Use `npm run gulp vscode-win32-x64`, `npm run gulp vscode-darwin-arm64`, `npm run gulp vscode-darwin-x64`, or `npm run gulp vscode-linux-x64`. The output folder is a sibling named `VSCode-<platform>-<architecture>`. Signing and notarization are separate release steps.
 

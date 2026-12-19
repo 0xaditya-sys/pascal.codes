@@ -124,6 +124,7 @@ footer button { font-size: inherit; }
 .file-name svg { color: var(--muted); }
 .proposal { border-radius: 9px; background: var(--surface); margin: 6px 0; }
 .proposal .change { margin: 0; }
+.recovery-note { font-size: .9rem; color: var(--ink); padding: 6px 10px; overflow-wrap: anywhere; }
 .hunks { font-size: .9rem; color: var(--muted); padding: 6px 10px; }
 .hunks summary, .hunk, .hunk input { cursor: pointer; }
 .hunks summary:hover, .hunk:hover { color: var(--soft); }

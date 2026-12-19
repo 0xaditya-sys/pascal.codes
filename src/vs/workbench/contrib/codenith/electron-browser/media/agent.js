@@ -119,6 +119,16 @@
 		const review = button(label('reviewFile') + ' ' + edit.path, 'file-name', () => action('review'), 'file');
 		review.append(node('span', '', edit.path), node('span', 'plus', '+' + edit.added), node('span', 'minus', '−' + edit.removed));
 		row.append(review);
+		if (edit.recovery && edit.recovery !== 'ready') {
+			review.disabled = edit.recovery !== 'changed';
+			if (edit.recovery !== 'checking') {
+				row.append(button(label('recheck'), 'restore', () => action('recheck'), 'reload'));
+			}
+			if (edit.state === 'pending') { row.append(button(label('reject'), 'reject', () => action('reject'), 'close')); }
+			const group = node('div', 'proposal');
+			group.append(row, node('div', 'recovery-note', label(edit.recovery)));
+			return group;
+		}
 		if (edit.state === 'pending') {
 			const hunks = edit.hunks || [];
 			const apply = button(label(hunks.length ? 'applySelected' : 'apply'), 'accept', () => action('apply'), 'check');
@@ -299,6 +309,8 @@
 			}
 			if (turn.answer && (state.busy || !revisions.has(state.id + '/' + index))) { section.append(node('div', 'answer', turn.answer)); }
 			if (turn.mode === 'plan' && turn.answer && !state.busy) { renderPlan(turn, index, section); }
+			if (turn.expired) { section.append(node('div', 'recovery-note', label('expired'))); }
+			if (turn.edits.some(edit => edit.recovery)) { section.append(node('div', 'index-health', label('recovered'))); }
 			if (turn.edits.length) { section.append(...turn.edits.map(edit => renderChange(edit, index))); }
 			renderCheck(turn, index, section);
 			$('conversation').append(section);

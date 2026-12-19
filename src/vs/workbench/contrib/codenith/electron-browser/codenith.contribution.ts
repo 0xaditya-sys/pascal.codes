@@ -28,6 +28,7 @@ import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
 import { AgentMode, AgentProgress, AgentRequest, allowed, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn } from '../../../../platform/codenith/common/codenith.js';
 import { EditReview, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
+import { loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
@@ -65,6 +66,7 @@ const modeKey = 'codenith.lastMode';
 const scheme = 'codenith-review';
 const keyId = 'codenith.openai';
 const threadKey = 'codenith.threads.v2';
+const historyKey = 'codenith.sessions.v3';
 const autoKey = 'codenith.inlineAutomatic';
 const modelKey = 'codenith.model';
 const local = (): Model => ({ provider: 'local', name: t("Local Tools") });
@@ -129,6 +131,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly surfaces = new Set<IWebviewElement>();
 	private readonly extra = new Map<string, ContextItem>();
 	private readonly proposals = new WeakMap<Edit, EditReview>();
+	private readonly recovered = new WeakMap<Edit, 'checking' | 'changed' | 'unavailable' | 'ready'>();
 	private lastReviewed: Edit | undefined;
 	private readonly reviews = new Map<string, string>();
 	private readonly overlay = dom.$('.codenith-agent-workspace');
@@ -175,8 +178,17 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	) {
 		super();
 		this.channel = main.getChannel(codenithChannel);
-		this.root = this.roots[0]?.uri.fsPath ?? '';
-		this.threads = storage.getObject<Session[]>(threadKey, StorageScope.WORKSPACE, []);
+		const saved = storage.get(historyKey, StorageScope.WORKSPACE) ?? storage.get(threadKey, StorageScope.WORKSPACE);
+		const history = loadSessions(saved, this.roots.map(folder => folder.uri.fsPath), this.proposals);
+		this.root = history.root;
+		this.threads = history.threads;
+		this.mode = history.mode;
+		this.current = history.current;
+		for (const session of this.threads) {
+			for (const turn of session.turns) {
+				for (const edit of turn.edits) { this.recovered.set(edit, 'checking'); }
+			}
+		}
 		this.model = storage.getObject<Model>(modelKey, StorageScope.PROFILE, local());
 		this.automatic = storage.get(autoKey, StorageScope.WORKSPACE) === JSON.stringify(this.model);
 		this._register(this.textModels.registerTextModelContentProvider(scheme, {
@@ -198,6 +210,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
 			if (!trusted) { this.controller?.cancel(); this.completion?.cancel(); }
+			else { void this.validateRecovery(); }
 			this.publish();
 		}));
 		this._register(this.editors.onDidActiveEditorChange(() => { this.completion?.cancel(); this.publish(); }));
@@ -275,6 +288,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.overlay.remove();
 		}));
 		resize();
+		void this.validateRecovery();
 		const saved = this.storage.get(modeKey, StorageScope.WORKSPACE);
 		this.switchMode(saved === 'agent' || (saved === undefined && !this.editors.activeTextEditorControl), false);
 	}
@@ -359,7 +373,33 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.files.clear();
 		this.extra.clear();
 		this.selection = undefined;
+		this.lastReviewed = undefined;
+		this.saveHistory();
+		void this.validateRecovery();
 		this.publish();
+	}
+
+	/** Report conflicts on reopen. Apply and restore still check again at the time of the action. */
+	private async validateRecovery(): Promise<void> {
+		const session = this.current;
+		if (!session || !this.trust.isWorkspaceTrusted()) { return; }
+		const edits = session.turns.flatMap(turn => turn.edits).filter(edit => this.recovered.has(edit));
+		for (const edit of edits) { this.recovered.set(edit, 'checking'); }
+		for (const edit of edits) {
+			if (session !== this.current || !this.trust.isWorkspaceTrusted()) { return; }
+			try {
+				const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root: session.root, path: edit.path });
+				const uri = URI.file(path);
+				const buffer = this.models.getModel(uri)?.getValue();
+				const dirty = this.textFiles.isDirty(uri);
+				const valid = edit.state === 'applied' ? canRestore(edit, text, buffer, dirty) :
+					!dirty && text === edit.before && (buffer === undefined || buffer === text?.replace(/^\uFEFF/, ''));
+				if (this.recovered.has(edit)) { this.recovered.set(edit, valid ? 'ready' : 'changed'); }
+			} catch {
+				if (this.recovered.has(edit)) { this.recovered.set(edit, 'unavailable'); }
+			}
+		}
+		if (edits.length && session === this.current) { this.publish(); }
 	}
 
 	private publish(): void {
@@ -371,17 +411,19 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				last: thread.turns.at(-1)?.answer, pending: thread.turns.some(turn => turn.edits.some(e => e.state === 'pending')),
 				busy: thread === this.running
 			})) }));
-		const turns = this.current?.turns.map(turn => ({
-			prompt: turn.prompt, steps: turn.steps, answer: turn.answer, draft: turn.draft, index: turn.index,
+		const turns = this.trust.isWorkspaceTrusted() && this.current ? this.current.turns.map(turn => ({
+			expired: turn.expired, prompt: turn.prompt, steps: turn.steps, answer: turn.answer, draft: turn.draft, index: turn.index,
 			sources: turn.sources, context: turn.context, contextSize: turn.contextSize, mode: turn.mode, check: turn.check, recommendation: turn.recommendation,
 			edits: turn.edits.map(edit => {
-				const review = edit.state === 'pending' ? this.proposal(edit) : undefined;
+				const recovery = this.recovered.get(edit);
+				const visible = recovery !== 'checking' && recovery !== 'unavailable';
+				const review = visible && edit.state === 'pending' ? this.proposal(edit) : undefined;
 				return {
-					path: edit.path, state: edit.state, ...lineStats({ ...edit, after: review?.candidate() ?? edit.after }),
+					path: edit.path, state: edit.state, recovery, ...lineStats({ ...edit, after: review?.candidate() ?? edit.after }),
 					hunks: review?.preview(), version: review?.version
 				};
 			})
-		}));
+		})) : [];
 		const state = {
 			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.running, running: this.running?.id, steerable: !!this.activeAgentId && this.current === this.running,
@@ -403,6 +445,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'mode':
 				if (!this.running && (request.mode === 'agent' || request.mode === 'plan' || request.mode === 'ask' || request.mode === 'debug')) {
 					this.mode = request.mode;
+					this.saveHistory();
 					this.publish();
 				}
 				return;
@@ -435,7 +478,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'choose': await this.chooseRoot(); return;
 			case 'thread': {
 				const selected = this.threads.find(thread => thread.id === request.id);
-				if (selected) { this.select(selected); }
+				if (selected && this.roots.some(folder => folder.uri.fsPath === selected.root)) { this.select(selected); }
 				return;
 			}
 			case 'delete': {
@@ -443,6 +486,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (!thread || this.running === thread) { return; }
 				const label = t("Delete");
 				if (!(await this.dialogs.confirm({ message: t("Delete thread “{0}” and its proposals?", thread.title), primaryButton: label })).confirmed) { return; }
+				if (this.applying || this.running === thread || !this.threads.includes(thread)) { return; }
 				this.threads.splice(this.threads.indexOf(thread), 1);
 				if (thread === this.current) { this.select(); }
 				this.saveHistory();
@@ -453,6 +497,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		this.checkWorkspace();
 		switch (request.type) {
+			case 'recheck':
+				if (this.current && request.id === this.current.id) { await this.validateRecovery(); }
+				return;
 			case 'mentions': {
 				const root = this.root;
 				const choices = await this.channel.call<string[]>('mentions', { root });
@@ -562,6 +609,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (this.applying || !this.current || this.current.id !== request.id || !Number.isInteger(request.index)) { return; }
 				const edit = this.current.turns[request.index!]?.edits.find(e => e.path === request.path);
 				if (!edit) { return; }
+				const recovery = this.recovered.get(edit);
+				if (request.type !== 'reject' && (recovery === 'checking' || recovery === 'unavailable')) { return; }
 				if (request.type === 'review') { await this.review(edit); return; }
 				if ((request.type === 'restore' || request.type === 'apply') && this.mode !== 'agent') { this.warn(t("Switch to Agent to apply or restore edits.")); return; }
 				if (request.type === 'restore') {
@@ -579,7 +628,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					if (request.version !== review.version || review.candidate() === edit.before) { this.publish(); return; }
 					this.applying = true;
 					try { await this.apply(edit, review.candidate()); } finally { this.applying = false; }
-				} else { edit.state = 'rejected'; }
+				} else {
+					edit.state = 'rejected';
+					this.recovered.delete(edit);
+				}
+				this.saveHistory();
 				this.publish();
 				break;
 			}
@@ -692,13 +745,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private saveHistory(): void {
-		// Proposals can contain whole files. Only keep conversation text on this device.
-		const summaries = this.threads.slice(0, 40).map(thread => ({
-			...thread, turns: thread.turns.slice(-14).map(turn => ({
-				mode: turn.mode, steps: turn.steps, edits: [], answer: turn.answer.slice(0, 12000), prompt: turn.prompt.slice(0, 4000)
-			}))
-		}));
-		this.storage.store(threadKey, summaries, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		if (!this.trust.isWorkspaceTrusted()) { return; }
+		const snapshot = saveSessions({
+			threads: this.threads, current: this.current, root: this.root, mode: this.mode
+		}, this.proposals, this.running, t("Interrupted. Send a new request to continue."));
+		this.storage.store(historyKey, snapshot, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		this.storage.remove(threadKey, StorageScope.WORKSPACE);
 	}
 
 	private activeFile() {
@@ -765,6 +817,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private async review(edit: Edit): Promise<void> {
+		this.checkWorkspace();
+		if (this.recovered.has(edit)) {
+			const session = this.current;
+			await this.channel.call('check', { root: this.root, path: edit.path });
+			if (session !== this.current || !this.trust.isWorkspaceTrusted()) { return; }
+		}
 		this.lastReviewed = edit;
 		const after = edit.state === 'pending' ? this.proposal(edit).candidate() : edit.after;
 		const uri = (text: string) => {
@@ -859,6 +917,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const index = this.threads.indexOf(session);
 		if (index >= 0) { this.threads.splice(index, 1); }
 		this.threads.unshift(session);
+		this.saveHistory();
 		this.publish();
 		return controller;
 	}
@@ -887,7 +946,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const ref = edit.before === null ? undefined : await this.textModels.createModelReference(uri);
 		try {
 			const doc = ref?.object.textEditorModel ?? this.models.getModel(uri);
-			if (session !== this.current || root !== this.root || !this.trust.isWorkspaceTrusted() ||
+			if (session !== this.current || this.mode !== 'agent' || root !== this.root || !this.trust.isWorkspaceTrusted() ||
 				!canRestore(edit, text, doc?.getValue(), this.textFiles.isDirty(uri))) {
 				throw Error(t("The file has changed since this checkpoint. Your changes were kept."));
 			}
@@ -897,13 +956,16 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				throw Error(t("The edit could not be applied."));
 			}
 			edit.state = 'restored';
+			this.recovered.delete(edit);
+			this.saveHistory();
 		} finally { ref?.dispose(); }
 	}
 
 	private async apply(edit: Edit, after: string): Promise<void> {
 		const root = this.root;
+		const session = this.current;
 		const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: edit.path });
-		if (text !== edit.before || this.root !== root || !this.trust.isWorkspaceTrusted()) {
+		if (text !== edit.before || session !== this.current || this.mode !== 'agent' || this.root !== root || !this.trust.isWorkspaceTrusted()) {
 			throw Error(t("The file or project changed. Reject this suggestion and try again."));
 		}
 		const uri = URI.file(path);
@@ -916,7 +978,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			const ref = await this.textModels.createModelReference(uri);
 			try {
 				const doc = ref.object.textEditorModel;
-				if (this.textFiles.isDirty(uri) || doc.getValue() !== text.replace(/^\uFEFF/, '') || this.root !== root || !this.trust.isWorkspaceTrusted()) {
+				if (session !== this.current || this.mode !== 'agent' || this.textFiles.isDirty(uri) || doc.getValue() !== text.replace(/^\uFEFF/, '') || this.root !== root || !this.trust.isWorkspaceTrusted()) {
 					throw Error(t("This file has newer or unsaved edits. Save or revert it before retrying."));
 				}
 				const patch = replacementRange(doc.getValue(), after.replace(/^\uFEFF/, ''));
@@ -928,6 +990,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		edit.after = after;
 		edit.state = 'applied';
 		this.proposals.delete(edit);
+		this.recovered.delete(edit);
+		this.saveHistory();
 		if (this.overlay.hidden) { await this.editors.openEditor({ resource: uri, options: { pinned: true } }); }
 	}
 }

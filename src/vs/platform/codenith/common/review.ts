@@ -48,6 +48,7 @@ export class EditReview {
 	}
 
 	get version(): number { return this.revision; }
+	get excludedHunks(): number[] { return [...this.omitted]; }
 
 	choose(index: number, include: boolean): void {
 		if (!Number.isInteger(index) || !this.hunks[index] || typeof include !== 'boolean') { return; }

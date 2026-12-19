@@ -221,6 +221,13 @@ const labels = new Map<string, string>([
 	["Redirect an active model reply with up to 4,000 characters, at most four times per turn.", localize('codenith.212', "Redirect an active model reply with up to 4,000 characters, at most four times per turn.")],
 	["Redirect the current reply", localize('codenith.213', "Redirect the current reply")],
 	["Steer", localize('codenith.214', "Steer")],
+	["Checking file…", localize('codenith.215', "Checking file…")],
+	["File unavailable or excluded", localize('codenith.216', "File unavailable or excluded")],
+	["File changed since this checkpoint", localize('codenith.217', "File changed since this checkpoint")],
+	["Recheck Files", localize('codenith.218', "Recheck Files")],
+	["Recovered from this device. Review changes before continuing.", localize('codenith.219', "Recovered from this device. Review changes before continuing.")],
+	["Some edits could not be recovered. Check the files before continuing.", localize('codenith.220', "Some edits could not be recovered. Check the files before continuing.")],
+	["Interrupted. Send a new request to continue.", localize('codenith.221', "Interrupted. Send a new request to continue.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {
