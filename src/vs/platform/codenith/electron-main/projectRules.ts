@@ -25,7 +25,7 @@ async function load(directory: string, name: string): Promise<Ignore> {
 export class ProjectRules {
 	private readonly directories = new Map<string, Promise<Ignore[]>>();
 
-	constructor(private readonly root: string) { }
+	constructor(private readonly root: string, private readonly remoteRules?: ReadonlyMap<string, string>) { }
 
 	/** The caller validates every ancestor before reading rules in a child directory. */
 	async excludes(path: string, directory: boolean): Promise<boolean> {
@@ -35,7 +35,9 @@ export class ProjectRules {
 			const parent = join(this.root, ...parts.slice(0, i));
 			let group = this.directories.get(parent);
 			if (!group) {
-				group = Promise.all(['.gitignore', '.cursorignore', '.codenithignore'].map(name => load(parent, name)));
+				group = Promise.all(['.gitignore', '.cursorignore', '.codenithignore'].map(name => this.remoteRules
+					? ignore.default({ ignorecase: true }).add(this.remoteRules.get([...parts.slice(0, i), name].join('/')) ?? '')
+					: load(parent, name)));
 				this.directories.set(parent, group);
 			}
 			const relative = parts.slice(i).join('/') + (directory ? '/' : '');

@@ -10,6 +10,8 @@ import { Disposable } from '../../../base/common/lifecycle.js';
 import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { t } from '../common/labels.js';
 import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, ToolReply, Turn, validRequestLimit } from '../common/codenith.js';
+import { SshRequest } from '../common/sshProject.js';
+import { sshProject } from './sshProject.js';
 import { BudgetChange } from '../common/budget.js';
 import { PluginRequest, runPlugin } from './pluginHost.js';
 import { BudgetLedger } from './budgetLedger.js';
@@ -64,13 +66,14 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: SshRequest | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
 		try {
 			if (token.isCancellationRequested) { controller.abort(); }
 			signal.throwIfAborted();
+			if (command === 'ssh' && 'ssh' in data) { return await sshProject(data, signal) as T; }
 			if ('wasm' in data && command === 'runPlugin') { return await runPlugin(data, signal) as T; }
 			if ('budget' in data && command === 'budget') { return this.ledger.configure(data) as T; }
 			if (!('root' in data) && !('replyId' in data)) { throw Error('Unknown request'); }

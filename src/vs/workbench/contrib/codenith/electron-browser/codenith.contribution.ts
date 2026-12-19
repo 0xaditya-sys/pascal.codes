@@ -31,6 +31,7 @@ import { EditReview, mergeProposal, nextPending, replacementRange } from '../../
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
+import { SshProject, SshReview, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
 import { runApplyHook } from '../../../../platform/codenith/common/applyHook.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
 import { loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
@@ -43,7 +44,7 @@ import { SyncDescriptor } from '../../../../platform/instantiation/common/descri
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { IMarkerService, MarkerSeverity } from '../../../../platform/markers/common/markers.js';
-import { INotificationService } from '../../../../platform/notification/common/notification.js';
+import { INotificationService, Severity } from '../../../../platform/notification/common/notification.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { loadLibrary, permittedTools, PluginCommand, readPlugin, Skill, SkillPlugin } from '../../../../platform/codenith/common/skills.js';
 import { reviewTool, toolArguments } from '../../../../platform/codenith/common/toolContext.js';
@@ -124,6 +125,7 @@ Registry.as<IViewsRegistry>(Extensions.ViewsRegistry).registerViews([{
 for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
+	['ssh', t("SSH Projects"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
 	['nextEdit', t("Review Next Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketRight, false],
@@ -394,6 +396,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'ssh': await this.sshProjects(); break;
 				case 'toggle': this.switchMode(this.overlay.hidden); break;
 				case 'newThread': this.select(); this.switchMode(true); break;
 				case 'nextEdit': await this.nextEdit(); break;
@@ -542,6 +545,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.select(); return;
 			case 'configure': await this.configure(); return;
+			case 'ssh': await this.sshProjects(); return;
 			case 'openFolder': await this.commands.executeCommand('workbench.action.files.openFolder'); return;
 			case 'trust': await this.commands.executeCommand('workbench.trust.manage'); return;
 			case 'choose': await this.chooseRoot(); return;
@@ -763,6 +767,103 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				break;
 			}
 		}
+	}
+
+	private async sshProjects(): Promise<void> {
+		const root = this.root;
+		const key = 'codenith.ssh.v1.' + root;
+		const project = this.storage.getObject<SshProject>(key, StorageScope.PROFILE);
+		const options = [{ label: t("Open SSH Project…"), description: t("New local working copy"), open: true }];
+		if (project && project.root === root) {
+			options.unshift({ label: t("Review SSH File…"), description: project.host + ' · ' + project.directory, open: false });
+		}
+		const picked = await this.quick.pick(options, { title: t("SSH Projects") });
+		if (!picked) { return; }
+		if (picked.open) {
+			const host = await this.quick.input({
+				title: t("Open SSH Project…"), prompt: t("Enter a trusted OpenSSH alias or user@host. Configure keys and verify the host in your terminal first."),
+				validateInput: async value => validHost(value) ? undefined : t("Use an SSH alias or user@host without options.")
+			});
+			if (!host) { return; }
+			const directory = await this.quick.input({
+				title: host, prompt: t("Absolute project directory on the server, for example /srv/myproject"),
+				validateInput: async value => validDirectory(value) ? undefined : t("Enter an absolute directory without a trailing slash.")
+			});
+			if (!directory) { return; }
+			if (!(await this.dialogs.confirm({
+				message: t("Open a working copy from {0}?", host),
+				detail: t("Remote folder: {0}\\n\\nCodenith uses OpenSSH and Python 3 to copy eligible text files to a new folder in your home directory. The files remain there until you delete them. Commands run locally. Uploads require separate approval.", directory),
+				primaryButton: t("Download and Open")
+			})).confirmed) { return; }
+			this.notifications.info(t("Downloading SSH project from {0}…", host));
+			const opened = await this.channel.call<SshProject>('ssh', { ssh: 'open', target: { host, directory } });
+			this.storage.store('codenith.ssh.v1.' + opened.root, opened, StorageScope.PROFILE, StorageTarget.MACHINE);
+			await this.storage.flush();
+			await this.commands.executeCommand('vscode.openFolder', URI.file(opened.root), { forceNewWindow: true });
+			return;
+		}
+		if (!project || root !== this.root) { return; }
+		this.checkWorkspace();
+		const files = await this.channel.call<string[]>('list', { root });
+		const choice = await this.quick.pick(files.map(label => ({ label })), { title: t("Review SSH File…"), placeHolder: project.host + ' · ' + project.directory });
+		if (!choice || root !== this.root) { return; }
+		const path = choice.label;
+		const validate = () => {
+			this.checkWorkspace();
+			if (root !== this.root || this.activeTask || this.applying || this.textFiles.isDirty(URI.joinPath(URI.file(root), path))) {
+				throw Error(t("Save the file and finish the current task before reviewing SSH changes."));
+			}
+		};
+		validate();
+		const remotePath = project.host + ':' + project.directory + '/' + path;
+		if (!(await this.dialogs.confirm({
+			message: t("Compare the saved local file with the SSH server?"), detail: remotePath, primaryButton: t("Compare")
+		})).confirmed) { return; }
+		validate();
+		const review = await this.channel.call<SshReview>('ssh', { ssh: 'inspect', project, path });
+		validate();
+		const remember = (digest: string) => {
+			const latest = this.storage.getObject<SshProject>(key, StorageScope.PROFILE);
+			if (latest && latest.host === project.host && latest.directory === project.directory) {
+				this.storage.store(key, { ...latest, base: { ...latest.base, [path]: digest } }, StorageScope.PROFILE, StorageTarget.MACHINE);
+			}
+		};
+		if (review.local === review.remote) {
+			remember(review.digest);
+			this.notifications.info(t("The local and remote files match."));
+			return;
+		}
+		if (review.conflict) {
+			if (review.remote === null) { throw Error(t("This remote file was removed or excluded. Upload blocked.")); }
+			const edit: Edit = { path, before: review.local, after: review.remote, state: 'pending' };
+			const title = t("SSH changes · {0}", path);
+			const session: Session = { id: generateUuid(), title, when: Date.now(), root, turns: [] };
+			this.select(session);
+			this.mode = 'agent';
+			this.finish(this.begin(session, {
+				prompt: title, steps: [], edits: [edit], mode: 'agent',
+				answer: t("The remote file changed. Upload blocked. Review the server version against your local file before applying. Save and compare matching copies again to resume uploads.")
+			}));
+			this.switchMode(true);
+			return;
+		}
+		await this.review({ path, before: review.remote, after: review.local, state: 'pending' });
+		this.notifications.prompt(Severity.Info, t("Review the SSH diff. The server version is on the left and your saved copy is on the right."), [{
+			label: t("Upload Reviewed File…"),
+			run: async () => {
+				try {
+					validate();
+					if (!(await this.dialogs.confirm({
+						message: review.remote === null ? t("Create this remote file?") : t("Replace this remote file with the reviewed copy?"),
+						detail: remotePath, primaryButton: t("Upload File")
+					})).confirmed) { return; }
+					validate();
+					const digest = await this.channel.call<string>('ssh', { ssh: 'upload', project, path, expected: review.digest });
+					remember(digest);
+					this.notifications.info(t("Uploaded {0} to {1}.", path, project.host));
+				} catch (error) { this.notifications.error(error); }
+			}
+		}]);
 	}
 
 	private async chooseRoot(): Promise<void> {

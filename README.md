@@ -2,7 +2,20 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
-## Preview 6 in development
+## Codenith 0.7.0 Preview 6
+
+### Remote SSH projects
+
+1. Use a trusted POSIX server with Python 3 and a local OpenSSH client on PATH. Configure key authentication, custom ports and host aliases in your usual SSH configuration. Verify the host key independently and check that `ssh -o BatchMode=yes my-dev-box python3 --version` works first.
+2. Choose **SSH Projects → Open SSH Project** in Agent, or run **Codenith: SSH Projects** from the Command Palette. Enter the host alias or `user@host` and an absolute project directory such as `/srv/app`. Confirm **Download and Open**. A new window opens a private local working copy in your home directory. Review it before granting workspace trust.
+3. Edit locally or apply an agent proposal. Save. In that working copy, choose **SSH Projects → Review SSH File**, select one saved file and confirm **Compare**. Review the remote version on the left and your saved copy on the right. Use **Upload Reviewed File** and confirm the destination to write that file. Dismissing the prompt leaves the server unchanged.
+4. If the server version changed, Codenith blocks the upload and offers its contents as a pending local proposal. Review carefully before replacing local changes. After saving identical copies, compare again to refresh the baseline. To refresh the entire project or see newly added remote files, open a fresh working copy. Keep any local changes you still need.
+
+This is a text working copy. Terminals, checks, extensions and indexing run locally. There is no automatic sync or remote deletion. The transport uses fixed Python operations over SSH with strict host checks. The project link and file fingerprints stay in the local profile. Your SSH client manages keys. The copy persists until manually removed.
+
+Limits include 20,000 scanned entries, 2,000 eligible files, 256 KiB per file and 32 MiB of UTF-8 text. Remote ignore rules apply before downloading contents and again before upload. Hidden files including Git metadata, excluded paths, links and binary files are skipped. Uploads replace regular files owned by the SSH user or create new files. Use ordinary source files without special ownership or ACL requirements. Cloud models can receive working-copy context under the same settings as other local projects.
+
+### Before Apply Hook
 
 **Skills → Before Apply Hook** enables a check for this workspace folder on this machine. It starts off. In a trusted folder, select a command such as `node --test` and preload its listed Linux image in Docker. Save your edits. Each time you accept an Agent proposal, **Check and Apply** asks permission to test the selected changes to that file in an offline temporary copy. Other pending proposals are excluded.
 
