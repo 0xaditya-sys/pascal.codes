@@ -132,6 +132,7 @@ for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
 	['ssh', t("SSH Projects"), 0, false],
+	['cloudAccount', t("Manage GitHub Account"), 0, false],
 	['openCloud', t("Open Cloud Workspace"), 0, false],
 	['webHandoff', t("Copy for Web"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
@@ -412,6 +413,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'cloudAccount': await this.openCloud(true); break;
 				case 'openCloud': await this.openCloud(); break;
 				case 'webHandoff': await this.copyForWeb(); break;
 				case 'ssh': await this.sshProjects(); break;
@@ -564,6 +566,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.select(); return;
 			case 'configure': await this.configure(); return;
+			case 'cloudAccount': await this.openCloud(true); return;
 			case 'openCloud': await this.openCloud(); return;
 			case 'webHandoff': await this.copyForWeb(); return;
 			case 'ssh': await this.sshProjects(); return;
@@ -790,17 +793,17 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
-	private async openCloud(): Promise<void> {
+	private async openCloud(account = false): Promise<void> {
 		const key = 'codenith.cloud.origin';
 		const address = await this.quick.input({
-			title: t("Open Cloud Workspace"),
+			title: account ? t("Manage GitHub Account") : t("Open Cloud Workspace"),
 			prompt: t("Enter your private Codenith Cloud URL. Files stay local until you import them."),
 			value: this.storage.get(key, StorageScope.PROFILE, 'https://'),
 			validateInput: async value => /^https:\/\/(?:[a-z0-9-]+\.)+chatgpt\.site\/?$/i.test(value.trim()) ? undefined : t("Enter an HTTPS workspace address ending in .chatgpt.site.")
 		});
 		if (!address) { return; }
 		const origin = new URL(address.trim()).origin;
-		if (await this.opener.open(URI.parse(origin), { openExternal: true, allowContributedOpeners: false })) {
+		if (await this.opener.open(URI.parse(origin).with({ fragment: account ? 'account' : '' }), { openExternal: true, allowContributedOpeners: false })) {
 			this.storage.store(key, origin, StorageScope.PROFILE, StorageTarget.MACHINE);
 		}
 	}

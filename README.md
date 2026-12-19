@@ -2,9 +2,11 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
-## 0.8.0 Preview 2 in development
+## 0.8.0 Preview 2
 
-The [cloud editor](codenith-cloud/README.md#preview-2-development) can now import an individual text file from a public GitHub repository into an unsaved draft. Pick the branch, tag or commit and review before saving. The offline companion remains offline.
+[Windows and offline web downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.8.0-preview.2) · [Cloud deployment and GitHub setup](codenith-cloud/README.md#github-and-accounts)
+
+Use **Manage GitHub Account** in the desktop Agent or Command Palette to open Account in your own Codenith Cloud deployment. Connect GitHub, choose a workspace, select **GitHub → Browse repositories**, choose a branch and enter a file path. Review the draft before saving. You can disconnect a browser, disconnect all GitHub sessions or export saved workspaces. The offline Web ZIP remains a local thread companion.
 
 ## 0.8.0 Preview 1
 

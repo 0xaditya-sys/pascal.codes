@@ -489,6 +489,7 @@ const labels = new Map<string, string>([
 	["Open Cloud Workspace", localize('codenith.480', "Open Cloud Workspace")],
 	["Enter your private Codenith Cloud URL. Files stay local until you import them.", localize('codenith.481', "Enter your private Codenith Cloud URL. Files stay local until you import them.")],
 	["Enter an HTTPS workspace address ending in .chatgpt.site.", localize('codenith.482', "Enter an HTTPS workspace address ending in .chatgpt.site.")],
+	["Manage GitHub Account", localize('codenith.483', "Manage GitHub Account")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

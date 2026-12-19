@@ -25,7 +25,147 @@ function query(db, sql, ...values) {
 }
 const ownSpace = (db, user, id) => query(db, 'SELECT id,name,files,rev,modified FROM spaces WHERE owner=? AND id=?', user, id).first();
 const modelEnabled = env => !!(env.GEMINI_API_KEY && env.GEMINI_MODEL);
-async function importPublicFile(input) {
+// GitHub authorizes repository access separately from the signed-in workspace identity.
+const githubConnector = 'connector_76869538009648d5b282a4bb21c3d157';
+const cookieName = '__Host-codenith-gh';
+const encode = value => new TextEncoder().encode(value);
+const base64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const unpack = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const random = () => base64(crypto.getRandomValues(new Uint8Array(32))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+const digest = async text => base64(await crypto.subtle.digest('SHA-256',encode(text))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+const cookie = (value, age) => cookieName + '=' + value + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + age;
+const supportsOAuth = env => !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_TOKEN_KEY && env.GITHUB_CALLBACK_URL);
+const repositoryPattern = /^[\w-]{1,39}\/[\w-][\w.-]{0,99}$/;
+const sessionHeader = request => request.headers.get('cookie')?.split(/;\s*/).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
+async function sessionKey(request) {
+	const value = sessionHeader(request);
+	return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? digest(value) : '';
+}
+async function linked(db, user, key) {
+	return key ? query(db,'SELECT * FROM github_sessions WHERE owner=? AND id=? AND expires>? AND login IS NOT NULL',user,key,Date.now()).first() : null;
+}
+async function account(db,user,key,env) {
+	const profile = await query(db,'SELECT nickname FROM profiles WHERE owner=?',user).first();
+	const current = await linked(db,user,key);
+	const sessions = await query(db,'SELECT handle,login,expires FROM github_sessions WHERE owner=? AND expires>? AND login IS NOT NULL ORDER BY expires DESC LIMIT 12',user,Date.now()).all();
+	return { nickname:profile?.nickname || '',github:current?.login || '',handle:current?.handle,devices:sessions.results,oauth:supportsOAuth(env) };
+}
+async function protect(env,user,id,value,opening=false) {
+	const key = await crypto.subtle.importKey('raw',unpack(env.GITHUB_TOKEN_KEY),'AES-GCM',false,['encrypt','decrypt']);
+	const [nonce,data] = opening ? value.split('.') : [];
+	const iv = opening ? unpack(nonce) : crypto.getRandomValues(new Uint8Array(12));
+	const options = { name:'AES-GCM',iv,additionalData:encode(JSON.stringify([user,id])) };
+	if (opening) { return new TextDecoder().decode(await crypto.subtle.decrypt(options,key,unpack(data))); }
+	return base64(iv) + '.' + base64(await crypto.subtle.encrypt(options,key,encode(value)));
+}
+async function linkedRead(ctx,action,params) {
+	const binding = ctx.props?.CONNECTORS;
+	requireValue(binding,'GitHub access is unavailable on this deployment.',503);
+	const result = await binding.invoke(githubConnector,action,params);
+	if (result.status !== 'success') {
+		const connect = result.status === 'reauthentication_required';
+		throw json({ error:connect ? 'Connect GitHub and try again.' : 'GitHub could not read this resource. Check access or try again later.',
+			connect:connect ? '/signin-with-chatgpt?return_to=%2F' : undefined, retryAfterMs:result.retryAfterMs },result.status === 'rate_limited' ? 429 : 403);
+	}
+	const value = result.result?.structuredContent;
+	requireValue(value && typeof value === 'object','Invalid response from GitHub.',502);
+	return value;
+}
+async function githubApi(token,path) {
+	const response = await fetch('https://api.github.com' + path,{redirect:'error',signal:AbortSignal.timeout(10000),
+		headers:{ Accept:'application/vnd.github+json','User-Agent':'Codenith-Cloud',Authorization:'Bearer ' + token }});
+	requireValue(response.ok,'GitHub denied access. Check repository permissions or reconnect.',403);
+	return response.json();
+}
+async function connectGitHub(request,env,ctx,user,key) {
+	const db = env.DB;
+	const id = random();
+	const hash = await digest(id);
+	const handle = crypto.randomUUID();
+	await query(db,'DELETE FROM github_sessions WHERE owner=? AND (expires<=? OR id=? OR login IS NULL)',user,Date.now(),key).run();
+	if (supportsOAuth(env)) {
+		requireValue(new URL(request.url).origin + '/github/callback' === env.GITHUB_CALLBACK_URL,'Check the configured callback URL.',503);
+		const state = random(), verifier = random();
+		await query(db,'INSERT INTO github_sessions (owner,id,handle,expires,state,verifier) VALUES (?,?,?,?,?,?)',
+			user,hash,handle,Date.now()+600000,await digest(state),verifier).run();
+		const params = new URLSearchParams({ client_id:env.GITHUB_CLIENT_ID, redirect_uri:env.GITHUB_CALLBACK_URL, state,
+			code_challenge:await digest(verifier), code_challenge_method:'S256' });
+		return Response.json({authorize:'https://github.com/login/oauth/authorize?' + params},{headers:{...headers,'Set-Cookie':cookie(id,600)}});
+	}
+	const identity = await linkedRead(ctx,'get_user_login',{});
+	requireValue(Number.isSafeInteger(identity.id) && typeof identity.login==='string','Invalid GitHub identity.',502);
+	await query(db,'INSERT INTO github_sessions (owner,id,handle,expires,login,github_id) VALUES (?,?,?,?,?,?)',
+		user,hash,handle,Date.now()+28800000,identity.login,identity.id).run();
+	return Response.json({login:identity.login},{headers:{...headers,'Set-Cookie':cookie(id,28800)}});
+}
+async function completeGitHub(request,env,user,key) {
+	const url = new URL(request.url);
+	const state = url.searchParams.get('state'), code = url.searchParams.get('code');
+	requireValue(supportsOAuth(env) && env.GITHUB_CALLBACK_URL === url.origin + url.pathname && state && key,'Invalid callback.',403);
+	const attempt = await query(env.DB,'DELETE FROM github_sessions WHERE owner=? AND id=? AND state=? AND expires>? RETURNING verifier',
+		user,key,await digest(state),Date.now()).first();
+	requireValue(attempt,'Invalid or expired authorization. Start again.',403);
+	const redirect = (target,session='',age=0) => new Response(null,{status:303,headers:{...headers,Location:target,'Set-Cookie':cookie(session,age)}});
+	if (!code || url.searchParams.has('error')) { return redirect('/?github=cancelled'); }
+	try {
+		const response = await fetch('https://github.com/login/oauth/access_token',{ method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+			headers:{ Accept:'application/json' },body:new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,
+				redirect_uri:env.GITHUB_CALLBACK_URL,code,code_verifier:attempt.verifier}) });
+		const result = await response.json();
+		if (!response.ok || !result.access_token || result.error) { throw Error(); }
+		const identity = await githubApi(result.access_token,'/user');
+		if (!Number.isSafeInteger(identity.id) || !identity.login) { throw Error(); }
+		const age = Math.min(28800,result.expires_in ?? 28800);
+		const id = random(), hash = await digest(id);
+		const secret = await protect(env,user,hash,result.access_token);
+		await query(env.DB,'INSERT INTO github_sessions (owner,id,handle,expires,login,github_id,secret) VALUES (?,?,?,?,?,?,?)',
+			user,hash,crypto.randomUUID(),Date.now()+age*1000,identity.login,identity.id,secret).run();
+		return redirect('/?github=linked',id,age);
+	} catch { return redirect('/?github=failed'); }
+}
+async function repositoryRead(env,ctx,user,key,input) {
+	const session = await linked(env.DB,user,key);
+	requireValue(session,'Open Account and connect GitHub first.',403);
+	const token = session.secret ? await protect(env,user,key,session.secret,true) : null;
+	const identity = token ? await githubApi(token,'/user') : await linkedRead(ctx,'get_user_login',{});
+	requireValue(identity.id === session.github_id,'Your GitHub account changed. Reconnect first.',403);
+	const { repo,action } = input;
+	let result;
+	if (action === 'repositories') {
+		const page = input.page ?? 0;
+		requireValue(Number.isInteger(page) && page>=0 && page<100,'Invalid page.');
+		const rows = token ? await githubApi(token,'/user/repos?per_page=25&page='+(page+1)) :
+			(await linkedRead(ctx,'list_repositories',{page_size:25,page_offset:page*25})).repositories;
+		result = { repositories:rows.slice(0,25).map(r=>({name:r.repository_full_name || r.full_name,branch:r.default_branch,visibility:r.visibility})) };
+	} else {
+		requireValue(typeof repo==='string' && repositoryPattern.test(repo),'Use owner/repository.');
+		if (action === 'branches') {
+			const [owner,repo_name] = repo.split('/');
+			const rows = token ? await githubApi(token,'/repos/'+repo+'/branches?per_page=30') :
+				(await linkedRead(ctx,'search_branches',{ owner,repo_name,query:'',page_size:30 })).branches;
+			result = {branches:rows.slice(0,30).map(r=>r.branch || r.name)};
+		} else {
+			const {path,ref=''} = input;
+			requireValue(typeof ref==='string' && /^[\w./-]{0,140}$/.test(ref) && !ref.includes('..') && typeof path==='string','Invalid file or revision.');
+			validate({[path]:''});
+			if (token) {
+				const response = await importPublicFile(input,token);
+				result = await response.json();
+			} else {
+				const file = await linkedRead(ctx,'fetch_file',{ repository_full_name:repo,path,...ref&&{ref},encoding:'base64' });
+				requireValue(file.encoding==='base64' && typeof file.content==='string' && file.content.length<70000 && /^[0-9a-f]{40}$/.test(file.sha),'Choose a small text file.');
+				let text;
+				try { text = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(unpack(file.content)); }
+				catch { throw json({error:'Invalid text file.'},400); }
+				validate({[path]:text});
+				result = {path,text,sha:file.sha};
+			}
+		}
+	}
+	requireValue(await linked(env.DB,user,key),'GitHub session ended.',403);
+	return json(result);
+}
+async function importPublicFile(input,token) {
 	const { repo, path, ref = '' } = input;
 	requireValue(typeof repo === 'string' && /^[\w-]{1,39}\/[\w-][\w.-]{0,99}$/.test(repo), 'Use a public owner/repository.');
 	requireValue(typeof ref === 'string' && ref.length <= 140 && /^[\w./-]*$/.test(ref) && !ref.includes('..'), 'Invalid branch or revision.');
@@ -36,7 +176,7 @@ async function importPublicFile(input) {
 	try {
 		const response = await fetch(url, {
 			redirect: 'error', signal: AbortSignal.timeout(10000),
-			headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Codenith-Cloud' }
+			headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Codenith-Cloud', ...token && { Authorization:'Bearer ' + token } }
 		});
 		requireValue(response.status !== 403 && response.status !== 429, 'GitHub access or request limit reached. Retry later.', 429);
 		requireValue(response.ok && response.body, 'File not available. Check the public repository, path and revision.', 404);
@@ -135,6 +275,10 @@ async function route(request, env, ctx) {
 			'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" } });
 	}
 	const db = env.DB;
+	const key = await sessionKey(request);
+	if (url.pathname === '/github/callback' && request.method === 'GET') {
+		return completeGitHub(request,env,user,key);
+	}
 	if (url.pathname === '/api' && request.method === 'GET') {
 		const spaces = (await query(db, 'SELECT id,name,rev FROM spaces WHERE owner=? ORDER BY modified DESC', user).all()).results;
 		const space = await ownSpace(db, user, url.searchParams.get('space') || spaces[0]?.id || '');
@@ -151,7 +295,7 @@ async function route(request, env, ctx) {
 				jobs.push({ ...row, changes: JSON.parse(row.changes) });
 			}
 		}
-		return json({ account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
+		return json({ profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
@@ -162,6 +306,25 @@ async function route(request, env, ctx) {
 	try { input = JSON.parse(raw); } catch { throw json({ error: 'Invalid request.' }, 400); }
 	requireValue(input && typeof input.action === 'string', 'Choose an action.');
 	const { action, space, rev } = input;
+	if (action === 'account') { return json(await account(db,user,key,env)); }
+	if (action === 'profile') {
+		requireValue(typeof input.nickname === 'string' && input.nickname.trim().length <= 50,'Use at most 50 characters.');
+		await query(db,'INSERT INTO profiles (owner,nickname) VALUES (?,?) ON CONFLICT(owner) DO UPDATE SET nickname=excluded.nickname',user,input.nickname.trim()).run();
+		return json(await account(db,user,key,env));
+	}
+	if (action === 'connect') { return connectGitHub(request,env,ctx,user,key); }
+	if (action === 'disconnect') {
+		if (input.all === true) { await query(db,'DELETE FROM github_sessions WHERE owner=?',user).run(); }
+		else if (input.handle) { await query(db,'DELETE FROM github_sessions WHERE owner=? AND handle=?',user,String(input.handle)).run(); }
+		else if (key) { await query(db,'DELETE FROM github_sessions WHERE owner=? AND id=?',user,key).run(); }
+		const profile = await account(db,user,key,env);
+		return Response.json(profile,{headers:{...headers,...!profile.github && {'Set-Cookie':cookie('',0)}}});
+	}
+	if (action === 'export') {
+		const spaces = (await query(db,'SELECT name,rev,modified,files FROM spaces WHERE owner=? ORDER BY name',user).all()).results;
+		return json({workspaces:spaces.map(row=>({...row,files:JSON.parse(row.files)}))});
+	}
+	if (action === 'repositories' || action === 'branches') { return repositoryRead(env,ctx,user,key,input); }
 	if (action === 'create') {
 		const name = String(input.name || '').trim();
 		requireValue(name && name.length <= 60, 'Use a workspace name of 1 to 60 characters.');
@@ -173,7 +336,10 @@ async function route(request, env, ctx) {
 	}
 	const current = await ownSpace(db, user, String(space));
 	requireValue(current, 'Workspace not found.', 404);
-	if (action === 'github') { return importPublicFile(input); }
+	if (action === 'github') {
+		requireValue(input.connected===undefined || typeof input.connected==='boolean','Invalid import mode.');
+		return input.connected ? repositoryRead(env,ctx,user,key,input) : importPublicFile(input);
+	}
 	if (action === 'cancel') {
 		const stopped = await query(db, "UPDATE jobs SET status='cancelled',report='Cancelled. Results discarded.' WHERE owner=? AND space=? AND id=? AND status IN ('running','queued')", user, space, String(input.job)).run();
 		requireValue(stopped.meta.changes, 'This job has already finished.', 409);
@@ -289,6 +455,16 @@ h1{font-size:clamp(1.55rem,3vw,2rem);font-weight:550;letter-spacing:-1px;line-he
 #notice.error{background:#412a28;color:#ffd1c6}
 #notice:empty{display:none}
 #repoform{display:grid;gap:10px}#repoform input{width:100%;min-width:0}#repoform p{margin:0 0 8px}dialog{width:min(740px,94vw);background:#1e2022;border:1px solid #43464b;border-radius:14px;color:inherit}
+#settings,#importer{width:min(510px,94vw);padding:23px}
+#settings strong,#importer strong{font-size:1.1rem}
+#settings .row{margin:12px 0;justify-content:space-between}
+#settings h2{margin-left:0}
+#settings [role=status],#repoMessage{color:var(--mint);font-size:.86rem}
+#repositories{display:grid;gap:4px;max-height:24vh;overflow:auto}
+#repositories button{justify-content:flex-start;overflow-wrap:anywhere;text-align:left}
+#repoform #connected{width:auto;accent-color:var(--mint)}
+#settingsButton{display:block;width:100%;text-align:left;margin:10px 0}
+#account,#identity{overflow-wrap:anywhere}
 dialog::backdrop{background:#0009}
 dialog pre{padding:12px;background:#101213}
 dialog pre.after{background:#183128}
@@ -304,7 +480,7 @@ summary{cursor:pointer}
  <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
  <button id="new">＋ New workspace</button>
  <h2>Workspaces</h2><nav id="spaces"></nav>
- <footer><div id="account"></div><a target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
+ <footer><button id="settingsButton">Account</button><div id="account"></div><a id="signout" target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
 </aside>
 <main>
  <div class="bar"><button id="menu" aria-label="Toggle workspaces">☰</button><strong id="title">Codenith Cloud</strong><small id="rev"></small><button id="save" class="primary" hidden>Save</button></div>
@@ -328,12 +504,26 @@ summary{cursor:pointer}
  </section>
 </main>
 <dialog id="naming"><form id="nameform"><label for="name">Workspace name</label><div class="row"><input id="name" required maxlength="60" autofocus placeholder="My project"><button class="primary">Create</button><button type="button" id="dismiss">Cancel</button></div></form></dialog>
+<dialog id="settings">
+ <div class="row"><strong>Account</strong><button id="closeSettings">Done</button></div>
+ <p id="email"></p><label for="nickname">Display name</label>
+ <div class="row"><input id="nickname" maxlength="50" placeholder="Your name"><button id="saveName">Save name</button></div>
+ <h2>GitHub sessions</h2><p id="identity"></p>
+ <button class="primary" id="connect">Connect GitHub</button>
+ <div id="sessions"></div><button id="endAll">Disconnect all sessions</button>
+ <p>Disconnect stops access in Codenith. Saved copies remain. Manage the underlying grant in your GitHub or ChatGPT settings.</p>
+ <div role="status" id="accountMessage"></div><a hidden target="_top" id="reauth" href="/signin-with-chatgpt?return_to=%2F">Authorize GitHub access</a>
+ <h2>Workspace data</h2><button id="export">Download saved workspaces</button>
+</dialog>
 <dialog id="importer"><form id="repoform">
- <strong>Import from public GitHub</strong>
+ <strong>Import from GitHub</strong>
+ <label><input type="checkbox" id="connected"> <span id="accountLabel"></span></label>
+ <button type="button" id="browse">Browse repositories</button><div id="repositories"></div>
  <p>GitHub receives the repository, file path and revision. Review the draft before saving.</p>
  <label for="repository">Repository</label><input id="repository" placeholder="owner/repository" maxlength="140" required autofocus>
  <label for="source">File path</label><input id="source" placeholder="src/main.ts" maxlength="140" required>
- <label for="ref">Branch, tag or commit</label><input id="ref" placeholder="Default branch" maxlength="140">
+ <button type="button" id="refs">Find branches</button><datalist id="branches"></datalist>
+ <div role="status" id="repoMessage"></div><label for="ref">Branch, tag or commit</label><input list="branches" id="ref" placeholder="Default branch" maxlength="140">
  <div class="row"><button class="primary">Load draft</button><button id="skip" type="button">Cancel</button></div>
 </form></dialog>
 <dialog id="review"><strong>Review proposed changes</strong><div id="patch"></div><div class="row"><button id="close">Keep unchanged</button><button id="apply" class="primary">Apply changes</button></div></dialog>
@@ -350,7 +540,7 @@ async function request(body, id) {
  const response = await fetch('/api' + (id ? '?space=' + encodeURIComponent(id) : ''), body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
  if (response.status === 401) { throw Error('Sign in again to resume. Copy unsaved work first.'); }
  const value = await response.json();
- if (!response.ok) { throw Error(value.error || 'Please try again.'); }
+ if (!response.ok) { throw Object.assign(Error(value.error || 'Please try again.'),{connect:!!value.connect}); }
  return value;
 }
 function flags() {
@@ -372,7 +562,7 @@ function update(data, path) {
  state = data;
  dirty = false;
  const s = state.space;
- $('account').textContent = state.account;
+ showProfile(state.profile);
  $('home').hidden = !!s;
  $('workspace').hidden = $('save').hidden = !s;
  $('title').textContent = s ? s.name : 'Codenith Cloud';
@@ -476,14 +666,116 @@ function add(path, text) {
 }
 $('add').onclick=()=>guard(async()=>{ const path=prompt('New source file path'); if(path) { add(path,''); } });
 $('remove').onclick=()=>{ if (!busy && Object.keys(state.space.files).length>1 && confirm('Remove this file from the draft?')) { delete state.space.files[active]; dirty=true; choose(Object.keys(state.space.files)[0]); } };
-$('github').onclick=()=>{ if(!busy) { $('importer').showModal(); } };
+function showProfile(profile) {
+ state.profile=profile;
+ $('account').textContent=profile.nickname || state.account;
+ $('email').textContent=state.account;
+ $('nickname').value=profile.nickname;
+ $('identity').textContent=profile.github ? '@'+profile.github+' · read access' : 'No GitHub account linked in this browser';
+ $('connect').hidden=!!profile.github;
+ $('endAll').hidden=!profile.devices.length;
+ $('sessions').replaceChildren(...profile.devices.map(item=>{
+  const row=el('div','','row');
+  row.append(el('small','@'+item.login+(item.handle===profile.handle?' · this browser':'')+' · ends '+new Date(item.expires).toLocaleString()),
+    button('Disconnect',()=>manage(async()=>showProfile(await request({action:'disconnect',handle:item.handle})))));
+  return row;
+ }));
+ $('connected').disabled=!profile.github;
+ $('connected').checked=!!profile.github;
+ $('accountLabel').textContent=profile.github ? 'Read with @'+profile.github+' (including private files)' : 'Connect GitHub in Account for private files';
+ $('repositories').replaceChildren();
+ $('branches').replaceChildren();
+ $('browse').hidden=$('refs').hidden=!profile.github;
+}
+async function manage(fn) {
+ if (busy) { return; }
+ busy=true; flags();
+ const account=$('settings').open;
+ const output=account?$('accountMessage'):$('repoMessage');
+ output.textContent='Working…';
+ $('reauth').hidden=true;
+ try { await fn(); if(output.textContent==='Working…'){output.textContent='';} }
+ catch(error) { output.textContent=error.message; if(error.connect){ $('reauth').hidden=false; } }
+ finally { busy=false;flags(); }
+}
+$('settingsButton').onclick=()=>{
+ if (busy || !state) { return; }
+ $('settings').showModal();
+ showProfile(state.profile);
+ manage(async()=>showProfile(await request({action:'account'})));
+};
+$('closeSettings').onclick=()=>$('settings').close();
+$('saveName').onclick=()=>manage(async()=>{
+ showProfile(await request({action:'profile',nickname:$('nickname').value}));
+ $('accountMessage').textContent='Display name saved.';
+});
+$('connect').onclick=()=>manage(async()=>{
+ if (dirty) { throw Error('Save your draft before connecting GitHub.'); }
+ const result=await request({action:'connect'});
+ if (result.authorize) { window.open(result.authorize,'_top');return; }
+ showProfile(await request({action:'account'}));
+});
+$('endAll').onclick=()=>manage(async()=>{
+ if (confirm('Disconnect GitHub from all your Codenith sessions? Saved files stay in their workspaces.')) {
+  showProfile(await request({action:'disconnect',all:true}));
+ }
+});
+$('export').onclick=()=>manage(async()=>{
+ const data=await request({action:'export'});
+ const a=el('a','');
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ a.download='codenith-workspaces.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+$('signout').onclick=event=>{
+ event.preventDefault();
+ if(busy || !consent()) { return; }
+ guard(async()=>{ await request({action:'disconnect'});dirty=false;window.open('/signout-with-chatgpt?return_to=%2F','_top'); });
+};
+let repoPage=0;
+function browse(page) {
+ if(!$('connected').checked) { return; }
+ manage(async()=>{
+  const {repositories}=await request({action:'repositories',page});
+  repoPage=page;
+  $('repositories').replaceChildren(...repositories.map(r=>button(r.name+' · '+r.visibility,()=>{
+   $('repository').value=r.name;$('ref').value=r.branch||'';$('branches').replaceChildren();
+   $('repositories').replaceChildren();$('source').focus();
+  })));
+  for(const b of $('repositories').children){b.type='button';}
+  if(page>0) { const prev=button('Previous',()=>browse(page-1));prev.type='button';$('repositories').append(prev); }
+  if(repositories.length===25) { const next=button('More',()=>browse(repoPage+1));next.type='button';$('repositories').append(next); }
+  if(!repositories.length) { $('repoMessage').textContent='No repositories on this page.'; }
+ });
+}
+$('browse').onclick=()=>browse(0);
+$('connected').onchange=()=>{
+ $('browse').hidden=$('refs').hidden=!$('connected').checked;
+ $('repositories').replaceChildren();$('branches').replaceChildren();
+ $('repository').value=$('ref').value=$('source').value='';
+};
+$('repository').oninput=()=>{ $('branches').replaceChildren();$('ref').value=''; };
+$('refs').onclick=()=>manage(async()=>{
+ const {branches}=await request({action:'branches',repo:$('repository').value.trim()});
+ $('branches').replaceChildren(...branches.map(name=>option(name,name)));
+ $('repoMessage').textContent='Select a branch or enter a tag or commit.';
+ $('ref').focus();
+});
+$('github').onclick=()=>{
+ if(busy) {return;}
+ $('repoform').reset();
+ $('importer').showModal();
+ showProfile(state.profile);
+ manage(async()=>showProfile(await request({action:'account'})));
+};
+
 $('skip').onclick=()=>$('importer').close();
 $('repoform').onsubmit=event=>{
  event.preventDefault();
+ if(busy){return;}
  $('importer').close();
  guard(async()=>{
-  message('Fetching public file…');
-  const file = await request({action:'github',space:state.space.id,repo:$('repository').value.trim(),path:$('source').value.trim(),ref:$('ref').value.trim()});
+  message('Fetching file…');
+  const file = await request({action:'github',connected:$('connected').checked,space:state.space.id,repo:$('repository').value.trim(),path:$('source').value.trim(),ref:$('ref').value.trim()});
   if (add(file.path,file.text)) { message('Imported blob ' + file.sha.slice(0,8) + ' into your draft. Review before saving.'); }
   else { message('Draft unchanged.'); }
  });
@@ -520,6 +812,10 @@ $('rail').onclick=event=>{ if(event.target.tagName!=='BUTTON') { $('rail').class
 $('title').onclick=()=>$('rail').classList.remove('show');
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
 $('kind').onchange();
-load();
+load().then(()=>{
+ if (location.hash==='#account' && state) { $('settingsButton').click(); }
+ const code=new URLSearchParams(location.search).get('github');
+ if (code) { history.replaceState(null,'','/');message(code==='linked'?'GitHub connected.':code==='cancelled'?'Connection cancelled.':'GitHub authorization failed. Try again from Account.',code==='failed'); }
+});
 </script>
 </body></html>`;

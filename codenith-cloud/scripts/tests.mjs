@@ -104,3 +104,121 @@ test('public GitHub imports are opt-in drafts that do not alter saved files or f
 	get.mock.mockImplementation(async()=>new Response('',{status:403}));
 	assert.equal((await call(input)).status,429);
 });
+
+function accounts(ctx) {
+	const db = database();
+	ctx.after(()=>db.close());
+	const env={DB:db};
+	const identity={id:19,login:'octopus'};
+	const body='export const demo = true;';
+	const actions = {
+		get_user_login:()=>identity,
+		list_repositories:()=>({repositories:[{repository_full_name:'lab/private',visibility:'private',default_branch:'main'}]}),
+		search_branches:()=>({branches:[{branch:'feature/one'}]}),
+		fetch_file:()=>({sha:'c'.repeat(40),encoding:'base64',content:btoa(body)})
+	};
+	const binding = {async invoke(_,name,input) {
+		return {status:'success',result:{structuredContent:await actions[name](input)}};
+	}};
+	const fetchWorker=(input,cookie='',owner='owner',url='https://example.test/api')=>worker.fetch(new Request(url,{
+		method:input?'POST':'GET',headers:{'oai-authenticated-user-id':owner,cookie,origin:'https://example.test','content-type':'application/json'},
+		body:input?JSON.stringify(input):undefined
+	}),env,{props:{CONNECTORS:binding}});
+	const call=async(...params)=>{
+		const response=await fetchWorker(...params);
+		return { status:response.status,cookie:response.headers.get('set-cookie')?.split(';')[0],data:await response.json() };
+	};
+	return {env,actions,binding,identity,fetchWorker,call,body};
+}
+
+test('managed private access is per owner and browser, rechecks account identity and drops revoked results',async ctx=>{
+	const {call,body,identity,actions}=accounts(ctx);
+	const {cookie,data}=await call({action:'connect'});
+	assert.equal(data.login,'octopus');
+	assert.ok(cookie);
+	const space=(await call({action:'create',name:'First',files:{'a.js':''}})).data.id;
+	const request={space,action:'github',connected:true,repo:'lab/private',path:'b.js',ref:'feature/one'};
+	assert.equal((await call(request)).status,403);
+	assert.equal((await call(request,cookie,'other')).status,404);
+	assert.equal((await call({action:'repositories'},cookie,'other')).status,403);
+	assert.equal((await call({action:'repositories'},cookie)).data.repositories[0].visibility,'private');
+	assert.deepEqual((await call({...request,action:'branches'},cookie)).data.branches,['feature/one']);
+	assert.equal((await call(request,cookie)).data.text,body);
+	assert.deepEqual((await call(null,cookie)).data.space.files,{'a.js':''});
+	assert.equal((await call({...request,path:'.env'},cookie)).status,400);
+	identity.id++;
+	assert.equal((await call(request,cookie)).status,403);
+	identity.id--;
+	const old = actions.fetch_file;
+	actions.fetch_file=async()=>{await call({action:'disconnect',all:true},cookie);return old();};
+	assert.equal((await call(request,cookie)).status,403);
+	assert.equal((await call({action:'account'},cookie)).data.github,'');
+});
+test('profile, downloads and disconnect controls enforce account ownership',async ctx=>{
+	const {call,binding}=accounts(ctx);
+	await call({action:'create',name:'Demo',files:{'a.js':'draft'}});
+	assert.equal((await call({action:'profile',nickname:'A'})).data.nickname,'A');
+	assert.equal((await call({action:'account'},'','other')).data.nickname,'');
+	assert.deepEqual((await call({action:'export'},'','other')).data.workspaces,[]);
+	assert.equal((await call({action:'export'})).data.workspaces[0].files['a.js'],'draft');
+	const a=await call({action:'connect'}),b=await call({action:'connect'});
+	const info=(await call({action:'account'},a.cookie)).data;
+	assert.equal(info.devices.length,2);
+	await call({action:'disconnect',handle:info.handle},'','other');
+	assert.equal((await call({action:'account'},a.cookie)).data.github,'octopus');
+	await call({action:'disconnect',handle:info.handle},b.cookie);
+	assert.equal((await call({action:'account'},a.cookie)).data.github,'');
+	assert.equal((await call({action:'account'},b.cookie)).data.github,'octopus');
+	binding.invoke=async()=>({status:'reauthentication_required'});
+	assert.match((await call({action:'connect'})).data.connect,/^\/signin-with-chatgpt/);
+});
+test('GitHub App OAuth binds state to a single browser, uses PKCE, protects tokens and fetches a private file',async ctx=>{
+	const {call,fetchWorker,env,identity,actions,body}=accounts(ctx);
+	const callback='https://example.test/github/callback';
+	Object.assign(env,{GITHUB_CLIENT_ID:'client',GITHUB_CLIENT_SECRET:'test-secret',GITHUB_TOKEN_KEY:Buffer.alloc(32,4).toString('base64'),GITHUB_CALLBACK_URL:callback});
+	const start=await call({action:'connect'});
+	const authorize=new URL(start.data.authorize);
+	assert.equal(authorize.origin,'https://github.com');
+	assert.equal(authorize.searchParams.get('code_challenge_method'),'S256');
+	const uri=callback+'?code=fixture&state='+authorize.searchParams.get('state');
+	assert.equal((await fetchWorker(null,'','owner',uri)).status,403);
+	assert.equal((await fetchWorker(null,start.cookie,'other',uri)).status,403);
+	assert.equal((await fetchWorker(null,start.cookie,'owner',uri+'x')).status,403);
+	const urls=[];
+	ctx.mock.method(globalThis,'fetch',async(url,init)=>{
+		urls.push(String(url));
+		if(String(url)==='https://github.com/login/oauth/access_token'){
+			const hash=await crypto.subtle.digest('SHA-256',Buffer.from(init.body.get('code_verifier')));
+			assert.equal(Buffer.from(hash).toString('base64url'),authorize.searchParams.get('code_challenge'));
+			assert.equal(init.body.get('redirect_uri'),callback);
+			return Response.json({access_token:'fake-test-credential',expires_in:3600});
+		}
+		assert.equal(init.headers.Authorization,'Bearer fake-test-credential');
+		if(String(url)==='https://api.github.com/user'){return Response.json(identity);}
+		return Response.json({...actions.fetch_file(),type:'file',path:'code.js',size:body.length});
+	});
+	const response=await fetchWorker(null,start.cookie,'owner',uri);
+	assert.equal(response.headers.get('location'),'/?github=linked');
+	const header=response.headers.get('set-cookie');
+	assert.match(header,/Secure; HttpOnly; SameSite=Lax/);
+	const cookie=header.split(';')[0];
+	assert.notEqual(cookie,start.cookie);
+	assert.equal((await fetchWorker(null,start.cookie,'owner',uri)).status,403);
+	const stored=await env.DB.prepare('SELECT secret FROM github_sessions WHERE owner=?').bind('owner').first();
+	assert.ok(stored.secret && !stored.secret.includes('fake-test-credential'));
+	const space=(await call({action:'create',name:'X',files:{'code.js':''}})).data.id;
+	const req={action:'github',connected:true,space,repo:'lab/private',path:'code.js',ref:'main'};
+	assert.equal((await call(req,cookie)).data.text,body);
+	assert.equal(urls.at(-1),'https://api.github.com/repos/lab/private/contents/code.js?ref=main');
+	assert.ok(!JSON.stringify((await call(null,cookie)).data).includes('fake-test-credential'));
+	await env.DB.prepare('UPDATE github_sessions SET expires=0 WHERE owner=?').bind('owner').run();
+	assert.equal((await call(req,cookie)).status,403);
+});
+
+test('the account and repository dialogs reference existing controls and compile',async ctx=>{
+	const {fetchWorker}=accounts(ctx);
+	const page=await (await fetchWorker(null,'','owner','https://example.test/')).text();
+	const {Script}=await import('node:vm');
+	new Script(page.split('<script>')[1].split('</script>')[0]);
+	for(const match of page.matchAll(/\$\('([\w-]+)'\)/g)){ assert.ok(page.includes('id="'+match[1]+'"'),match[1]); }
+});

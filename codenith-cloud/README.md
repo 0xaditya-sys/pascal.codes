@@ -14,6 +14,18 @@ Optional Gemini reviews require server-only GEMINI_API_KEY and GEMINI_MODEL bind
 
 Maintainers can open Actions → Codenith Cloud Agent → Run workflow on main. Enter a public source path (up to 24 KiB) and a public question. The runner loads Qwen2.5-Coder 1.5B via Ollama and gives Codenith a disposable copy of that file in read-only Ask mode. Download Codenith-review from the run for the answer. GitHub runs separately from hosted workspaces. Inputs, logs and results may be public. Never enter secrets. No provider key is required. The workflow cannot commit changes.
 
-## Preview 2 development
+## GitHub and accounts
 
-Choose **GitHub** in a workspace and enter the public owner/repository and a source file path. Optionally choose a branch, tag or commit. The Worker requests just the file via the GitHub Contents API without forwarding any account headers. GitHub receives the requested repository, path and revision. The imported UTF-8 text is a local draft until you choose **Save**. The displayed short ID refers to the file blob. Public rate limits apply. Private repositories, repository sync and pushing changes are outside this first increment.
+The desktop command **Manage GitHub Account** opens your hosted Account screen. Workspace identity still comes from the trusted ChatGPT gateway. Change your display name, download the saved files as JSON, or disconnect GitHub for this browser, a listed session or all sessions. Signing out disconnects GitHub in this browser. Disconnecting ends the Codenith link. To revoke the upstream grant use GitHub or your connected apps settings. Previously saved copies remain until you remove the file and save or delete the workspace.
+
+Choose **Connect GitHub** and authorize the connection. In a workspace choose **GitHub**, browse accessible repositories or enter owner/repository, supply a source path and select a branch or enter a tag or commit. The first 30 branches are suggested. GitHub access is read-only. An imported file becomes a draft. Choose Save to persist it under your own account. Private copies can then be included in model tasks, so check the files before approving those. Full clones, write-back and terminal execution are outside this preview. Uncheck the account option to import a public file without a token.
+
+### Managed connection
+
+Declare the eligible GitHub plugin and connector in the private Site's hosting manifest with read_only access. The Worker calls the request-scoped CONNECTORS binding for get_user_login, list_repositories, search_branches and fetch_file. The connector ID must match githubConnector in the Worker. Access depends on the signed-in visitor's own connection, consent and repository grants. App credentials never go into the desktop package or public repo. The local dev server uses synthetic preview/example data and example.js. Never deploy that server.
+
+### Optional GitHub App OAuth
+
+For a deployment with its own GitHub App, configure read-only Contents and Metadata access, expiring user tokens and selected repositories. Register the exact HTTPS origin followed by /github/callback. Use server environment bindings GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_CALLBACK_URL and GITHUB_TOKEN_KEY (32 random bytes encoded as base64). Keep server secrets out of the repository and out of the client. When all four are present the Worker uses the GitHub App authorization code flow with S256 PKCE instead of the managed connection. This authorizes repository reads after site sign-in. No password is collected.
+
+Pending requests have a ten-minute lifetime and single-use state. Sessions expire after eight hours or the provider token lifetime, whichever is shorter. Direct access tokens are encrypted with AES-GCM and bound to the owner and session. No refresh tokens are retained. Reconnect after expiry. Rotate the token key only with a plan to invalidate existing links. Keep callback URLs and cookies out of logs. [GitHub App user authorization](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app).
