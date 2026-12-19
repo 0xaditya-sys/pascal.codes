@@ -2,6 +2,12 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
+## 0.7.0 release candidate
+
+The development branch targets `0.7.0-rc.1`. [Preview 6.1 for Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.7.0-preview.6.1) is the published preview. The portable build is unsigned and updates are manual. Extract the entire archive into a fresh application directory before opening Codenith.exe.
+
+For a staged Windows portable build, run `node build/codenith/verify-windows.cjs Codenith 0.7.0-rc.1 "$(git rev-parse HEAD)"` before archiving. This checks the profile identity, application files, product version, exact Git revision and update configuration. The Windows upgrade test opens a temporary profile with the published preview, saves a partial review and checks recovery with the candidate.
+
 ## Codenith 0.7.0 Preview 6.1
 
 This patch fixes local review of concurrent SSH changes in projects with a short thread history. Existing Preview 6 working copies and saved reviews use the same profile. Extract into a fresh application folder and reopen your existing working copy.
