@@ -6,6 +6,9 @@
 import './codenith.css';
 import { mainWindow } from '../../../../base/browser/window.js';
 import * as dom from '../../../../base/browser/dom.js';
+import { RunOnceScheduler } from '../../../../base/common/async.js';
+import { ITerminalService } from '../../terminal/browser/terminal.js';
+import { IPathService } from '../../../services/path/common/pathService.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
@@ -31,7 +34,7 @@ import { EditReview, mergeProposal, nextPending, replacementRange } from '../../
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
-import { SshProject, SshReview, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
+import { SshProject, SshReview, SshSync, sshArgs, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
 import { runApplyHook } from '../../../../platform/codenith/common/applyHook.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
 import { loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
@@ -173,6 +176,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private mode: AgentMode = 'agent';
 	private completion?: CancellationTokenSource;
 	private applying = false;
+	private sync?: { root: string; controller: CancellationTokenSource; additions: boolean; status: string; conflicts: string[] };
+	private readonly syncTimer = this._register(new RunOnceScheduler(() => void this.syncFiles(), 15000));
 	private agent?: IWebviewElement;
 	private sidebar?: IWebviewElement;
 	private inlineRequested = false;
@@ -187,6 +192,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@IEditorService private readonly editors: IEditorService,
 		@IViewsService private readonly views: IViewsService,
 		@IWebviewService private readonly webviews: IWebviewService,
+		@ITerminalService private readonly terminals: ITerminalService,
+		@IPathService private readonly paths: IPathService,
 		@IFileService private readonly fileService: IFileService,
 		@ITextFileService private readonly textFiles: ITextFileService,
 		@ITextModelService private readonly textModels: ITextModelService,
@@ -228,6 +235,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				return model;
 			}
 		}));
+		this._register(toDisposable(() => this.stopSync()));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
 			this.automaticTools = false;
 			this.toolRequest?.cancel();
@@ -244,6 +252,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
 			if (!trusted) {
+				this.stopSync();
 				this.automaticTools = false;
 				this.skill = undefined;
 				this.toolRequest?.cancel();
@@ -460,6 +469,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private publish(): void {
+		if (this.sync && this.sync.root !== this.root) { this.stopSync(); }
 		if (!this.surfaces.size) { return; }
 		const folders = this.roots.map(folder => ({ name: folder.name, threads: this.threads
 			.filter(thread => thread.root === folder.uri.fsPath)
@@ -489,7 +499,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			})
 		})) : [];
 		const state = {
-			type: 'state', folders, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			type: 'state', folders, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			slots: 3 - this.delegates.size,
 			offline: this.model.provider === 'local',
@@ -769,17 +779,91 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
+	private stopSync(): void {
+		this.syncTimer.cancel();
+		this.sync?.controller.dispose(true);
+		this.sync = undefined;
+	}
+
+	private async syncFiles(): Promise<void> {
+		const sync = this.sync;
+		if (!sync) { return; }
+		const { root, controller, additions } = sync;
+		const key = 'codenith.ssh.v1.' + root;
+		const live = () => this.sync === sync && this.root === root && this.trust.isWorkspaceTrusted();
+		try {
+			this.checkWorkspace();
+			const project = this.storage.getObject<SshProject>(key, StorageScope.PROFILE);
+			if (!live() || project?.root !== root) { this.stopSync(); return; }
+			if (this.applying) { return; }
+			const folder = URI.file(root);
+			const skip: string[] = [];
+			for (const doc of this.models.getModels()) {
+				const path = relativePath(folder, doc.uri);
+				if (path && allowed(path) && this.textFiles.isDirty(doc.uri)) { skip.push(path); }
+			}
+			const result = await this.channel.call<SshSync>('ssh', { ssh: 'sync', project, additions, skip }, controller.token);
+			if (!live()) { return; }
+			let received = 0;
+			for (const { path, before, after, digest } of result.pulls) {
+				if (!live() || this.applying) { break; }
+				const uri = URI.joinPath(folder, path);
+				if (this.textFiles.isDirty(uri)) { continue; }
+				const check = await this.channel.call<{ text: string | null }>('check', { root, path }, controller.token);
+				if (check.text !== before || !live() || this.textFiles.isDirty(uri)) { continue; }
+				if (before === null) {
+					await this.fileService.createFile(uri, VSBuffer.fromString(after), { overwrite: false });
+				} else {
+					const disk = await this.fileService.readFile(uri);
+					if (!disk.value.equals(VSBuffer.fromString(before)) || !live() || this.applying || this.textFiles.isDirty(uri)) { continue; }
+					await this.fileService.writeFile(uri, VSBuffer.fromString(after), {
+						mtime: disk.mtime, etag: disk.etag, atomic: { postfix: '.' + generateUuid() }
+					});
+				}
+				result.updated[path] = digest;
+				received++;
+			}
+			if (!live()) { return; }
+			const latest = this.storage.getObject<SshProject>(key, StorageScope.PROFILE);
+			if (!latest || project.host !== latest.host || project.directory !== latest.directory) { this.stopSync(); return; }
+			if (Object.keys(result.updated).length) {
+				this.storage.store(key, { ...latest, base: { ...latest.base, ...result.updated } }, StorageScope.PROFILE, StorageTarget.MACHINE);
+			}
+			if (result.conflicts.length && result.conflicts.join('\n') !== sync.conflicts.join('\n')) {
+				this.notifications.warn(t("SSH sync skipped changed, excluded or missing files. Stop sync and review them. {0}", result.conflicts.slice(0, 5).join(', ')));
+			}
+			sync.conflicts = result.conflicts;
+			sync.status = t("SSH sync · {0} ↑ {1} ↓ · {2} skipped", result.sent, received, result.conflicts.length + skip.length);
+		} catch (error) {
+			if (this.sync === sync) {
+				this.stopSync();
+				this.notifications.error(t("SSH sync stopped. {0}", error.message));
+			}
+		} finally {
+			if (this.sync === sync) { this.syncTimer.schedule(); }
+			this.publish();
+		}
+	}
+
 	private async sshProjects(): Promise<void> {
 		const root = this.root;
 		const key = 'codenith.ssh.v1.' + root;
 		const project = this.storage.getObject<SshProject>(key, StorageScope.PROFILE);
-		const options = [{ label: t("Open SSH Project…"), description: t("New local working copy"), open: true }];
+		const options = [{ label: t("Open SSH Project…"), description: t("New local working copy"), action: 'open' }];
 		if (project && project.root === root) {
-			options.unshift({ label: t("Review SSH File…"), description: project.host + ' · ' + project.directory, open: false });
+			const description = project.host + ' · ' + project.directory;
+			options.unshift({ label: t("Open Remote Terminal…"), description, action: 'terminal' });
+			if (this.sync) {
+				options.unshift({ label: t("Stop Continuous Sync"), description: this.sync.status, action: 'stop' });
+			} else {
+				options.unshift({ label: t("Review SSH File…"), description, action: 'review' },
+					{ label: t("Start Continuous Sync…"), description: t("Linked files only"), action: 'sync' },
+					{ label: t("Sync Including New Files…"), description: t("Include eligible new files on both sides"), action: 'additions' });
+			}
 		}
 		const picked = await this.quick.pick(options, { title: t("SSH Projects") });
 		if (!picked) { return; }
-		if (picked.open) {
+		if (picked.action === 'open') {
 			const host = await this.quick.input({
 				title: t("Open SSH Project…"), prompt: t("Enter a trusted OpenSSH alias or user@host. Configure keys and verify the host in your terminal first."),
 				validateInput: async value => validHost(value) ? undefined : t("Use an SSH alias or user@host without options.")
@@ -792,7 +876,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (!directory) { return; }
 			if (!(await this.dialogs.confirm({
 				message: t("Open a working copy from {0}?", host),
-				detail: t("Remote folder: {0}\\n\\nCodenith uses OpenSSH and Python 3 to copy eligible text files to a new folder in your home directory. The files remain there until you delete them. Commands run locally. Uploads require separate approval.", directory),
+				detail: t("Remote folder: {0}\\n\\nCodenith uses OpenSSH and Python 3 to copy eligible text files to a new folder in your home directory. The files remain there until you delete them. Uploads and remote terminals require separate approval.", directory),
 				primaryButton: t("Download and Open")
 			})).confirmed) { return; }
 			this.notifications.info(t("Downloading SSH project from {0}…", host));
@@ -804,6 +888,42 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		if (!project || root !== this.root) { return; }
 		this.checkWorkspace();
+		if (picked.action === 'stop') {
+			this.stopSync();
+			this.publish();
+			this.notifications.info(t("Continuous SSH sync stopped."));
+			return;
+		}
+		const destination = project.host + ':' + project.directory;
+		if (picked.action === 'terminal') {
+			if (!(await this.dialogs.confirm({
+				message: t("Start an interactive remote shell?"),
+				detail: t("Destination: {0}\\n\\nCommands run on this server as your SSH user. Local edits must be synced before the server can see them.", destination),
+				primaryButton: t("Open Remote Terminal")
+			})).confirmed || root !== this.root) { return; }
+			this.checkWorkspace();
+			const terminal = await this.terminals.createTerminal({
+				cwd: this.paths.userHome({ preferLocal: true }),
+				config: { name: 'SSH · ' + project.host, executable: 'ssh', args: sshArgs(project, true), ignoreConfigurationCwd: true, isTransient: true, isFeatureTerminal: true }
+			});
+			this.switchMode(false);
+			await this.terminals.revealTerminal(terminal);
+			return;
+		}
+		if (picked.action === 'sync' || picked.action === 'additions') {
+			const additions = picked.action === 'additions';
+			if (!(await this.dialogs.confirm({
+				message: additions ? t("Automatically sync saved files including new files?") : t("Automatically sync saved changes to linked files?"),
+				detail: t("Local: {0}\\nRemote: {1}\\n\\nEvery 15 seconds, saved changes can overwrite the other copy without another prompt. Both sides must be trusted. Deletions and conflicts are skipped. Stops when you switch projects or close this window.", root, destination),
+				primaryButton: t("Start Continuous Sync")
+			})).confirmed || root !== this.root || this.sync) { return; }
+			this.checkWorkspace();
+			this.sync = { root, controller: new CancellationTokenSource(), additions, status: t("Connecting…"), conflicts: [] };
+			this.publish();
+			await this.syncFiles();
+			return;
+		}
+		if (this.sync) { return; }
 		const files = await this.channel.call<string[]>('list', { root });
 		const choice = await this.quick.pick(files.map(label => ({ label })), { title: t("Review SSH File…"), placeHolder: project.host + ' · ' + project.directory });
 		if (!choice || root !== this.root) { return; }

@@ -61,11 +61,12 @@ if req["action"] == "scan":
     sys.exit(0)
 if stamp != req["stamp"]:
     fail("Ignore files changed")
-if req["action"] == "read":
+if req["action"] in ("read", "hash"):
     result = {}
     size = 0
+    present = set(paths)
     for path in req["paths"]:
-        if path not in paths:
+        if path not in present:
             fail("File changed")
         data = read(path)
         if b"\x00" in data:
@@ -77,7 +78,7 @@ if req["action"] == "read":
         size += len(data)
         if size > 33554432:
             fail("Project exceeds 32 MiB")
-        result[path] = base64.b64encode(data).decode("ascii")
+        result[path] = hashlib.sha256(data).hexdigest() if req["action"] == "hash" else base64.b64encode(data).decode("ascii")
     print(json.dumps(result))
     sys.exit(0)
 

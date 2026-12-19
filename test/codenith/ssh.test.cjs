@@ -14,7 +14,7 @@ const { join } = require('node:path');
 const { createServer, connect } = require('node:net');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
-const { validHost, validDirectory } = require('../../out/vs/platform/codenith/common/sshProject.js');
+const { validHost, validDirectory, sshArgs } = require('../../out/vs/platform/codenith/common/sshProject.js');
 const { sshProject } = require('../../out/vs/platform/codenith/electron-main/sshProject.js');
 const { CodenithChannel } = require('../../out/vs/platform/codenith/electron-main/codenithChannel.js');
 
@@ -29,7 +29,7 @@ test('SSH accepts aliases and literal POSIX folders but rejects options, inline 
 	} finally { channel.dispose(); }
 });
 
-async function startServer(ctx, temp) {
+async function startServer(ctx, temp, tty = false) {
 	const key = join(temp, 'identity');
 	const host = join(temp, 'host');
 	const config = join(temp, 'config');
@@ -43,14 +43,20 @@ async function startServer(ctx, temp) {
 	await writeFile(daemon, [
 		'ListenAddress 127.0.0.1', 'Port ' + port, 'HostKey ' + host, 'AuthorizedKeysFile ' + key + '.pub',
 		'PidFile ' + join(temp, 'pid'), 'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
-		'UsePAM no', 'AllowUsers ' + userInfo().username, 'DisableForwarding yes', 'PermitTTY no'
+		tty ? 'UsePAM yes' : 'UsePAM no', 'AllowUsers ' + userInfo().username, 'DisableForwarding yes', 'PermitTTY yes'
 	].join('\n') + '\n');
 	await writeFile(config, [
 		'Host codenith-test', 'Hostname 127.0.0.1', 'User ' + userInfo().username, 'Port ' + port,
 		'IdentityFile ' + key, 'IdentitiesOnly yes', 'UserKnownHostsFile ' + known, 'GlobalKnownHostsFile /dev/null'
 	].join('\n') + '\n', { mode: 0o600 });
-	const proc = spawn('/usr/sbin/sshd', ['-De', '-f', daemon], { stdio: ['ignore', 'ignore', 'pipe'] });
-	ctx.after(() => proc.kill());
+	// Only the disposable CI runner starts a privileged loopback daemon to allocate a real PTY.
+	const args = ['/usr/sbin/sshd', '-De', '-f', daemon];
+	const proc = spawn(tty ? 'sudo' : args.shift(), tty ? ['-n', ...args] : args, { stdio: ['ignore', 'ignore', 'pipe'] });
+	ctx.after(() => {
+		if (proc.exitCode !== null || !proc.pid) { return; }
+		if (tty) { execFileSync('sudo', ['-n', 'kill', '-TERM', String(proc.pid)]); }
+		else { proc.kill(); }
+	});
 	let messages = '';
 	proc.stderr.on('data', data => messages += data);
 	for (let i = 0; i < 50; i++) {
@@ -61,7 +67,83 @@ async function startServer(ctx, temp) {
 	return { config, trust: async () => writeFile(known, '[127.0.0.1]:' + port + ' ' + await readFile(host + '.pub', 'utf8')), log: () => messages };
 }
 
+test('terminal and file sessions pin the same SSH options and pass literal project paths', () => {
+	const target = { host: 'test', directory: "/work/project's file $HOME" };
+	const args = sshArgs(target, true);
+	assert.equal(args[0], '-tt');
+	assert.deepEqual(args.slice(1, -1), sshArgs(target, false).slice(1));
+	assert.ok(args.includes('-oStrictHostKeyChecking=yes'));
+	assert.ok(!args.at(-1).includes('$HOME'));
+	assert.throws(() => sshArgs({ ...target, host: '-i' }, true));
+});
+
 if (process.env.CODENITH_SSH_TEST === '1') {
+	const tty = process.env.CODENITH_SSH_PTY_TEST === '1';
+	test('remote terminal runs in the project over OpenSSH' + (tty ? ' with PTY' : ' without PTY'), { timeout: 30000 }, async ctx => {
+		const temp = await mkdtemp(join(await realpath(homedir()), '.codenith-terminal-'));
+		ctx.after(() => rm(temp, { recursive: true, force: true }));
+		const ssh = await startServer(ctx, temp, tty);
+		await ssh.trust();
+		const directory = join(temp, "project's $HOME");
+		await mkdir(directory);
+		const args = sshArgs({ host: 'codenith-test', directory }, true);
+		if (!tty) { args[0] = '-T'; }
+		const client = spawn('ssh', ['-F', ssh.config, ...args], { timeout: 14000 });
+		let log = '';
+		client.stdout.on('data', chunk => log += chunk);
+		client.stderr.on('data', chunk => log += chunk);
+		client.stdin.end((tty ? 'test -t 0 && ' : '') + 'pwd -P > terminal-output.txt\nexit\n');
+		const [code] = await once(client, 'close');
+		await delay(100);
+		assert.equal(code, 0, log + ssh.log());
+		assert.equal((await readFile(join(directory, 'terminal-output.txt'), 'utf8')).trim(), directory);
+	});
+
+	test('sync propagates saved files in both directions, avoids dirty buffers, conflicts, exclusions and deletions', { timeout: 45000 }, async ctx => {
+		const temp = await mkdtemp(join(await realpath(homedir()), '.codenith-sync-'));
+		ctx.after(() => rm(temp, { recursive: true, force: true }));
+		const ssh = await startServer(ctx, temp);
+		await ssh.trust();
+		const directory = join(temp, 'project');
+		await mkdir(directory);
+		const server = path => join(directory, path);
+		for (const file of ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts']) { await writeFile(server(file), 'base'); }
+		const run = data => sshProject(data, new AbortController().signal, ssh.config, temp);
+		const project = await run({ ssh: 'open', target: { host: 'codenith-test', directory } });
+		const local = path => join(project.root, path);
+		const sync = (additions = false) => run({ ssh: 'sync', project, skip: ['d.ts'], additions });
+		await writeFile(local('a.ts'), 'local change');
+		await writeFile(server('b.ts'), 'remote change');
+		await writeFile(server('c.ts'), 'remote conflict');
+		await writeFile(local('c.ts'), 'local conflict');
+		await writeFile(server('d.ts'), 'dirty');
+		await rm(server('e.ts'));
+		await rm(local('f.ts'));
+		await writeFile(local('client.ts'), 'new local');
+		await writeFile(server('server.ts'), 'new remote');
+		await writeFile(server('.codenithignore'), 'private.ts');
+		await writeFile(local('private.ts'), 'private');
+		const result = await sync();
+		assert.equal(result.sent, 1);
+		assert.deepEqual(result.conflicts.sort(), ['c.ts', 'e.ts', 'f.ts']);
+		assert.equal(await readFile(server('a.ts'), 'utf8'), 'local change');
+		assert.equal(await readFile(server('c.ts'), 'utf8'), 'remote conflict');
+		assert.equal(await readFile(server('f.ts'), 'utf8'), 'base');
+		assert.equal(await readFile(local('d.ts'), 'utf8'), 'base');
+		assert.equal(await readFile(local('e.ts'), 'utf8'), 'base');
+		assert.equal(result.pulls.length, 1);
+		const [pull] = result.pulls;
+		assert.equal(pull.path, 'b.ts');
+		assert.equal(pull.before, 'base');
+		assert.equal(pull.after, 'remote change');
+		await writeFile(local(pull.path), pull.after);
+		Object.assign(project.base, result.updated, { [pull.path]: pull.digest });
+		const next = await sync(true);
+		assert.equal(next.sent, 1);
+		assert.equal(await readFile(server('client.ts'), 'utf8'), 'new local');
+		assert.deepEqual(next.pulls.map(p => p.path), ['server.ts']);
+		await assert.rejects(readFile(server('private.ts')), { code: 'ENOENT' });
+	});
 	test('real SSH checkout, agent proposal, verified upload, new file and concurrent server edits', { timeout: 45000 }, async ctx => {
 		// OpenSSH checks ownership of the authorized-keys directory and its ancestors.
 		const temp = await mkdtemp(join(await realpath(homedir()), '.codenith-ssh-test-'));

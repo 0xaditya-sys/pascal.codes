@@ -299,3 +299,5 @@ body.dock #skills span, body.split #skills span { display: none; }
 .model-result .answer { max-height: 40vh; overflow-y: auto; line-height: 1.55; }
 
 .change .resolve { color: var(--ink); background: var(--hover); }
+
+#ssh.enabled::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-testing-iconPassed, #5ac88a); margin-left: auto; }

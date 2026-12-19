@@ -366,6 +366,8 @@
 		}
 		if (changed || !next.trusted) { hideAssignments(true); }
 		state = next;
+		$('ssh').classList.toggle('enabled', !!state.sshStatus);
+		$('ssh').title = state.sshStatus || $('ssh').textContent;
 		$('skills').disabled = !state.trusted || !state.root || state.busy;
 		$('mcp').classList.toggle('enabled', state.automaticTools);
 		$('mcp').hidden = state.mode !== 'agent';
