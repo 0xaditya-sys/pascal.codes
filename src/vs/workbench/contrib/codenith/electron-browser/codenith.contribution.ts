@@ -50,6 +50,7 @@ import { IMainProcessService } from '../../../../platform/ipc/common/mainProcess
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { IMarkerService, MarkerSeverity } from '../../../../platform/markers/common/markers.js';
 import { INotificationService, Severity } from '../../../../platform/notification/common/notification.js';
+import { IOpenerService } from '../../../../platform/opener/common/opener.js';
 import { IQuickInputService } from '../../../../platform/quickinput/common/quickInput.js';
 import { loadLibrary, permittedTools, PluginCommand, readPlugin, Skill, SkillPlugin } from '../../../../platform/codenith/common/skills.js';
 import { reviewTool, toolArguments } from '../../../../platform/codenith/common/toolContext.js';
@@ -131,6 +132,7 @@ for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
 	['ssh', t("SSH Projects"), 0, false],
+	['openCloud', t("Open Cloud Workspace"), 0, false],
 	['webHandoff', t("Copy for Web"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
@@ -205,6 +207,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@IBulkEditService private readonly bulkEdits: IBulkEditService,
 		@IStorageService private readonly storage: IStorageService,
 		@ISecretStorageService private readonly secrets: ISecretStorageService,
+		@IOpenerService private readonly opener: IOpenerService,
 		@IQuickInputService private readonly quick: IQuickInputService,
 		@IDialogService private readonly dialogs: IDialogService,
 		@IMarkerService private readonly markers: IMarkerService,
@@ -409,6 +412,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'openCloud': await this.openCloud(); break;
 				case 'webHandoff': await this.copyForWeb(); break;
 				case 'ssh': await this.sshProjects(); break;
 				case 'toggle': this.switchMode(this.overlay.hidden); break;
@@ -560,6 +564,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.select(); return;
 			case 'configure': await this.configure(); return;
+			case 'openCloud': await this.openCloud(); return;
 			case 'webHandoff': await this.copyForWeb(); return;
 			case 'ssh': await this.sshProjects(); return;
 			case 'openFolder': await this.commands.executeCommand('workbench.action.files.openFolder'); return;
@@ -782,6 +787,21 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				this.publish();
 				break;
 			}
+		}
+	}
+
+	private async openCloud(): Promise<void> {
+		const key = 'codenith.cloud.origin';
+		const address = await this.quick.input({
+			title: t("Open Cloud Workspace"),
+			prompt: t("Enter your private Codenith Cloud URL. Files stay local until you import them."),
+			value: this.storage.get(key, StorageScope.PROFILE, 'https://'),
+			validateInput: async value => /^https:\/\/(?:[a-z0-9-]+\.)+chatgpt\.site\/?$/i.test(value.trim()) ? undefined : t("Enter an HTTPS workspace address ending in .chatgpt.site.")
+		});
+		if (!address) { return; }
+		const origin = new URL(address.trim()).origin;
+		if (await this.opener.open(URI.parse(origin), { openExternal: true, allowContributedOpeners: false })) {
+			this.storage.store(key, origin, StorageScope.PROFILE, StorageTarget.MACHINE);
 		}
 	}
 

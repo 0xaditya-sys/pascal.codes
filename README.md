@@ -2,7 +2,13 @@
 
 Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
-## 0.8.0 Preview 1 in development
+## 0.8.0 Preview 1
+
+[Preview downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.8.0-preview.1) · [Hosted workspace setup](codenith-cloud/README.md) · [Run a public AI review](https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-cloud-agent.yml)
+
+Choose **Open Cloud Workspace** in the desktop Agent or Command Palette and enter your own trusted Codenith Cloud deployment URL. Sign in with ChatGPT in the browser. Create a project, import small text files, save, and run a task. Review and apply changes against the saved revision. The desktop remembers the address on this machine and never uploads your project automatically.
+
+### Offline companion
 
 The browser companion lets you read and draft a follow-up to a desktop conversation offline. Open [codenith-web/index.html](codenith-web/index.html) from a local checkout in a browser. The Windows desktop and browser companion are packaged separately in CI.
 
@@ -10,7 +16,7 @@ The browser companion lets you read and draft a follow-up to a desktop conversat
 2. Paste into the browser companion and choose **Import thread**. The handoff includes up to six exchanges, capped at 16,000 characters per prompt and 12,000 per response. Messages may contain code. Attachments, credentials stored by the app, tool logs and edit records are excluded.
 3. Draft a follow-up, choose **Copy prompt**, then paste it into the desktop Agent and review it before sending. **Save thread** stores a private JSON file with the messages and draft. **Open JSON file** restores it.
 
-The page keeps threads in memory for this tab only. It makes no model requests. Hosted accounts, repository access and background jobs remain upcoming.
+The page keeps threads in memory for this tab only. It makes no model requests. Cloud features are separate from this offline page.
 
 ## Codenith 0.7.0
 

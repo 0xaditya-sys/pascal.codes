@@ -486,6 +486,9 @@ const labels = new Map<string, string>([
 	["Copy this conversation for Codenith Web?", localize('codenith.477', "Copy this conversation for Codenith Web?")],
 	["Up to six recent prompts and replies will go to your system clipboard. They may contain private code or secrets. Review the conversation before sharing it. Attachments, edit records and tool logs are excluded.", localize('codenith.478', "Up to six recent prompts and replies will go to your system clipboard. They may contain private code or secrets. Review the conversation before sharing it. Attachments, edit records and tool logs are excluded.")],
 	["Conversation copied. Paste it into Codenith Web.", localize('codenith.479', "Conversation copied. Paste it into Codenith Web.")],
+	["Open Cloud Workspace", localize('codenith.480', "Open Cloud Workspace")],
+	["Enter your private Codenith Cloud URL. Files stay local until you import them.", localize('codenith.481', "Enter your private Codenith Cloud URL. Files stay local until you import them.")],
+	["Enter an HTTPS workspace address ending in .chatgpt.site.", localize('codenith.482', "Enter an HTTPS workspace address ending in .chatgpt.site.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

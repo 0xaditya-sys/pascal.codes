@@ -1,0 +1,4 @@
+CREATE TABLE spaces (
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, files TEXT NOT NULL,
+ rev INTEGER NOT NULL DEFAULT 1, modified INTEGER NOT NULL, UNIQUE(owner, name)
+);
