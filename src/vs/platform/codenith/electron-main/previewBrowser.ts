@@ -46,6 +46,9 @@ export class PreviewBrowser {
 			});
 			this.window = win;
 			this.address = url.href;
+			// Windows can constrain initial bounds to the display work area, even for a hidden window.
+			// Apply the requested content size after creation, before page scripts read the viewport.
+			win.setContentSize(width, height, false);
 			// Keep request metadata local. Do not retain URLs, cookies, request bodies or headers.
 			const record = (method: string, type: string, status: string) => {
 				if (this.window !== win) { return; }
@@ -71,7 +74,13 @@ export class PreviewBrowser {
 		const win = this.window;
 		if (!win || win.isDestroyed() || this.address !== url.href || localPreview(win.webContents.getURL())?.origin !== url.origin) { throw invalid(); }
 		const [currentWidth, currentHeight] = win.getContentSize();
-		if (width !== currentWidth || height !== currentHeight) { throw invalid(); }
+		if (width !== currentWidth || height !== currentHeight) {
+			if (request.action === 'open') {
+				this.dispose();
+				throw Error(t("Reopen a local page to inspect it.") + ` (${currentWidth}×${currentHeight} / ${width}×${height})`);
+			}
+			throw invalid();
+		}
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => this.dispose(), 120000);
 		let element: PreviewCapture['element'];
