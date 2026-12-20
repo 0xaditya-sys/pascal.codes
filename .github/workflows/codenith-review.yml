@@ -12,7 +12,7 @@ jobs:
   review:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,8 +27,8 @@ jobs:
         timeout-minutes: 6
         run: |
           docker run -d --name review-model -p 127.0.0.1:11434:11434 ollama/ollama:0.6.8
-          curl --retry 10 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:11434/api/version
-          docker exec review-model ollama pull qwen2.5-coder:3b
+          curl --retry 10 --retry-delay 2 --retry-all-errors -fsS http://127.0.0.1:11434/api/version
+          docker exec review-model ollama pull qwen2.5-coder:7b
       - name: Review updated lines using the base revision
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -1,4 +1,4 @@
-# Codenith PR review · 0.9.0 Preview 1
+# Codenith PR review · 0.9.0 Preview 2
 
 Use the reviewer in GitHub Actions without installing the desktop app.
 
@@ -9,7 +9,11 @@ Use the reviewer in GitHub Actions without installing the desktop app.
 
 ## What runs
 
-The reader fetches patches from GitHub with a read-only token. It never runs proposed code. Five static checks cover merge markers, debugger statements, focused tests and two JavaScript comparison mistakes. A disposable Ollama container runs Qwen2.5-Coder 3B on the runner. Code is passed to its loopback endpoint. No paid model key is required. The model download needs network access, available disk and runner minutes.
+The reader fetches patches from GitHub with a read-only token. It never runs proposed code. Five static checks cover merge markers, debugger statements, focused tests and two JavaScript comparison mistakes. A disposable Ollama container runs Qwen2.5-Coder 7B on the runner. Code is passed to its loopback endpoint. No paid model key is required. The model download needs network access, available disk and runner minutes.
+
+The first pass reasons about concrete inputs and boundary cases. The second checks that evidence and generates structured findings. The reviewer strips a matching numbered diff prefix, preserves indentation and rejects suggestions pointing at a different line.
+
+In a [12-patch comparison](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50574611497) using those prompts, 7B caught five of six seeded bugs and flagged one of six clean patches. 3B caught none and raised no false alarms. These small TypeScript examples measure line detection, not general code quality or fix correctness. The larger model takes more time and memory. To reproduce with each model installed in Ollama, run `node build/codenith/review-benchmark.cjs 7b` or substitute `3b`.
 
 Model analysis covers up to six batches of 4,800 bytes of source rows. It prioritizes complete patches in GitHub order and skips unsupported files. The report identifies paths with full model coverage. Annotations show at most 40 findings. Inline reviews contain at most eight. A clean result cannot establish that a PR is correct.
 

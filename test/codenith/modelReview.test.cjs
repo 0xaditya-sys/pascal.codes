@@ -34,7 +34,7 @@ async function fixture(source=fixed,model=clean){
 }
 test('review uses only the local model and grounds evidence in added right-side lines',async()=>{
 	let request;
-	const response=await infer('sample',async(url,init)=>{
+	const response=await infer(JSON.stringify({file:path,lines:[['+',4,broken]]}),async(url,init)=>{
 		request={url,init};
 		return Response.json({message:{content:JSON.stringify(await result())}});
 	});
@@ -154,5 +154,30 @@ test('review benchmark distinguishes missed regressions from clean-patch false p
 		const issue=++count<=2;
 		return {findings:issue?[{...item,line:3}]:[]};
 	});
-	assert.deepEqual(metrics,{detected:1,missed:1,falsePositives:1,clean:1,incomplete:0});
+	assert.deepEqual(metrics,{detected:1,missed:5,falsePositives:1,clean:5,incomplete:0});
+});
+
+test('two-pass review uses 7B, checks evidence and rejects a truncated first pass',async()=>{
+	const input=JSON.stringify({file:path,lines:[['+',4,broken]]});
+	const calls=[];
+	await infer(input,async(_,init)=>{
+		const data=JSON.parse(init.body);
+		calls.push(data);
+		return Response.json({message:{content:data.format?'{"findings":[]}':'At 50, expected 0 but got 5.'}});
+	});
+	assert.equal(calls.length,2);
+	assert.ok(calls.every(c=>c.model==='qwen2.5-coder:7b'));
+	assert.equal(calls[0].format,undefined);
+	assert.match(calls[1].messages[1].content,/At 50, expected 0 but got 5/);
+	await assert.rejects(infer(input,async()=>Response.json({done_reason:'length',message:{content:'partial'}})));
+});
+
+test('review strips only the matching numbered gutter and preserves original indentation',async()=>{
+	const check=replacement=>analyze([file(broken)],async()=>({findings:[{...item,replacement}]}));
+	for(const text of [fixed.trim(),'+ 4 | '+fixed]){
+		assert.equal((await check(text)).findings[0].replacement,fixed);
+	}
+	for(const text of ['+ 3 | '+fixed,'+ 4 | '+broken,'+ 4 | '+fixed+'\nextra']){
+		assert.equal((await check(text)).failed,1);
+	}
 });
