@@ -8,7 +8,28 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 3 in development
+## 1.0.0 Preview 3
+
+[Preview 3 downloads and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.3) · [Preview 2](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.2)
+
+### Agent workspace
+
+Use **Agent** for the full workspace or **Editor** for the docked assistant. Ctrl+Alt+A (Cmd+Option+A on macOS) switches between them. The current thread, prompt and queue follow you.
+
+| To do this | Use this control |
+| --- | --- |
+| Keep a conversation in view while starting another | Choose **New thread beside this one** in the header. Hover over a thread in the active project and choose **Open beside** to add another. |
+| Follow several conversations | Keep up to two side panels open. Each shows the latest 14 turns and has its own draft. **Continue here** swaps the chosen thread into the main composer. Only the active composer sends requests. |
+| Monitor delegated work | Use **Parallel** to start up to three agents. Expand **Agents** to see progress, request counts, results and pending edits. Stop an individual worker or confirm **Stop agents** on the parent thread. |
+| Return to the parent | Choose the back arrow or **Attach Result to Parent Thread** to include context from a finished worker. Closing its side panel leaves the worker running. |
+| Inspect code before applying | Choose **Inspect changes** on a file to compare selected edits. Use the arrows to move between ranges or **Editor** for the full diff. Changing the selection closes the previous comparison. |
+| Work alongside a local site | Choose **Toggle Preview**, enter a local address, then **Expand browser** to use the whole workspace. Close the panel to reveal side conversations again. |
+
+#### Checkpoints and restoration
+
+Use the restore icon below a completed prompt to name a conversation checkpoint. Choose **Checkpoints**, jump to the named turn and select **Restore in new thread**. This starts a separate conversation with up to 14 turns through that point. The original thread stays intact. The new thread excludes approvals, file changes, tool permissions and check output. Checkpoints share the local history limits of 40 threads and 14 turns per thread.
+
+For files, **Checkpoints** also lists applied edits. Inspect the comparison and choose **Restore** for an individual file. Confirm the operation. If the saved copy or editor buffer no longer matches, Codenith keeps your changes. Local recovery stores up to 4 MiB of complete file pairs, prioritizing pending proposals. Save project work in Git for long-term recovery.
 
 In Agent, choose **Review** in the project sidebar to see threads with pending edits that have finished running. **Running** shows active tasks. Search narrows either list by project name, title or last answer. Open a thread to review it. Change filters without changing the active thread, interrupting a worker or discarding the prompt. The counters update as tasks finish and reviews close.
 
