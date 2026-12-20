@@ -1,0 +1,29 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith Agent sidebar
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codenith-agent-sidebar.yml'
+      - 'src/vs/workbench/contrib/codenith/electron-browser/media/agent.*'
+      - 'test/codenith/agent-sidebar.cjs'
+permissions:
+  contents: read
+jobs:
+  sidebar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            test/codenith
+            src/vs/workbench/contrib/codenith/electron-browser/media
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test Agent project filters, review queues and the composer in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node --test test/codenith/agent-sidebar.cjs
