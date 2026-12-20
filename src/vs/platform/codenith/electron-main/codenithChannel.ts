@@ -3,6 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { execFile } from 'node:child_process';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../base/common/event.js';
@@ -70,13 +73,14 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: SyncRequest | SshRequest | { root: string; imagePrompt: string } | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string } | { root: string; symbolQuery: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: { root: string; voice: true } | SyncRequest | SshRequest | { root: string; imagePrompt: string } | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string } | { root: string; symbolQuery: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
 		try {
 			if (token.isCancellationRequested) { controller.abort(); }
 			signal.throwIfAborted();
+			if (command === 'dictate' && 'voice' in data && data.voice === true) { return await listenOnce(signal) as T; }
 			if (command === 'threadSync' && 'relay' in data) { return await this.threadRelay.call(_ctx, data) as T; }
 			if (command === 'ssh' && 'ssh' in data) { return await sshProject(data, signal) as T; }
 			if ('wasm' in data && command === 'runPlugin') { return await runPlugin(data, signal) as T; }
@@ -264,4 +268,26 @@ async function generateAsset(prompt: string, signal: AbortSignal): Promise<strin
 	const image = Buffer.from(result.images[0], 'base64');
 	if (image.length < 33 || image.readUInt32BE(16) > 1024 || image.readUInt32BE(20) > 1024) { throw invalid(); }
 	return png;
+}
+
+// A fixed local recognizer invocation. No user, project or transcript text enters the command.
+async function listenOnce(signal: AbortSignal): Promise<string> {
+	if (process.platform !== 'win32' || !process.env.SystemRoot) { throw Error('Windows speech unavailable'); }
+	const executable = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+	const script = `
+		$ErrorActionPreference = 'Stop'
+		[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+		Add-Type -AssemblyName System.Speech
+		$engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new()
+		try {
+			$engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+			$engine.SetInputToDefaultAudioDevice()
+			$result = $engine.Recognize([TimeSpan]::FromSeconds(12))
+			if ($null -ne $result) { [Console]::Write($result.Text) }
+		} finally { $engine.Dispose() }
+	`;
+	const { stdout } = await promisify(execFile)(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+		{ signal, timeout: 20000, windowsHide: true, maxBuffer: 65536, encoding: 'utf8', cwd: process.env.SystemRoot });
+	if (!stdout.trim() || stdout.length > 16000) { throw Error('No speech detected'); }
+	return stdout.trim();
 }

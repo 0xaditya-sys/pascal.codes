@@ -602,6 +602,7 @@
 		if (!next.trusted && state?.trusted) { prompt.value = ''; drafts.clear(); revisions.clear(); }
 		if (changed || !next.trusted) {
 			hideAssignments(true);
+			resetVoice();
 			dismissImport();
 			view = undefined;
 			$('workers').hidden = false;
@@ -649,7 +650,7 @@
 		$('automatic').setAttribute('aria-pressed', String(state.automatic));
 		$('provider').firstElementChild.textContent = state.model;
 		$('provider').title = state.model;
-		$('importPrompt').disabled = $('previewToggle').disabled = !state.trusted;
+		$('voiceToggle').disabled = $('importPrompt').disabled = $('previewToggle').disabled = !state.trusted;
 		$('contextBudget').hidden = !state.files.length && !state.extra?.length;
 		$('files').replaceChildren();
 		if (state.skill) {
@@ -912,6 +913,85 @@
 	let inspecting = false;
 	let capturing = false;
 	let lastAction;
+	// Keep the standalone Web and desktop formatters in sync. Speech can prepare text only.
+	function spokenDraft(raw, mode) {
+		const text = raw.trim();
+		if (!text || mode === 'dictate') { return text; }
+		if (mode === 'command') {
+			const command = text.replace(/[.!?]+$/, '');
+			if (/^explore project$/i.test(command)) { return 'Explore project'; }
+			if (/^find (todos|to dos|to-dos)$/i.test(command)) { return 'Find TODOs'; }
+			const match = /^(search for|find symbol|look up docs for|write code for|add tests for|explain|fix) (.+)$/i.exec(command);
+			if (!match) { return ''; }
+			const prefix = { 'search for': '/search ', 'find symbol': '/symbol ', 'look up docs for': '/docs ',
+				'write code for': 'Implement ', 'add tests for': 'Add tests for ', explain: 'Explain ', fix: 'Fix ' };
+			return prefix[match[1].toLowerCase()] + match[2];
+		}
+		const words = {
+			'new line': '\n', 'open paren': '(', 'close paren': ')', 'open brace': '{', 'close brace': '}',
+			'open bracket': '[', 'close bracket': ']', 'strict equals': '===', 'double equals': '==',
+			'fat arrow': '=>', 'double quote': '"', 'single quote': "'", 'plus plus': '++', 'equals': '=',
+			'semicolon': ';', 'colon': ':', 'comma': ',', 'dot': '.', 'plus': '+', 'minus': '-', 'underscore': '_',
+			'zero':'0', 'one':'1', 'two':'2', 'three':'3', 'four':'4', 'five':'5', 'six':'6', 'seven':'7', 'eight':'8', 'nine':'9'
+		};
+		const tokens = new RegExp('\\b(' + Object.keys(words).join('|') + ')\\b', 'gi');
+		let depth = 0;
+		return text.replace(/\.$/, '').replace(tokens, token => words[token.toLowerCase()])
+			.replace(/[ \t]+([),;:\]}])/g, '$1').replace(/([(\[])[ \t]+/g, '$1')
+			.replace(/[ \t]*([._])[ \t]*/g, '$1').replace(/([\w$]) +\(/g, '$1(')
+			.replace(/(["']) ([^"'\n]+?) \1/g, '$1$2$1')
+			.split('\n').map(line => {
+				line = line.trim();
+				if (line.startsWith('}')) { depth = Math.max(0, depth - 1); }
+				const indent = '  '.repeat(depth);
+				if (line.endsWith('{')) { depth = Math.min(20, depth + 1); }
+				return indent + line;
+			}).join('\n');
+	}
+	let speechKey;
+	function endSpeech() {
+		if (speechKey) { send('stopSpeech', { key: speechKey }); }
+		speechKey = undefined;
+		$('listen').textContent = label('listen');
+		$('voiceState').textContent = '';
+	}
+	function resetVoice() {
+		endSpeech();
+		$('voiceBox').hidden = true;
+		$('voiceRaw').value = $('spokenPreview').value = '';
+		$('voiceToggle').setAttribute('aria-expanded', 'false');
+	}
+	function formatVoice() {
+		$('spokenPreview').value = spokenDraft($('voiceRaw').value, $('voiceMode').value);
+		$('useVoice').disabled = !$('spokenPreview').value.trim() || !!speechKey;
+	}
+	$('voiceToggle').onclick = () => {
+		if (!$('voiceBox').hidden) { resetVoice(); return; }
+		if (!state?.trusted) { return; }
+		$('voiceBox').hidden = false;
+		$('voiceToggle').setAttribute('aria-expanded', 'true');
+		formatVoice();
+		$('voiceRaw').focus();
+	};
+	$('listen').onclick = () => {
+		if (speechKey) { endSpeech(); formatVoice(); return; }
+		speechKey = String(Date.now());
+		$('listen').textContent = label('cancelSpeech');
+		$('useVoice').disabled = true;
+		send('dictate', { id: state.id, key: speechKey });
+	};
+	$('voiceRaw').oninput = $('voiceMode').onchange = formatVoice;
+	$('spokenPreview').oninput = () => { $('useVoice').disabled = !!speechKey || !$('spokenPreview').value.trim(); };
+	$('useVoice').onclick = () => {
+		const value = $('spokenPreview').value.trim();
+		if (!state?.trusted || !value || speechKey || $('voiceBox').hidden) { return; }
+		if ((prompt.value.trim() + '\n\n' + value).trim().length > 16000) { toast(label('fullHandoff')); return; }
+		resetVoice();
+		writeDraft(value);
+	};
+	$('voiceDismiss').onclick = resetVoice;
+	document.addEventListener('visibilitychange', () => { if (document.hidden) { endSpeech(); formatVoice(); } });
+
 	let importSequence = 0;
 	function dismissImport() {
 		importSequence++;
@@ -1436,7 +1516,8 @@
 	$('submit').onclick = submit;
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
-			if (!$('webReturn').hidden) { dismissImport(); prompt.focus(); }
+			if (!$('voiceBox').hidden) { resetVoice(); prompt.focus(); }
+			else if (!$('webReturn').hidden) { dismissImport(); prompt.focus(); }
 			else if (document.body.classList.contains('wide-browser')) { $('expandPreview').click(); }
 			else if (narrow() && !document.body.classList.contains('collapsed')) { document.body.classList.add('collapsed'); }
 			else if (view) {
@@ -1494,6 +1575,14 @@
 		if (state?.trusted && event.data?.type === 'attachedPng' && attachment && event.data.key === attachment) {
 			attachment = undefined;
 			writeDraft(label('recreate'));
+		}
+		if (speechKey && event.data?.key === speechKey && state?.trusted) {
+			if (event.data.type === 'listening') { $('voiceState').textContent = label('listening'); }
+			if (event.data.type === 'transcript') {
+				$('voiceRaw').value = [$('voiceRaw').value, event.data.text].filter(Boolean).join(' ');
+				formatVoice();
+			}
+			if (event.data.type === 'speechDone') { speechKey = undefined; endSpeech(); formatVoice(); }
 		}
 		if (event.data?.type === 'capture') { showCapture(event.data); }
 		if (event.data?.type === 'captureDone') { capturing = false; $('inspector').setAttribute('aria-busy', 'false'); }

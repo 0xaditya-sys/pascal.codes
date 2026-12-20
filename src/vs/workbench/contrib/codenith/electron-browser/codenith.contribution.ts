@@ -183,6 +183,7 @@ for (const [name, label, keybinding, editor] of [
 /** Desktop-owned controller. Lives for the window lifetime, independently of the extension host. */
 class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private previewSequence = 0;
+	private speech?: { sender: IWebviewElement; source: CancellationTokenSource; key: string };
 	private readonly beside: Session[] = [];
 	private readonly newDrafts = new Map<string, string>();
 	private readonly channel: IChannel;
@@ -404,7 +405,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private switchMode(agent: boolean, persist = true): void {
-		if (persist) { this.storage.store(modeKey, agent ? 'agent' : 'editor', StorageScope.WORKSPACE, StorageTarget.MACHINE); }
+		if (persist) { this.speech?.source.cancel(); this.storage.store(modeKey, agent ? 'agent' : 'editor', StorageScope.WORKSPACE, StorageTarget.MACHINE); }
 		for (const button of this.switcher.querySelectorAll('button')) {
 			button.setAttribute('aria-pressed', String(button.dataset.mode === (agent ? 'agent' : 'editor')));
 		}
@@ -439,6 +440,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 		}, error => this.notifications.error(error));
 		return toDisposable(() => {
+			if (this.speech?.sender === webview) { this.speech.source.cancel(); }
 			if (this.sidebar === webview) { this.sidebar = undefined; }
 			this.surfaces.delete(webview);
 			listener.dispose();
@@ -491,6 +493,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private closePreview(): void {
+		this.speech?.source.cancel();
 		this.previewSequence++;
 		void this.channel.call('preview', { root: this.root, preview: { action: 'close' } }).catch(() => undefined);
 	}
@@ -795,6 +798,39 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				this.select(parent);
 				this.extra.set(name, { kind: 'thread', name, sources: child.turns.flatMap(turn => turn.sources ?? []), text: child.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) });
 				this.publish();
+				return;
+			}
+			case 'stopSpeech':
+				if (sender && this.speech?.sender === sender && this.speech.key === request.key) { this.speech.source.cancel(); }
+				return;
+			case 'dictate': {
+				if (!sender || !request.key) { return; }
+				if (request.id !== this.current?.id || this.speech) {
+					void sender.postMessage({ type: 'speechDone', key: request.key });
+					return;
+				}
+				const source = new CancellationTokenSource();
+				const key = request.key;
+				this.speech = { sender, source, key };
+				try {
+					const consent = await this.dialogs.confirm({
+						message: t("Listen for one phrase with Windows speech recognition?"),
+						detail: t("Uses your default microphone and installed Windows recognizer for up to 20 seconds. Review the transcript before adding it to your draft."),
+						primaryButton: t("Start listening")
+					});
+					if (!consent.confirmed || source.token.isCancellationRequested || !this.trust.isWorkspaceTrusted() || !this.surfaces.has(sender)) { return; }
+					void sender.postMessage({ type: 'listening', key });
+					const text = await this.channel.call<string>('dictate', { root: this.root, voice: true }, source.token);
+					if (!source.token.isCancellationRequested && request.id === this.current?.id && this.trust.isWorkspaceTrusted()) {
+						void sender.postMessage({ type: 'transcript', key, text });
+					}
+				} catch {
+					if (!source.token.isCancellationRequested) { this.warn(t("No speech detected. Check the microphone and installed Windows recognition language, or type the phrase.")); }
+				} finally {
+					this.speech = undefined;
+					source.dispose();
+					void sender.postMessage({ type: 'speechDone', key });
+				}
 				return;
 			}
 			case 'generateAsset':

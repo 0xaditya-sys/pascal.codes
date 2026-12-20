@@ -116,3 +116,26 @@ test('mobile voice drafts require on-device recognition, review, and explicit pr
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 	assert.deepEqual(errors, []);
 });
+
+test('spoken code formatting and approved commands are editable with no microphone dependency', async ctx=>{
+	const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+	ctx.after(()=>browser.close());
+	const page=await browser.newPage({offline:true,viewport:{width:360,height:760}});
+	page.setDefaultTimeout(5000);
+	await page.addInitScript(()=>{window.SpeechRecognition=class {};});
+	await page.goto(pathToFileURL(join(__dirname,'../../codenith-web/index.html')).href);
+	await page.click('#blankDraft');
+	await page.selectOption('#voiceMode','code');
+	await page.click('#voice');
+	await page.fill('#heard','function test open paren close paren open brace new line return one semicolon new line close brace');
+	assert.equal(await page.textContent('#converted'),'function test() {\n  return 1;\n}');
+	await page.click('#insert');
+	await page.selectOption('#voiceMode','command');
+	await page.click('#voice');
+	await page.fill('#heard','approve changes');
+	assert.equal(await page.isDisabled('#insert'),true);
+	await page.fill('#heard','Find TODOs.');
+	await page.click('#insert');
+	assert.equal(await page.inputValue('#draft'),'function test() {\n  return 1;\n}\nFind TODOs');
+	assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+});

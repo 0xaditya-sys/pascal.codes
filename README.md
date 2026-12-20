@@ -8,7 +8,19 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 5 in development
+## 1.0.0 Preview 5
+
+[Preview 5 downloads and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.5) · [Cloud setup](codenith-cloud/README.md#100-preview-5--companion-and-live-apps)
+
+### Voice, mobile companion and live apps
+
+In Windows Agent or Editor, choose **Voice input** and **Listen**. Confirm each microphone session. One phrase is processed locally using the installed Windows desktop recognizer with a 20-second limit. Choose **Cancel** to stop. If Windows speech recognition or a microphone is unavailable, type a phrase into the same review field. No audio is stored by Codenith.
+
+Windows and offline Web offer three voice modes. **Dictation** keeps your words. **Code** converts English punctuation and layout phrases such as `const count equals one semicolon new line` into editable code. **Commands** recognizes *explore project*, *find todos*, *search for*, *find symbol*, *look up docs for*, *write code for*, *add tests for*, *explain* and *fix*. Unrecognized commands stay out of the draft. Add the result to the composer, review it and send separately. Normal provider and tool approvals apply.
+
+For remote control, deploy Codenith Cloud with migrations through 0032 and open **Mobile & live apps** on a signed-in phone or computer. **Agents** starts scans, whitespace fixes and configured model tasks. Monitor jobs, cancel or retry, and review each change before applying it to Cloud or rejecting it. **Alerts** shows activity and supports optional Web Push with VAPID credentials. The offline Web download handles local drafts without a Cloud account.
+
+**Live apps** runs a saved, self-contained HTML file with inline CSS and JavaScript. Select a private preview or a signed-in link, review its source and set an expiry from 15 minutes to one day. Publish revisions explicitly or revoke the URL. This feature requires the private Cloud deployment and does not expose a desktop port.
 
 ### Voice drafts and mobile handoff
 

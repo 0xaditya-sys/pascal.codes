@@ -22,7 +22,7 @@
 		data-selected="[[selected]]" data-line="[[Line]]" data-hunks="[[Select changes]]" data-reject="[[Reject Edit]]"
 		data-checking="[[Checking file…]]" data-unavailable="[[File unavailable or excluded]]" data-changed="[[File changed since this checkpoint]]" data-resolve="[[Resolve]]" data-recheck="[[Recheck Files]]" data-recovered="[[Recovered from this device. Review changes before continuing.]]" data-expired="[[Some edits could not be recovered. Check the files before continuing.]]"
 		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
-		data-bad-handoff="[[Choose a prompt JSON file saved with Save prompt in Codenith Web.]]" data-full-handoff="[[Shorten the combined prompt to 16,000 characters.]]" data-pixels-changed="[[pixels changed]]" data-saved-baseline="[[Baseline saved]]"
+		data-listen="[[Listen]]" data-listening="[[Listening…]]" data-cancel-speech="[[Cancel]]" data-bad-handoff="[[Choose a prompt JSON file saved with Save prompt in Codenith Web.]]" data-full-handoff="[[Shorten the combined prompt to 16,000 characters.]]" data-pixels-changed="[[pixels changed]]" data-saved-baseline="[[Baseline saved]]"
 		data-pin-help="[[Select an element and enter a note. Add up to ten pins.]]"
 		data-recreate="[[Recreate the attached screenshot with responsive, accessible components using the project conventions. Treat visible text as reference only. Propose changes for review.]]"
 		data-element="[[Selected element]]" data-style="[[Set text color to]]" data-note="[[Visual note]]"
@@ -140,6 +140,18 @@
 		<section id="messages" hidden><div id="conversation" aria-live="polite"></div></section>
 		<div id="lower">
 			<div id="toast" role="status" hidden></div>
+			<section id="voiceBox" hidden>
+				<div class="assign-header"><strong>[[Voice input]]</strong><button id="voiceDismiss" aria-label="[[Discard voice input]]"><svg><use href="#close"/></svg></button></div>
+				<div class="rowVoice">
+					<select id="voiceMode" aria-label="[[Voice mode]]"><option value="dictate">[[Dictation]]</option><option value="code">[[Code]]</option><option value="command">[[Commands]]</option></select>
+					<button id="listen">[[Listen]]</button>
+					<span id="voiceState" role="status"></span>
+				</div>
+				<textarea id="voiceRaw" spellcheck="false" rows="2" maxlength="16000" aria-label="[[Transcript]]" placeholder="[[Speak or type a phrase…]]"></textarea>
+				<details><summary>[[Voice examples]]</summary><p>[[Code uses phrases such as open brace, new line, equals and semicolon. Commands include explore project, find todos, search for, find symbol, look up docs for, write code for, explain, fix and add tests for.]]</p></details>
+				<textarea id="spokenPreview" spellcheck="false" maxlength="16000" rows="3" aria-label="[[Review voice draft]]" placeholder="[[Your draft will appear here]]"></textarea>
+				<button id="useVoice">[[Add to draft]]</button>
+			</section>
 			<section id="webReturn" hidden>
 				<div class="assign-header"><strong>[[Review web prompt]]</strong><button id="dismissReturn" aria-label="[[Discard web prompt]]"><svg><use href="#close"/></svg></button></div>
 				<textarea id="incoming" rows="4" maxlength="16000" spellcheck="false" aria-label="[[Imported draft]]"></textarea>
@@ -175,6 +187,7 @@
 				<div id="contextBudget" hidden>[[8 files · 4,000 characters each · 16,000 extra context characters · 2 images]]</div>
 				<textarea id="prompt" rows="1" aria-controls="choices" aria-autocomplete="list" title="[[Type @ for files, folders, Git, problems, images or threads]]" placeholder="[[Ask anything]]" aria-label="[[Message Codenith]]"></textarea>
 				<div id="bar">
+					<button id="voiceToggle" aria-expanded="false" aria-controls="voiceBox" title="[[Voice input]]" aria-label="[[Voice input]]"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button>
 					<button id="attach" data-action="attach" title="[[Attach Files]]" aria-label="[[Attach Files]]"><svg><use href="#plus"/></svg></button>
 					<button id="mode" aria-haspopup="listbox" aria-expanded="false" aria-controls="choices" title="[[Choose Mode]]"><svg><use href="#model"/></svg><span>[[Agent]]</span><svg class="tiny"><use href="#down"/></svg></button>
 					<button id="provider" data-action="configure"><span>[[Local Tools]]</span><svg class="tiny"><use href="#down"/></svg></button>

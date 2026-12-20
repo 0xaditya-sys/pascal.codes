@@ -90,6 +90,10 @@ h2{text-transform:none;letter-spacing:0;font-size:13px}#new{background:#262626;b
 #exportDraft{margin-left:auto}
 #blankDraft{margin:16px auto 0}
 @media(max-width:480px){#composer button{font-size:13px;padding:9px 8px;min-height:44px}#voiceTools select{min-height:44px}}
+#converted{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16vh;overflow:auto}
+#converted:empty{display:none}
+#voiceTools{justify-content:flex-start}
+#voiceTools select{min-width:0;max-width:45%}
 </style>
 </head>
 <body>
@@ -118,6 +122,7 @@ h2{text-transform:none;letter-spacing:0;font-size:13px}#new{background:#262626;b
 	<section class="center" id="composer" hidden>
 		<textarea id="draft" maxlength="16000" spellcheck="false" aria-label="Next prompt" placeholder="Draft your follow-up…"></textarea>
 		<div id="voiceTools" class="row">
+			<select id="voiceMode" aria-label="Voice mode"><option value="dictate">Dictation</option><option value="code">Code</option><option value="command">Commands</option></select>
 			<button id="voice" aria-pressed="false" aria-controls="reviewSpeech" class="outline">Dictate</button>
 			<select id="language" aria-label="Dictation language"><option value="en-US">English US</option><option value="en-IN">English India</option><option value="hi-IN">हिन्दी</option><option value="en-GB">English UK</option><option value="es-ES">Español</option><option value="fr-FR">Français</option></select>
 			<button class="outline" id="exportDraft" disabled>Save prompt</button>
@@ -125,6 +130,8 @@ h2{text-transform:none;letter-spacing:0;font-size:13px}#new{background:#262626;b
 		<section id="reviewSpeech" hidden>
 			<div id="speechStatus" role="status"></div>
 			<textarea id="heard" aria-label="Review dictation" maxlength="16000" placeholder="Review or type here…" spellcheck="false"></textarea>
+			<details><summary>Voice examples</summary><p>Code · const count equals one semicolon<br>Commands · explore project, find todos, search for, find symbol, look up docs for, write code for, fix, explain, add tests for</p></details>
+			<pre id="converted" aria-live="polite"></pre>
 			<div class="row"><button id="discard">Discard</button><button class="primary" id="insert" disabled>Add to draft</button></div>
 		</section>
 		<div class="row"><button id="save" class="outline">Save thread</button><button id="copy" class="primary" disabled>Copy prompt ↗</button></div>
@@ -137,6 +144,41 @@ const get = id => document.getElementById(id);
 const threads = [];
 let active;
 // The draft never receives interim speech. No server recognition fallback.
+// Keep the standalone Web and desktop formatters in sync. Speech can prepare text only.
+function spokenDraft(raw, mode) {
+	const text = raw.trim();
+	if (!text || mode === 'dictate') { return text; }
+	if (mode === 'command') {
+		const command = text.replace(/[.!?]+$/, '');
+		if (/^explore project$/i.test(command)) { return 'Explore project'; }
+		if (/^find (todos|to dos|to-dos)$/i.test(command)) { return 'Find TODOs'; }
+		const match = /^(search for|find symbol|look up docs for|write code for|add tests for|explain|fix) (.+)$/i.exec(command);
+		if (!match) { return ''; }
+		const prefix = { 'search for': '/search ', 'find symbol': '/symbol ', 'look up docs for': '/docs ',
+			'write code for': 'Implement ', 'add tests for': 'Add tests for ', explain: 'Explain ', fix: 'Fix ' };
+		return prefix[match[1].toLowerCase()] + match[2];
+	}
+	const words = {
+		'new line': '\n', 'open paren': '(', 'close paren': ')', 'open brace': '{', 'close brace': '}',
+		'open bracket': '[', 'close bracket': ']', 'strict equals': '===', 'double equals': '==',
+		'fat arrow': '=>', 'double quote': '"', 'single quote': "'", 'plus plus': '++', 'equals': '=',
+		'semicolon': ';', 'colon': ':', 'comma': ',', 'dot': '.', 'plus': '+', 'minus': '-', 'underscore': '_',
+		'zero':'0', 'one':'1', 'two':'2', 'three':'3', 'four':'4', 'five':'5', 'six':'6', 'seven':'7', 'eight':'8', 'nine':'9'
+	};
+	const tokens = new RegExp('\\b(' + Object.keys(words).join('|') + ')\\b', 'gi');
+	let depth = 0;
+	return text.replace(/\.$/, '').replace(tokens, token => words[token.toLowerCase()])
+		.replace(/[ \t]+([),;:\]}])/g, '$1').replace(/([(\[])[ \t]+/g, '$1')
+		.replace(/[ \t]*([._])[ \t]*/g, '$1').replace(/([\w$]) +\(/g, '$1(')
+		.replace(/(["']) ([^"'\n]+?) \1/g, '$1$2$1')
+		.split('\n').map(line => {
+			line = line.trim();
+			if (line.startsWith('}')) { depth = Math.max(0, depth - 1); }
+			const indent = '  '.repeat(depth);
+			if (line.endsWith('{')) { depth = Math.min(20, depth + 1); }
+			return indent + line;
+		}).join('\n');
+}
 let microphone;
 let checking = false;
 const voice = get('voice');
@@ -146,7 +188,10 @@ function listening(on) {
 	voice.textContent = on ? 'Stop listening' : 'Dictate';
 	voice.setAttribute('aria-pressed', String(on));
 	get('language').disabled = on;
-	get('insert').disabled = on || !transcript.value.trim();
+	const text = spokenDraft(transcript.value, get('voiceMode').value);
+	get('converted').textContent = get('voiceMode').value === 'dictate' ? '' : text || (transcript.value.trim() ? 'Unknown command. See voice examples.' : '');
+	get('insert').disabled = on || !text;
+	get('voiceMode').disabled = on;
 }
 function cancelSpeech(clear = false) {
 	const current = microphone;
@@ -168,8 +213,8 @@ voice.onclick = async () => {
 	if (!active) { return; }
 	if (microphone) {
 		if (checking) { cancelSpeech(); speechStatus.textContent = 'Dictation cancelled.'; return; }
-		microphone.stop();
 		speechStatus.textContent = 'Finishing dictation…';
+		microphone.stop();
 		return;
 	}
 	get('reviewSpeech').hidden = false;
@@ -221,12 +266,12 @@ voice.onclick = async () => {
 		session.start();
 	} catch { if (!session || microphone === session) { failSpeech(unavailable); } }
 };
-transcript.oninput = () => listening(!!microphone);
+get('voiceMode').onchange = transcript.oninput = () => listening(!!microphone);
 get('discard').onclick = () => cancelSpeech(true);
 get('insert').onclick = () => {
 	if (!active || microphone || !transcript.value.trim()) { return; }
 	const draft = get('draft');
-	const next = [draft.value, transcript.value.trim()].filter(Boolean).join('\n');
+	const next = [draft.value, spokenDraft(transcript.value,get('voiceMode').value)].filter(Boolean).join('\n');
 	if (next.length > draft.maxLength) { speechStatus.textContent = 'The combined draft exceeds 16,000 characters. Shorten it first.'; return; }
 	draft.value = next;
 	draft.dispatchEvent(new Event('input'));

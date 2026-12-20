@@ -350,3 +350,36 @@ test('Agent reviews a mobile prompt as plain text, ignores extra data and never 
 	assert.equal(await page.locator('#webReturn').isHidden(), true);
 	assert.deepEqual(errors, []);
 });
+
+test('voice controls require reviewed drafts and drop cancelled or previous-thread transcripts', async ctx => {
+	const { page, errors } = await openAgent(ctx);
+	const receive = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })), data);
+	const state = { type:'state', trusted:true, mode:'agent', folders:[], root:'Demo', files:[], slots:3, workers:[], turns:[], model:'Local Tools', checks:[] };
+	await receive(state);
+	await page.click('#voiceToggle');
+	await page.selectOption('#voiceMode','code');
+	await page.click('#listen');
+	const first = await page.evaluate(() => window.sent.at(-1));
+	assert.equal(first.type,'dictate');
+	await receive({ type:'listening', key:first.key });
+	await receive({ type:'transcript', key:first.key, text:'const count equals one semicolon new line return count semicolon' });
+	await receive({ type:'speechDone', key:first.key });
+	assert.equal(await page.inputValue('#spokenPreview'),'const count = 1;\nreturn count;');
+	assert.equal(await page.inputValue('#prompt'),'');
+	await page.click('#useVoice');
+	assert.equal(await page.inputValue('#prompt'),'const count = 1;\nreturn count;');
+	await page.click('#voiceToggle');
+	await page.selectOption('#voiceMode','command');
+	await page.fill('#voiceRaw','delete account');
+	assert.ok(await page.isDisabled('#useVoice'));
+	await page.fill('#voiceRaw','Search for authentication.');
+	assert.equal(await page.inputValue('#spokenPreview'),'/search authentication');
+	await page.click('#listen');
+	const key=await page.evaluate(() => window.sent.at(-1).key);
+	await receive({...state,id:'next'});
+	await receive({type:'transcript',key,text:'Stale'});
+	assert.equal(await page.inputValue('#voiceRaw'),'');
+	assert.ok(await page.isHidden('#voiceBox'));
+	assert.deepEqual(await page.evaluate(() => window.sent.filter(m=>['send','verify','queue','steer'].includes(m.type))), []);
+	assert.deepEqual(errors,[]);
+});
