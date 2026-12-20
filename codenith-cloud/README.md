@@ -4,19 +4,42 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
-## Stable preparation
+## Operations and support
 
-The 0.9.0 release candidate is in development. Before enabling a deployment, run the upgrade checks below with test accounts in an isolated database.
+Before enabling 0.9.0, back up the database, apply migrations through 0031 and upgrade the dashboard and automation workers together. Test recovery in an isolated deployment. Both workers must share the same database. Enable the automation timer for outbound checks and reply recovery.
 
-1. Open **Account → Run diagnostics**. This read-only report includes build and time, active and interrupted jobs, subscriptions with retrying or exhausted replies grouped by provider, and a count of missing billing periods and usage differences on plans you own. No credentials or workspace identifiers appear. The check reads local records. It cannot prove that a remote service is online or reconcile a Stripe payment.
-2. For integration failures, verify the configured provider destination and grant before using Retry reply on the affected job. Check the target conversation first because an interrupted delivery can already have reached the provider. Test each enabled integration in a private channel.
-3. A usage difference means the last recorded period total differs from the retained model dispatch records for that plan. Deleted user records can explain a difference. Compare the downloaded invoice, retained audit events and relevant account deletions before adjusting anything. The diagnostic leaves balances and invoices unchanged.
-4. Download saved workspaces while writes are paused. Restore one into a new name and compare files with the original. Version 2 backups carry a SHA-256 checksum of the workspace list to detect accidental damage. Older files show a warning. Use only trusted backups. The checksum cannot establish authorship. This download contains private source code and excludes team records. Keep separate protected database backups and test recovery in isolation with delivery workers disabled.
-5. During an incident, record the affected build, time and scope. Stop external delivery, revoke any exposed credentials and preserve access-controlled evidence. Before enabling a restored database, reconcile account deletions, directory deactivations, key revocations and approved outbound replies since the backup. Run health checks, repeat the deprovisioning drill and verify billing discrepancies before resuming dispatch. Share only redacted symptoms in a support request.
+### Support
+
+Open **Account → Run diagnostics**. Download the support report to inspect build and time, interrupted job counts, retry counts by provider, missing billing periods and current usage differences on plans you own. It excludes names, account IDs, file contents and credentials. No report is sent automatically. Review it before sharing. [File a reproducible issue](https://github.com/0xaditya-sys/pascal.codes/issues/new) with the OS, version and steps. Keep private code, raw logs, billing reports and backups out of public issues. Use your deployment operator's private escalation process for sensitive incidents.
+
+### Backup and recovery
+
+- **Account → Download saved workspaces** exports personal workspace files. Restore a selected workspace under a distinct name. Version 2 includes a checksum. Legacy backups show a warning.
+- **Team controls → Download team backup** exports a consistent snapshot of team project files, memory and unfinished task titles. **Account → Team recovery** checks the archive and restores it in one transaction as a separate owner-only team with unassigned drafts. Invitations, new project sharing, MCP and funded model routes start disabled. Review files and set policy before granting access. Owners have a ten-team limit.
+- The team archive excludes secrets, users, settings, history, comments, proposals, approvals, subscriptions and billing records. These downloads contain private data. Use only trusted files. A checksum detects accidental changes and cannot prove who made a backup. Keep separate protected database backups and keys for full disaster recovery. Test a restore with delivery workers offline. Compare project counts and file contents before reconnecting.
+
+### Incident response
+
+1. Open **Account → Review incident status → Start incident hold**. Confirm the scope. The hold cancels queued and running jobs for this account and jobs funded by teams you own, pauses those teams' running tasks and blocks new jobs, managed team runs, remote tool calls, account replies and provider probes. Existing workspace pauses remain in place. Other accounts and personal work in those accounts stay independent. Already dispatched calls may complete or incur costs. The hold does not revoke sign-in or disable editing.
+2. Record the time and build, preserve restricted evidence, remove compromised members, revoke compromised grants at their providers and rotate secrets. For a deployment-wide incident, stop both workers. Check the private support report and retained team audit. Reconcile deletions and credential revocations before enabling a restored database.
+3. Review pending destinations and remove unwanted subscriptions before resolving. Resolve the hold from Account after checking scope. Cancelled jobs stay cancelled, paused team tasks need manual resumption, missed schedules are skipped and pending replies become eligible again. Inspect provider threads before using **Retry reply** on exhausted deliveries. Lost acknowledgments can cause repeated external messages. Redelivering a signed issue event with the same subscription and event ID reuses the retained seven-day receipt.
+4. Run health checks and review usage. Record follow-up actions. Account shows the most recent 20 incident transitions. Owned teams also receive audit events subject to their retention policy.
+
+### Billing reconciliation
+
+**Account → Download reconciliation** lists each owned plan's local billing periods, invoice reference, recorded debits, retained dispatches, anonymous counts preserved after account deletion, and discrepancies. A positive difference means the invoice counter exceeds the available ledger. Missing periods, mismatches and unconfirmed receipts need review. HTTP successes, failures, extra route attempts and attempts on retained cancelled jobs can overlap. A successful HTTP response does not imply an accepted edit. Deleted dispatch records from before 0031 cannot be reconstructed.
+
+Compare flagged periods with the invoice history and provider logs before taking action. The check leaves invoices and budgets untouched. It measures local allowance debits. Stripe remains in test mode and no live payments or bank settlements are reconciled.
+
+### Integration health
+
+**Account → Check connections** queues read-only checks for your GitHub repository, Slack workspace, Linear organization, Jira user and Teams channel. The automation timer processes up to five per tick. Refresh results after the next tick. Rechecks are limited to once a minute per subscription. A queued result that persists can indicate a missing timer or incident hold. A denied check may need additional read permissions. Check the configured identity and destination before rotating a credential. Retry rate-limited checks later. Only status and time are stored. Passing a read check does not guarantee reply permissions. Use a private test conversation for end-to-end validation.
+
+Release tests simulate providers and exercise two teams with separate permissions and budgets, independent review, a failed reply and replay of the same signed issue. Publishing a PR link requires confirmation. Codenith does not create a hosted tenant or send test messages on installation.
 
 ## Team controls in Preview 8
 
-Apply migrations through 0030 and upgrade both workers. In **Teams → Team controls**, the owner can inherit the deployment model catalog or select allowed provider/model IDs for jobs using this team's allowance. An empty selection blocks all team-funded model calls. The server checks the route before submission and again at each dispatch. A policy change cancels queued and running team jobs that have a disallowed model among their approved routes. Refresh the dashboard to see the latest options. Personal funding and personal keys are outside this policy.
+Apply migrations through 0031 and upgrade both workers. In **Teams → Team controls**, the owner can inherit the deployment model catalog or select allowed provider/model IDs for jobs using this team's allowance. An empty selection blocks all team-funded model calls. The server checks the route before submission and again at each dispatch. A policy change cancels queued and running team jobs that have a disallowed model among their approved routes. Refresh the dashboard to see the latest options. Personal funding and personal keys are outside this policy.
 
 Removing an editor cancels their pending and running jobs on that team's allowance. A request already sent to a provider can still finish and count toward usage. Its late response cannot publish a proposal to the cancelled job.
 
@@ -327,7 +350,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0030 before enabling writes on this development branch. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0031 before enabling writes on this release. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

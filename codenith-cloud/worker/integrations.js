@@ -187,14 +187,14 @@ export async function flushReplies(env,job=null) {
 	const rows=await db.prepare(`SELECT t.*,s.id,s.source,s.repository,j.status,j.kind
 		FROM job_threads t JOIN subscriptions s ON s.id=t.subscription AND s.owner=t.owner AND s.space=t.space
 		JOIN jobs j ON j.id=t.job AND j.owner=t.owner AND j.space=t.space
-		WHERE (? IS NULL OR t.job=?) AND t.next_try<=? AND t.attempts<3
+		WHERE (? IS NULL OR t.job=?) AND t.next_try<=? AND t.attempts<3 AND NOT EXISTS(SELECT 1 FROM incident_holds WHERE owner=t.owner)
 		AND (t.stage=0 OR (t.stage=1 AND j.status IN ('completed','failed','cancelled'))
 		 OR (t.stage=2 AND t.approved_pr IS NOT NULL AND j.status='completed'))
 		ORDER BY t.next_try,t.job LIMIT 8`).bind(job,job,now).all();
 	for (const row of rows.results) {
 		const lease=Date.now()+60000;
 		const claimed=await db.prepare(`UPDATE job_threads SET next_try=?,attempts=attempts+1
-			WHERE job=? AND stage=? AND attempts=? AND next_try=?`).bind(lease,row.job,row.stage,row.attempts,row.next_try).run();
+			WHERE job=? AND stage=? AND attempts=? AND next_try=? AND NOT EXISTS(SELECT 1 FROM incident_holds WHERE owner=job_threads.owner)`).bind(lease,row.job,row.stage,row.attempts,row.next_try).run();
 		if (!claimed.meta.changes) { continue; }
 		try {
 			const {config,scope}=configuration(env,row);
@@ -209,4 +209,61 @@ export async function flushReplies(env,job=null) {
 		await db.prepare('UPDATE job_threads SET stage=stage+1,attempts=0,next_try=0 WHERE job=? AND stage=? AND next_try=?')
 			.bind(row.job,row.stage,lease).run();
 	}
+}
+
+// Run explicit read-only checks here so the private dashboard never needs provider tokens.
+async function probe(env,row) {
+	let config;
+	try { config=configuration(env,row).config; } catch { return 'configuration'; }
+	const c=config;
+	const headers={Authorization:'Bearer '+c.token,'User-Agent':'Codenith-Cloud'};
+	let url,body,valid;
+	switch (c.provider) {
+		case 'github':
+			url='https://api.github.com/repos/'+c.repository;
+			valid=v=>v.full_name?.toLowerCase()===c.repository;
+			break;
+		case 'slack':
+			url='https://slack.com/api/auth.test';
+			body='';
+			valid=v=>v.ok===true && v.team_id===c.team;
+			break;
+		case 'linear':
+			url='https://api.linear.app/graphql';
+			headers.Authorization=c.token;
+			headers['Content-Type']='application/json';
+			body=JSON.stringify({query:'query CheckConnection { viewer { organization { id } } }'});
+			valid=v=>!v.errors?.length && v.data?.viewer?.organization?.id===c.organization;
+			break;
+		case 'jira':
+			url='https://'+c.site+'/rest/api/3/myself';
+			headers.Authorization='Basic '+c.token;
+			valid=v=>!!v.accountId && v.active!==false;
+			break;
+		case 'teams':
+			url='https://graph.microsoft.com/v1.0/teams/'+encodeURIComponent(c.group)+'/channels/'+encodeURIComponent(c.channel);
+			valid=v=>v.id===c.channel;
+			break;
+	}
+	try {
+		const response=await fetch(url,{headers,body,method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(5000)});
+		if (!response.ok) {
+			await response.body?.cancel();
+			return [401,403].includes(response.status)?'denied':response.status===429?'rate limited':'unavailable';
+		}
+		return valid(await response.json())?'verified':'check identity or permissions';
+	} catch { return 'unavailable'; }
+}
+
+export async function checkConnections(env) {
+	const now=Date.now();
+	const rows=await env.DB.prepare(`SELECT id,source,repository,probe_requested FROM subscriptions s
+		WHERE probe_requested>probe_checked AND NOT EXISTS(SELECT 1 FROM incident_holds WHERE owner=s.owner)
+		ORDER BY probe_requested,id LIMIT 5`).bind().all();
+	await Promise.all(rows.results.map(async row=>{
+		const result=await probe(env,row);
+		await env.DB.prepare(`UPDATE subscriptions SET probe_checked=?,probe_result=?
+			WHERE id=? AND probe_requested=? AND probe_checked<probe_requested`)
+			.bind(Math.max(now,row.probe_requested),result,row.id,row.probe_requested).run();
+	}));
 }

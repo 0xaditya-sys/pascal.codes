@@ -1,3 +1,4 @@
+import { operations, operationsScript } from './operations.js';
 import { identity, managed } from './enterprise.js';
 import { teamAdmin, adminScript, pruneAudit } from './team-admin.js';
 import { billing, fundingPlan, fundingSources, personalKeys } from './billing.js';
@@ -147,6 +148,7 @@ const sections = new Map([
 	['project_history',['project,version,body,replaced',20]],
 	['team_comments',['id,team,task,author,body,created',60]],
 	['profiles', ['nickname', 1]],
+	['incident_events',['id,active,created',100]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
 	['api_tokens',['id,space,kind,created,expires,can_cancel,can_download',64]],
 	['api_events',['job,seq,status,created',100]],
@@ -159,7 +161,7 @@ const sections = new Map([
 	['sync_points', ['id,rev,title,label,modified,doc', 1]],
 	['jobs', ['id,space,rev,kind,task,status,created,report,changes,retry_parent,attempt,route,approved,calls', 8]],
 	['billing_accounts',['id,team,mode,state,period,ends,included,budget,member_cap,threshold,version',10]],
-	['billing_periods',['account,period,ends,used,included,cents,invoice',50]],
+	['billing_periods',['account,period,ends,used,included,cents,invoice,erased',50]],
 	['billing_alerts',['account,period,level,used,budget,created,seen',50]],
 	['personal_allowances',['daily',1]],
 	['model_attempts',['space,job,ordinal,day,model,outcome,input_tokens,output_tokens,micros,funding,period',100]],
@@ -480,7 +482,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.9.0-rc.1';
+const release = '0.9.0';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
@@ -529,7 +531,7 @@ async function supportSnapshot(db,user) {
 		WHERE s.owner=? AND s.source IN ('github','slack','linear','jira','teams') GROUP BY s.source ORDER BY s.source`,user).all()).results;
 	const ledger=await query(db,`SELECT COUNT(*) AS plans,
 		COUNT(CASE WHEN p.account IS NULL THEN 1 END) AS missing,
-		COUNT(CASE WHEN p.used<>(SELECT COUNT(*) FROM model_attempts m WHERE m.billing_id=a.id AND m.period=a.period)
+		COUNT(CASE WHEN p.used<>p.erased+(SELECT COUNT(*) FROM model_attempts m WHERE m.billing_id=a.id AND m.period=a.period)
 			THEN 1 END) AS differences
 		FROM billing_accounts a LEFT JOIN billing_periods p ON p.account=a.id AND p.period=a.period
 		WHERE a.owner=? AND a.period>0`,user).first();
@@ -539,7 +541,7 @@ async function supportSnapshot(db,user) {
 async function health(db,user) {
 	try {
 		// A missing migration or incompatible column should fail readiness.
-		const columns = [...sections, ['teams',['scim_hash']], ['directory_users',['id,team,principal,active']], ['team_secrets',['team,alias,sealed']], ['github_sessions',['handle,secret']], ['account_epochs',['epoch']]];
+		const columns = [...sections, ['subscriptions',['probe_checked,probe_result,probe_requested']], ['teams',['scim_hash']], ['directory_users',['id,team,principal,active']], ['team_secrets',['team,alias,sealed']], ['github_sessions',['handle,secret']], ['account_epochs',['epoch']]];
 		const probes = columns.map(([table,[names]]) => 'EXISTS(SELECT '+names+' FROM '+table+' LIMIT 0)');
 		const counts = await query(db,`SELECT
 			COUNT(CASE WHEN created<=? THEN 1 END) AS interrupted,
@@ -767,7 +769,8 @@ async function route(request, env, ctx) {
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
-	const cap=url.searchParams.has('sync')?950000:70000;
+	const restore=url.searchParams.has('restore');
+	const cap=restore||url.searchParams.has('sync')?950000:70000;
 	requireValue(Number(request.headers.get('content-length') || 0) <= cap, 'Request too large.', 413);
 	const raw = await request.text();
 	requireValue(size(raw) <= cap, 'Request too large.', 413);
@@ -775,6 +778,10 @@ async function route(request, env, ctx) {
 	try { input = JSON.parse(raw); } catch { throw json({ error: 'Invalid request.' }, 400); }
 	requireValue(input && typeof input.action === 'string', 'Choose an action.');
 	const { action, space, rev } = input;
+	if (action==='restoreTeam' && restore) {
+		requireValue(!sso || login.owner,'Only the directory administrator can restore teams.',403);
+		return operations(db,user,input,{json,check:requireValue,rawDB,guard:()=>guardEpoch(rawDB,user,epoch),validate,digest});
+	}
 	if(action.startsWith('sync')){return syncAction(db,user,input);}
 	requireValue(size(raw)<=70000,'Request too large.',413);
 	if (action==='billingSources') { return json(await fundingSources(db,user,env)); }
@@ -865,6 +872,9 @@ async function route(request, env, ctx) {
 		else if (key) { await query(db,'DELETE FROM github_sessions WHERE owner=? AND id=?',user,key).run(); }
 		const profile = await account(db,user,key,env);
 		return Response.json(profile,{headers:{...headers,...!profile.github && {'Set-Cookie':cookie('',0)}}});
+	}
+	if (['incidentStatus','incidentChange','backupTeam','integrationHealth','reconcileUsage'].includes(action)) {
+		return operations(db,user,input,{json,check:requireValue,rawDB,digest});
 	}
 	if (action === 'supportSnapshot') { return supportSnapshot(db,user); }
 	if (action === 'accountExport') { return exportPage(db,user,input); }
@@ -1025,11 +1035,13 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 		requireValue(quota && (quota.limit===null || quota.used<quota.limit),'Daily model request limit reached. Resets at 00:00 UTC.',429);
 	}
 	const created = Date.now();
+	requireValue(!await query(db,'SELECT 1 FROM incident_holds WHERE owner=? OR owner=(SELECT owner FROM teams WHERE id=?)',user,funding).first(),'Incident hold in effect.',409);
 	const enqueue = `INSERT OR IGNORE INTO jobs (id,owner,space,rev,kind,task,status,created,retry_parent,attempt,route,approved,funding)
 		SELECT ?,?,?,?,?,?,'queued',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=?)
 		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>? AND status IN ('running','queued'))<3
-		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>?)<20`;
-	const args = [id,user,space,rev,kind,task,created,parent?.id ?? null,(parent?.attempt ?? 0)+1,route,JSON.stringify(routes),funding,space,user,rev,user,created-45000,user,created-60000];
+		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>?)<20
+		AND NOT EXISTS(SELECT 1 FROM incident_holds WHERE owner=? OR owner=(SELECT owner FROM teams WHERE id=?))`;
+	const args = [id,user,space,rev,kind,task,created,parent?.id ?? null,(parent?.attempt ?? 0)+1,route,JSON.stringify(routes),funding,space,user,rev,user,created-45000,user,created-60000,user,funding];
 	let inserted;
 	if (trigger) {
 		// Commit the receipt with the job. Keep it even after the 50-job history rolls over.
@@ -1151,6 +1163,8 @@ h1{font-size:clamp(1.55rem,3vw,2rem);font-weight:550;letter-spacing:-1px;line-he
 #settings strong,#importer strong{font-size:1.1rem}
 #settings .row{margin:12px 0;justify-content:space-between}
 #settings h2{margin-left:0}
+#settings pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#connectionResults{overflow-wrap:anywhere}
 #healthBadge{font-size:.85rem;color:var(--dim)}
 #removeAccount{margin-top:24px;padding-top:18px;border-top:1px solid var(--line)}
 #removeAccount summary{cursor:pointer;color:#e66757}
@@ -1429,6 +1443,26 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <p>Check your job queue, integration replies and billing counts locally. No data is sent to support.</p>
  <button id="diagnose">Run diagnostics</button>
  <pre id="diagnostics" role="status"></pre>
+ <div class="row"><button id="supportFile">Download support report</button><a href="https://github.com/0xaditya-sys/pascal.codes/issues/new" target="_blank" rel="noopener noreferrer">Report an issue</a></div>
+ <p>Check the report before sharing it. Keep private files and credentials out of public issues.</p>
+ <h2>Incident response</h2>
+ <p>Stop running jobs and suspend new jobs, team automation and replies for this account and the teams you own. Requests already sent may complete.</p>
+ <button id="incidentCheck">Review incident status</button>
+ <div id="incidentView" role="status"></div>
+ <h2>Integration health</h2>
+ <p>The automation worker checks provider access on its next timer tick. No messages are posted.</p>
+ <div class="row"><button id="probeConnections">Check connections</button><button id="readConnections">Refresh results</button></div>
+ <div id="connectionResults" role="status"></div>
+ <h2>Billing reconciliation</h2>
+ <p>Compare recorded requests with retained dispatches across your plans. No charges or balances are changed.</p>
+ <button id="usageReport">Download reconciliation</button>
+ <p id="usageSummary" role="status"></p>
+ <h2>Team recovery</h2>
+ <p>Download a team backup in Team controls. Restore shared files, memory and open task titles to a new private team. Review files before inviting anyone.</p>
+ <input id="teamArchive" aria-label="Team backup" type="file" accept=".json,application/json">
+ <label for="restoreName">New team name</label><input id="restoreName" maxlength="64">
+ <button id="restoreTeam">Restore private team</button>
+ <p id="restoreTeamNote" role="status"></p>
  <h2>Restore a workspace</h2>
  <p>Choose a saved workspaces JSON file. Restore a copy under a new name. Existing projects stay unchanged.</p>
  <input type="file" accept=".json,application/json" aria-label="Workspace backup" id="backup">
@@ -1503,7 +1537,7 @@ function button(text, fn) { const b = el('button', text); b.onclick = fn; return
 function option(text, value) { const o = el('option',text); o.value = value; return o; }
 const epoch='__ACCOUNT_EPOCH__';
 async function request(body, id) {
- const response = await fetch('/api' + (body?.action?.startsWith('sync') ? '?sync=1' : id ? '?space=' + encodeURIComponent(id) : ''), body ? {method:'POST',headers:{'Content-Type':'application/json','x-codenith-epoch':epoch},body:JSON.stringify(body)} : {headers:{'x-codenith-epoch':epoch}});
+ const response = await fetch('/api' + (body?.action==='restoreTeam' ? '?restore=1' : body?.action?.startsWith('sync') ? '?sync=1' : id ? '?space=' + encodeURIComponent(id) : ''), body ? {method:'POST',headers:{'Content-Type':'application/json','x-codenith-epoch':epoch},body:JSON.stringify(body)} : {headers:{'x-codenith-epoch':epoch}});
  if(response.status===410){disconnectRelay();throw Error('Account changed. Reload before continuing.');}
  if (response.status === 401) { throw Error('Sign in again to resume. Copy unsaved work first.'); }
  const value = await response.json();
@@ -2448,6 +2482,7 @@ async function checkHealth(){
   $('healthInfo').textContent='Unable to verify storage. Keep unsaved changes in this tab.'+(lastReady?' Last ready at '+lastReady:'');
  }finally{checking=false;}
 }
+${operationsScript}
 $('diagnose').onclick=()=>manage(async()=>{
  $('diagnostics').textContent='';
  const {release,checked,jobs,replies,ledger}=await request({action:'supportSnapshot'});

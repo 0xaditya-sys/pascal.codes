@@ -8,9 +8,9 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 0.9.0 stable in development
+## 0.9.0 stable
 
-The first release candidate adds [recovery checks and private diagnostics](codenith-cloud/README.md#stable-preparation) to Cloud. Verify a saved workspace before restoring a new copy, check integration reply failures, and compare local usage counts with plan totals. Stable has not been published.
+[Download 0.9.0](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.9.0) for Windows x64, offline Web, self-hosted Cloud and PR review. [Cloud operations and support](codenith-cloud/README.md#operations-and-support) covers workspace and team recovery, incident holds, usage reconciliation, provider checks and support reports. Upgrade both workers together after applying migrations through 0031. Billing remains a sandbox or Stripe test integration. Windows is unsigned and updates manually.
 
 ## 0.9.0 Preview 8
 

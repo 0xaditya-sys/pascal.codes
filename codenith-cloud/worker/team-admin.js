@@ -141,6 +141,13 @@ async function openControls(team){
    finally{exportButton.disabled=false;}
   });
   bodyWork.append(exportButton);
+  bodyWork.append(el('h2','Team backup'),el('p','Includes shared files, project memory and open task titles. Store privately. Restore in Account.'));
+  bodyWork.append(button('Download team backup',async()=>{
+   try{
+    const archive=await request({action:'backupTeam',team:team.id});
+    if(alive()){saveReport('codenith-team-'+team.id+'.json',archive);}
+   }catch(error){if(alive()){note(error.message);}}
+  }));
   bodyWork.append(el('h2','Privacy and retention'));
   const sharing=toggle('Allow new shared project copies',info.sharing);
   const tools=toggle('Allow remote MCP requests',info.tools);

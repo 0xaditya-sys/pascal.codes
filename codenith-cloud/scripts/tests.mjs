@@ -2060,3 +2060,198 @@ test('0.9 stable workspace backup checksum covers the full saved payload and res
 	assert.equal(after.workspaces.length,2);
 	assert.deepEqual(after.workspaces[0].files,after.workspaces[1].files);
 });
+
+test('Stable team recovery verifies the full archive, creates only isolated copies and rejects partial recovery',async ctx=>{
+	const {send,env,team,project,call}=await projectTeam(ctx);
+	await send('teamMemory',{operation:'save',version:0,body:'Team notes',project});
+	assert.equal((await send('backupTeam',{},'Alex')).status,403);
+	const archive=await send('backupTeam');
+	assert.equal(archive.data.projects[0].memory,'Team notes');
+	assert.doesNotMatch(JSON.stringify(archive),/personal only|Blair|Alex|private.txt|code_hash/);
+	const request={action:'restoreTeam',archive,name:'Recovered',confirm:true};
+	const restore=async body=>worker.fetch(new Request('https://example.test/api?restore=1',{method:'POST',
+		headers:{origin:'https://example.test','Content-Type':'application/json','oai-authenticated-user-id':'me'},body:JSON.stringify(body)}),env,{});
+	const damaged=structuredClone(request);
+	damaged.archive.data.projects[0].files['app.js']='invalid';
+	assert.equal((await restore(damaged)).status,400);
+	assert.equal((await restore({...request,confirm:false})).status,400);
+	const result=await restore(request);
+	assert.equal(result.status,201);
+	const copy=(await result.json()).team;
+	assert.notEqual(copy,team);
+	assert.equal((await restore(request)).status,409);
+	assert.equal((await call({action:'teamList'})).teams.length,2);
+	assert.equal((await call({action:'teamRead',team:copy},'Alex')).status,404);
+	const board=await call({action:'teamRead',team:copy});
+	assert.deepEqual(board.members,[]);
+	assert.equal(board.tasks[0].assignee,null);
+	assert.equal(board.tasks[0].project,board.projects[0].id);
+	assert.equal(board.tasks[0].status,'draft');
+	const policy=await call({action:'teamPolicy',team:copy});
+	assert.deepEqual(policy.allowed,[]);
+	assert.equal(policy.tools||policy.sharing||policy.invites,false);
+	assert.deepEqual((await call({action:'backupTeam',team:copy})).data.projects,archive.data.projects);
+});
+
+test('Stable incident holds cancel live jobs, suspend owned team spending and preserve workspace pauses',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create(),team=(await call({action:'teamCreate',name:'Hold'})).id;
+	const invite=await call({action:'teamInvite',team,label:'Editor',role:'editor'});
+	await call({action:'teamJoin',code:invite.code},'editor');
+	const other=(await call({action:'create',name:'Editor',files:{'a.js':'test'}},'editor')).id;
+	await call({...subscribePlan,team});
+	let release,started;
+	const held=new Promise(r=>release=r),ready=new Promise(r=>started=r);
+	ctx.mock.method(globalThis,'fetch',async()=>{started();await held;return answer();});
+	const job={...reviewJob(other),funding:team};
+	assert.equal((await call(job,'editor')).status,202);
+	await ready;
+	await call({action:'pauseTriggers',space,rev:1,paused:true});
+	const hold={action:'incidentChange',version:0,active:true,confirm:true};
+	try {
+		assert.equal((await call({...hold,confirm:false})).status,400);
+		assert.equal((await call(hold)).status,200);
+		assert.equal((await call(hold)).status,409);
+		assert.equal((await call(job,'editor')).status,409);
+		assert.equal((await call({action:'run',kind:'audit',space,rev:1})).status,409);
+		assert.deepEqual((await call({action:'incidentStatus'},'editor')).timeline,[]);
+	} finally {release();}
+	await Promise.all(pending);
+	assert.equal((await call(null,'editor')).jobs[0].status,'cancelled');
+	const version=(await call({action:'incidentStatus'})).timeline[0].id;
+	assert.equal((await call({...hold,version,active:false})).status,200);
+	assert.equal((await call()).space.paused,1);
+	assert.equal((await call({action:'run',kind:'audit',space,rev:1})).status,202);
+	const report=await call({action:'reconcileUsage'});
+	assert.equal(report.periods[0].cancelledJobsAttempts,1);
+	assert.equal(report.periods[0].status,'matched');
+	assert.deepEqual((await call({action:'reconcileUsage'},'editor')).periods,[]);
+	await call({action:'deleteAccount',confirmation:'DELETE'},'editor');
+	const row=(await call({action:'reconcileUsage'})).periods[0];
+	assert.equal(row.erased,1);
+	assert.equal(row.retained,0);
+	assert.equal(row.difference,0);
+	assert.equal((await call({action:'supportSnapshot'})).ledger.differences,0);
+	await env.DB.prepare('UPDATE billing_periods SET used=3').bind().run();
+	assert.equal((await call({action:'reconcileUsage'})).periods[0].difference,2);
+	await env.DB.prepare('DELETE FROM billing_periods').bind().run();
+	assert.equal((await call({action:'reconcileUsage'})).periods[0].status,'missing');
+});
+
+test('Stable integration checks are explicit, credential-free in reports, throttled and read-only for five providers',async ctx=>{
+	const {call,env,create}=fixture(ctx);
+	const space=await create(),config={};
+	for(const source of ['github','slack','linear','jira','teams']){
+		const rule=await call({action:'subscribe',source,space,rev:1,kind:'audit',repository:'org/repo'});
+		config[rule.id]=providerExample(source).config;
+	}
+	env.CODENITH_INTEGRATIONS=JSON.stringify(config);
+	const endpoints=[];
+	ctx.mock.method(globalThis,'fetch',async(url,init)=>{
+		assert.equal(init.redirect,'error');
+		assert.ok(init.headers.Authorization.includes('test-token'));
+		endpoints.push(url);
+		if(url==='https://api.github.com/repos/org/repo'){return Response.json({full_name:'org/repo'});}
+		if(url==='https://slack.com/api/auth.test'){return Response.json({ok:true,team_id:'T1'});}
+		if(url==='https://api.linear.app/graphql'){
+			assert.ok(!init.body.includes('mutation'));return Response.json({data:{viewer:{organization:{id:'company'}}}});
+		}
+		if(url.endsWith('/rest/api/3/myself')){return new Response('private response',{status:401});}
+		if(url.endsWith('/channels/c%3A1')){return new Response(null,{status:429});}
+		throw Error();
+	});
+	const inspect={action:'integrationHealth'},check={...inspect,probe:true,confirm:true};
+	const tick=()=>automation.scheduled({scheduledTime:Date.now()},env,{});
+	await tick();
+	assert.equal(endpoints.length,0);
+	assert.equal((await call({...check,confirm:false})).status,400);
+	assert.deepEqual((await call(check,'other')).checks,[]);
+	assert.equal((await call(check)).checks.filter(c=>c.queued).length,5);
+	await tick();
+	const result=await call(inspect);
+	assert.deepEqual(result.checks.map(c=>c.result),['verified','denied','verified','verified','rate limited']);
+	assert.doesNotMatch(JSON.stringify(result),/test-token|signature-test|private response/);
+	await call(check);await tick();
+	assert.equal(endpoints.length,5);
+	assert.equal((await call()).jobs.length,0);
+});
+
+test('Stable two-team GitHub issue to reviewed PR link recovers a failed reply once with independent budgets',async ctx=>{
+	const f=fixture(ctx),{env,call,pending}=f;
+	providers(env);
+	const sent=[],config={};
+	let outage=true;
+	ctx.mock.method(globalThis,'fetch',async(url,init)=>{
+		if(!url.startsWith('https://api.github.com/')){return answer();}
+		if(outage){return new Response(null,{status:503});}
+		sent.push([url,JSON.parse(init.body).body]);
+		return Response.json({id:sent.length});
+	});
+	const tick=async()=>{
+		await env.DB.prepare('UPDATE job_threads SET next_try=0').bind().run();
+		await automation.scheduled({scheduledTime:Date.now()},env,{});
+	};
+	for(const [i,owner] of ['red','blue'].entries()){
+		const repo='org/'+owner;
+		const as=(body,id=owner)=>call(body,id);
+		const space=(await as({action:'create',name:owner,files:{'app.js':'// TODO'}})).id;
+		const team=(await as({action:'teamCreate',name:owner})).id;
+		const send=(action,fields={},id)=>as({action,team,...fields},id);
+		const editor=owner+'-editor',reviewer=owner+'-reviewer',members=[];
+		for(const label of [editor,reviewer]){
+			const invite=await send('teamInvite',{label,role:'editor'});
+			await as({action:'teamJoin',code:invite.code},label);
+			members.push(invite.id);
+		}
+		const plan=await as({...subscribePlan,team});
+		assert.equal((await send('billingBudget',{version:plan.version,budget:i+1,memberCap:i+1,threshold:100})).status,200);
+		const rule=await as({action:'subscribe',space,rev:1,source:'github',kind:'audit',repository:repo});
+		const example=providerExample('github');
+		example.event.repository.full_name=repo;
+		config[rule.id]={...example.config,repository:repo};
+		env.CODENITH_INTEGRATIONS=JSON.stringify(config);
+		const submit=providerRequest(f,rule,'github');
+		assert.equal((await submit(example.event)).status,200);
+		await Promise.all(pending);
+		const issue=(await as()).jobs[0];
+		if(outage){
+			await tick();await tick();await tick();
+			assert.equal((await as({action:'supportSnapshot'})).replies[0].exhausted,1);
+			await as({action:'incidentChange',confirm:true,version:0,active:true});
+			outage=false;
+			assert.equal((await as({action:'retryReply',job:issue.id,rev:1,space})).status,200);
+			await tick();
+			assert.equal(sent.length,0);
+			const version=(await as({action:'incidentStatus'})).timeline[0].id;
+			await as({action:'incidentChange',version,confirm:true,active:false});
+			await tick();await tick();
+		}
+		await submit(example.event);
+		assert.equal((await as()).jobs.length,1);
+		const project=(await send('teamShare',{name:'Fix',space,rev:1,paths:['app.js'],confirm:true})).id;
+		const task=(await send('teamDraft',{title:'Fix '+issue.issueUrl})).id;
+		await send('teamAssign',{task,project,assignee:members[0],reviewer:members[1],version:1});
+		const propose={task,path:'app.js',text:'// Fixed',rev:1,version:2};
+		assert.equal((await send('teamPropose',propose,i?'red-editor':'blue-editor')).status,404);
+		assert.equal((await send('teamPropose',propose,editor)).status,200);
+		assert.equal((await as({...reviewJob(space),funding:team})).status,202);
+		await Promise.all(pending);
+		const approve={task,version:3,decision:'approved'};
+		assert.equal((await send('teamReview',approve,editor)).status,403);
+		assert.equal((await send('teamReview',approve,reviewer)).status,200);
+		assert.equal((await send('teamProject',{project})).files['app.js'],'// Fixed');
+		const link='https://github.com/'+repo+'/pull/24';
+		const share={action:'sharePullRequest',space,rev:1,job:issue.id,url:link,confirm:true,scope:issue.thread.scope,destination:issue.thread.destination};
+		assert.equal((await as(share)).status,200);
+		await tick();await tick();
+		const replies=sent.filter(([url])=>url==='https://api.github.com/repos/'+repo+'/issues/23/comments');
+		assert.equal(replies.length,3);
+		assert.equal(replies.filter(([,body])=>body.includes(link)).length,1);
+		const summary=await send('billingRead');
+		assert.equal(summary.budget,i+1);
+		assert.equal(summary.used,1);
+		assert.equal((await send('billingRead',{},i?'red':'blue')).status,403);
+		assert.equal((await as({action:'reconcileUsage'})).periods[0].status,'matched');
+	}
+});

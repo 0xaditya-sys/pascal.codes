@@ -136,6 +136,7 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 		const allowed=row.skill?(selected?.tools||[]):policy.tools;
 		let credential;
 		const authorize=async()=>{
+			check(!await sql(db,'SELECT 1 FROM incident_holds WHERE owner=? OR owner=(SELECT owner FROM teams WHERE id=?)',user,team).first(),'Incident hold in effect.',409);
 			const settings=await sql(db,`SELECT t.allow_tools,s.sealed FROM teams t LEFT JOIN team_secrets s
 				ON s.team=t.id AND s.alias=? WHERE t.id=?`,credential?.alias||'',team).first();
 			check(settings?.allow_tools && (!credential || settings.sealed===credential.sealed),'Tool access disabled or credential changed.',403);
@@ -162,6 +163,9 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 	}
 	check(action==='teamSteer','Unknown team operation.');
 	const command=input.command;
+	if (!['pause','cancel'].includes(command)) {
+		check(!await sql(db,'SELECT 1 FROM incident_holds WHERE owner=? OR owner=(SELECT owner FROM teams WHERE id=?)',user,team).first(),'Incident hold in effect.',409);
+	}
 	if (command==='pause' || command==='resume' || command==='cancel') {
 		check(command==='pause'?row.status==='running':command==='resume'?row.status==='paused':['running','paused'].includes(row.status),'Task state changed.',409);
 		if (command==='resume') { check(row.rev===row.base_rev,'Project changed. Restart the task.',409); }

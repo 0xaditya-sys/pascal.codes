@@ -1,7 +1,7 @@
 import { scim } from "./enterprise.js";
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // Public Worker entry point. Never forward an HTTP request to the private dashboard.
-import { receiveCommand, flushReplies } from './integrations.js';
+import { receiveCommand, flushReplies, checkConnections } from './integrations.js';
 import { pruneAudit } from './team-admin.js';
 import { deliver, stepTeams, jobAPI } from './index.js';
 
@@ -84,7 +84,7 @@ export function dueDate(rule,until) {
 async function scheduled(controller,env,ctx) {
 	const until=Math.floor(controller.scheduledTime/minute)*minute;
 	const rows=await env.DB.prepare(`SELECT r.* FROM subscriptions r JOIN spaces s ON s.id=r.space AND s.owner=r.owner
-		WHERE r.source='schedule' AND r.checked<? AND s.paused=0 ORDER BY r.checked,r.id LIMIT 80`).bind(until).all();
+		WHERE r.source='schedule' AND r.checked<? AND s.paused=0 AND NOT EXISTS(SELECT 1 FROM incident_holds WHERE owner=r.owner) ORDER BY r.checked,r.id LIMIT 80`).bind(until).all();
 	let failed=false;
 	for (const rule of rows.results) {
 		try {
@@ -101,7 +101,7 @@ async function scheduled(controller,env,ctx) {
 
 export default {
 	async scheduled(controller,env,ctx) {
-		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),stepTeams(env.DB),pruneAudit(env.DB)]);
+		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),checkConnections(env),stepTeams(env.DB),pruneAudit(env.DB)]);
 	},
 	async fetch(request,env,ctx) {
 		if (new URL(request.url).pathname.startsWith("/scim/")) {
