@@ -251,7 +251,7 @@ async function companionSmoke(browser) {
 	await page.locator('#open').waitFor();
 	const link=await page.inputValue('#url');
 	assert.ok(link.startsWith(root+'/live#'));
-	const viewer=await page.context().newPage();
+	const viewer=await browser.newPage({viewport:{width:390,height:844}});
 	viewer.setDefaultTimeout(8000);
 	viewer.on('pageerror',e=>errors.push(e.message));
 	await viewer.goto(link);
