@@ -1,0 +1,141 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith Preview 2 verified artifact recovery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/codenith-100-preview2-recovery.yml']
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.event.before == '7bd4769486d9fd43b16231f83640455ccbfb3e78'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Confirm all original gates and publish the same artifacts only while Linux is queued
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: '2d73e94f47577d0cdfa6201234cc7001e34d4906'
+          RUN: '50613581304'
+        run: |
+          set -euo pipefail
+          check_origin() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" > gates.json
+            python - <<'PY'
+          import json,os
+          jobs = {job['name']: job for job in json.load(open('gates.json'))['jobs']}
+          for name in ['build', 'launch', 'automation', 'benchmark (7b, 0)', 'benchmark (7b, 1)', 'benchmark (7b, 2)']:
+              job = jobs[name]
+              assert job['head_sha'] == os.environ['TARGET'] and job['conclusion'] == 'success', name
+          assert jobs['publish']['id'] == 156178126396
+          print('Verified all six original release gates')
+          PY
+            if [[ "$(python -c 'import json;print(next(j["status"] for j in json.load(open("gates.json"))["jobs"] if j["name"] == "publish"))')" != queued ]]; then
+              echo 'Original publisher has the release'
+              exit 0
+            fi
+            if gh release view v1.0.0-preview.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.0.0-preview.2" >/dev/null 2>&1; then
+              echo 'Release or tag already exists'
+              exit 0
+            fi
+          }
+          check_origin
+          for name in portable reviewer automation; do
+            gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name "$name" --dir release
+          done
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name Codenith-Web-1.0.0-preview.2 --dir release/web
+          cd release
+          archive=Codenith-1.0.0-preview.2-windows-x64.zip
+          test "$(wc -l < SHA256SUMS.txt)" -eq 1
+          grep -Ex '[0-9a-f]{64}  Codenith-1[.]0[.]0-preview[.]2-windows-x64[.]zip' SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          digest=$(sha256sum "$archive" | cut -d' ' -f1)
+          web=Codenith-Web-1.0.0-preview.2.zip
+          test -s web/index.html
+          python -m zipfile -c "$web" web/index.html
+          kit=Codenith-Review-1.0.0-preview.2.zip
+          cloud=Codenith-Cloud-1.0.0-preview.2.zip
+          echo "49ad1a732e298b824e71fa8f462f208edca3ee6bf63744fc4ddad18f21505903  $kit" | sha256sum -c -
+          sha256sum "$archive" "$web" "$kit" "$cloud" > SHA256SUMS.txt
+          check_origin
+          cat > notes.md <<'NOTES'
+          ## Codenith 1.0.0 Preview 2
+
+          **Windows x64** — Extract the whole portable ZIP to a new folder and run **Codenith.exe**. This portable build is unsigned and updates manually. Check all downloads against SHA256SUMS.txt.
+
+          **Repository context** — [Search and attach context](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/README.md#search-and-attach-context). Search up to 24,000 eligible files, follow declaration and documentation citations, attach a symbol with `@#name` and filter mentions with `@file:`, `@folder:` or `@image:`. Image input requires a vision model. Declaration matching is heuristic. The index reports limited scans.
+
+          **Editor mode** — [Try the editing shortcuts](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/README.md#editing-and-reviewing). Accept a multiline Tab suggestion by word, line or in full. Jump between pending files and changed regions, edit diagnostic lines, request scoped cross-file proposals, select individual adjacent replacements and undo reviewed edits with overlap protection. The Windows replay uses a local fixture with known responses. A configured provider is needed for model predictions.
+
+          **Team operations** — [Back up and recover team projects](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#operations-and-support), restore personal workspaces, suspend jobs during incidents, reconcile allowance usage, check provider access and download a private support report. Upgrade both workers together after applying migrations through 0031. The two-team recovery test uses simulated providers and signed events. No hosted deployment or live payment service is included.
+
+          **Cloud administration** — [Set up team controls](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#team-controls-in-preview-8). Configure Cloudflare Access SSO, SCIM Users, team-funded model allowlists, 1–365 day audit retention, NDJSON exports, project sharing, invitations, remote tool access and encrypted MCP credentials. Download a JSON admin report. Tests use signed fixtures and simulated services, including removal during an active job. Upgrade both workers and apply migrations through 0031. Managed sign-in requires a separate deployment and provider configuration.
+
+          **Subscription sandbox** — [Set up personal or team plans](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#plans-and-invoices-in-preview-7). Download test invoices, manage monthly shared request budgets, cap per-member usage and review alerts. View daily usage by project and model. Use the built-in simulator or connect Stripe in test mode. Live subscription payments are disabled. Real model providers may still charge for API calls. Stripe integration tests use simulated responses.
+
+          **Headless jobs** — [Start and follow saved-file checks from CI](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#headless-jobs-in-preview-6). The Cloud ZIP includes a JavaScript SDK, CLI and GitHub Actions example. Stream job status, reconnect with a cursor, cancel pending work and download JSON review artifacts. Cancellation and source-bearing downloads each require an explicit grant. Use a private deployment and apply migrations through 0031.
+
+          **Shared settings** — [Configure teams and projects](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#shared-settings-in-preview-5). Inherit rules, run skill presets and skill bundles, check files with built-in hooks, search shared knowledge and edit project memory. Restore prior settings and inspect conflicts before running work. MCP calls need explicit confirmation and an operator-configured HTTPS endpoint. The MCP test uses a simulated server.
+
+          **Team projects in Cloud** — [Invite teammates and share selected files](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#team-workspaces-in-preview-4). Assign tasks, comment, pause or redirect live checks, and hand off work and reviews. A second person approves proposals against the shared revision. Personal workspaces stay separate. Apply migrations through 0031 and upgrade both workers behind the documented identity boundary. Team access requires individual sign-in.
+
+          **Delegate from a conversation** — [Connect GitHub Issues, Slack, Linear, Jira Cloud or Microsoft Teams](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#delegation-with-replies). An allowed user can request a saved-file audit or a whitespace cleanup proposal. Updates return to the original conversation. Approve an existing PR link in Recent jobs before sharing it. No file contents or reports are posted. Provider API tests use signed fixtures and simulated replies. Real connections require deployment and provider credentials.
+
+          **Automation** — In the private dashboard, open Background agent → Event subscriptions and schedules. Choose GitHub issues, failed workflows, signed webhooks or a daily local time. Audit saved files or propose whitespace cleanup. Review before applying. The Cloud ZIP requires [migrations through 0031 and a separate automation worker](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md#external-events-and-daily-schedules) with a shared D1 binding. No hosted account or live subscription is included.
+
+          **PR reviews** — Install the standalone Review ZIP on your base branch using the [setup guide](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/build/codenith/REVIEW.md). Qwen2.5-Coder 7B runs two review passes on the Actions runner. Static checks continue if the model is unavailable.
+
+          **Automatic resolution** — Where GitHub permits comments, the reviewer can suggest changes and resolve outdated, unanswered Codenith threads after a matching fix. Forks and Dependabot receive read-only reports. Set CODENITH_REVIEW_COMMENTS to off for reports only.
+
+          **Testing** — On [12 small TypeScript patches](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50574611497), 7B caught five of six bugs and flagged one of six clean changes. 3B missed all six bugs and flagged no clean changes. Results vary with the runner. Webhook and timer tests use simulated events. Tests simulate GitHub thread updates. Inspect suggestions before applying them.
+
+          **Offline web** — Extract the smaller Web ZIP and open index.html. Choose **Copy for Web** on a desktop thread to review or draft a follow-up offline. Check clipboard contents before sharing.
+
+          [Website](https://codenith.aditya-shank-1160.chatgpt.site) · [Cloud setup and limits](https://github.com/0xaditya-sys/pascal.codes/blob/2d73e94f47577d0cdfa6201234cc7001e34d4906/codenith-cloud/README.md) · [Source](https://github.com/0xaditya-sys/pascal.codes/commit/2d73e94f47577d0cdfa6201234cc7001e34d4906) · [Windows verification](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50613581304)
+          NOTES
+          gh release create v1.0.0-preview.2 "$archive" "$web" "$kit" "$cloud" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$TARGET" --prerelease --latest=false --title "Codenith 1.0.0 Preview 2 · Windows x64, Web, Editor, Cloud and PR reviewer" --notes-file notes.md
+          gh release view v1.0.0-preview.2 --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets --jq '{isPrerelease,url,assets:[.assets[]|{url,size,digest}]}'
+
+
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0-preview.2/$archive" -o downloaded.zip
+          echo "$digest  downloaded.zip" | sha256sum -c -
+
+          mkdir fetched
+          cd fetched
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0-preview.2/$web" -o "$web"
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0-preview.2/$kit" -o "$kit"
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0-preview.2/$cloud" -o "$cloud"
+          mv ../downloaded.zip "$archive"
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0-preview.2/SHA256SUMS.txt" -o SHA256SUMS.txt
+          cmp SHA256SUMS.txt ../SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh release view v1.0.0-preview.2 --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true
+
+  sidebar:
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.event.before == '7bd4769486d9fd43b16231f83640455ccbfb3e78'
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: '7bd4769486d9fd43b16231f83640455ccbfb3e78'
+          sparse-checkout: |
+            test/codenith
+            src/vs/workbench/contrib/codenith/electron-browser/media
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run the Preview 3 sidebar test in Chrome
+        shell: pwsh
+        run: |
+          $env:CHROME_PATH = "$env:ProgramFiles/Google/Chrome/Application/chrome.exe"
+          npm install --prefix "$env:RUNNER_TEMP/browser" --no-fund --no-audit --ignore-scripts playwright-core@1.56.1
+          $env:NODE_PATH = "$env:RUNNER_TEMP/browser/node_modules"
+          node --test test/codenith/agent-sidebar.cjs
