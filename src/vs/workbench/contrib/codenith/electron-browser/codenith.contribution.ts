@@ -288,10 +288,16 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				const folder = this.workspace.getWorkspaceFolder(doc.uri);
 				const path = folder && relativePath(folder.uri, doc.uri);
 				if (!path || !allowed(path) || !folder) { return; }
-				if (token.isCancellationRequested || doc.getValueLength() > 262144 || doc !== getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) { return; }
+				const editor = getCodeEditor(this.editors.activeTextEditorControl);
+				if (!editor || token.isCancellationRequested || doc.getValueLength() > 262144 || doc !== editor.getModel()) { return; }
+				const atCursor = () => editor.getPosition()?.equals(position) && editor.getSelection()?.isEmpty();
+				if (!atCursor()) { return; }
 				this.completion?.cancel();
 				const source = this.completion = new CancellationTokenSource(token);
 				const changes = doc.onDidChangeContent(() => source.cancel());
+				const cursor = editor.onDidChangeCursorSelection(() => {
+					if (!atCursor()) { source.cancel(); }
+				});
 				const version = doc.getVersionId();
 				const model = this.model;
 				const offset = doc.getOffsetAt(position);
@@ -299,13 +305,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				try {
 					const fast = !!this.tabName;
 					const credentials = await withCredentials(this.tabModel(), key => this.secrets.get(key));
-					if (source.token.isCancellationRequested || model !== this.model || !this.trust.isWorkspaceTrusted() || version !== doc.getVersionId()) { return; }
+					if (source.token.isCancellationRequested || doc.isDisposed() || !atCursor() || model !== this.model || !this.trust.isWorkspaceTrusted() || version !== doc.getVersionId()) { return; }
 					const suggestion = await this.channel.call<string | { insert: string; replace: string; statement?: string; importName?: string }>('inline', {
 						model: credentials, fast, root: folder.uri.fsPath, path,
 						before: text.slice(Math.max(0, offset - (fast ? 1800 : 4500)), offset), after: text.slice(offset, offset + (fast ? 500 : 1600))
 					}, source.token);
 					if (suggestion && !source.token.isCancellationRequested && !doc.isDisposed() && version === doc.getVersionId() &&
-						this.overlay.hidden && this.trust.isWorkspaceTrusted() && this.model === model && doc === getCodeEditor(this.editors.activeTextEditorControl)?.getModel()) {
+						this.overlay.hidden && this.trust.isWorkspaceTrusted() && this.model === model && editor === getCodeEditor(this.editors.activeTextEditorControl) && doc === editor.getModel() && atCursor()) {
 						if (typeof suggestion === 'string') {
 							return { items: [{ insertText: suggestion, range: Range.fromPositions(position) }] };
 						}
@@ -323,6 +329,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					if (!source.token.isCancellationRequested) { this.warn(error.message); }
 				} finally {
 					if (this.completion === source) { this.completion = undefined; }
+					cursor.dispose();
 					changes.dispose();
 					source.dispose();
 				}

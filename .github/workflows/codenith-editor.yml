@@ -1,0 +1,33 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith Editor checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codenith-editor.yml'
+      - 'src/vs/platform/codenith/common/tabPrediction.ts'
+      - 'src/vs/platform/codenith/electron-main/codenithChannel.ts'
+      - 'src/vs/workbench/contrib/codenith/electron-browser/codenith.contribution.ts'
+      - 'test/codenith/tabPrediction.test.cjs'
+permissions:
+  contents: read
+jobs:
+  editor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compile the desktop client
+        run: |
+          set -euo pipefail
+          for root in . build build/vite; do
+            npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          done
+          npm run gulp compile-client
+      - name: Test Tab suggestions, cancellation and diff review
+        run: node --test test/codenith/{tabPrediction,channel,review,conflicts}.test.cjs

@@ -8,6 +8,12 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 1 in development
+
+Editor mode cancels a pending Tab suggestion if you move the cursor or select text. Multiline predictions preserve the surrounding line endings and omit echoed trailing lines. Fast Tab rejects replacements of existing code. Standard inline edits still require the exact text at the cursor.
+
+The first 100 synthetic cases measure text processing only. Full interactive replay, model latency, next-edit navigation and editor undo checks remain part of Preview 1. Use the stable download below for regular work.
+
 ## 0.9.0 stable
 
 [Download 0.9.0](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.9.0) for Windows x64, offline Web, self-hosted Cloud and PR review. [Cloud operations and support](codenith-cloud/README.md#operations-and-support) covers workspace and team recovery, incident holds, usage reconciliation, provider checks and support reports. Upgrade both workers together after applying migrations through 0031. Billing remains a sandbox or Stripe test integration. Windows is unsigned and updates manually.
