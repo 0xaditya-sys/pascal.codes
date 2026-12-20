@@ -1,3 +1,5 @@
+import { liveApp, viewer, devices, notifyDevices, pushWorker } from './companion.js';
+import { mobilePage } from './mobile.js';
 import { operations, operationsScript } from './operations.js';
 import { identity, managed } from './enterprise.js';
 import { teamAdmin, adminScript, pruneAudit } from './team-admin.js';
@@ -395,9 +397,9 @@ async function execute(db, user, job, files, env) {
 		try { result = await agent(job, files, env, db, user); }
 		finally { if (job.calls.length) { await recordUsage(db,user,job); } }
 		const { report, changes } = result;
-		await transition('running', 'completed', report, changes);
+		return await transition('running', 'completed', report, changes);
 	} catch (error) {
-		await transition('running', 'failed', error instanceof RangeError && error.message === 'quota' ?
+		return await transition('running', 'failed', error instanceof RangeError && error.message === 'quota' ?
 			'Daily model limit or monthly allowance reached. Check your plan and team membership.' : 'Job failed. Check the request, model configuration and workspace size before retrying.');
 	}
 }
@@ -483,7 +485,7 @@ async function syncAction(db,user,input) {
 }
 
 const release = '1.0.0-preview.5';
-const ownedTables = ['github_sessions', ...sections.keys()];
+const ownedTables = ['push_devices', 'live_apps', 'github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
 // callback or background job cannot write after the account has changed.
@@ -718,6 +720,16 @@ async function route(request, env, ctx) {
 	}
 	if (url.pathname === '/health' && request.method === 'GET') { return health(rawDB,user); }
 	const epoch=accountState?.epoch ?? '';
+	if (!accountState?.closed && request.method === 'GET') {
+		if (url.pathname === '/live') { return viewer(epoch); }
+		if (url.pathname === '/companion/sw.js') {
+			return new Response(pushWorker,{headers:{...headers,'Content-Type':'application/javascript'}});
+		}
+		if (url.pathname === '/companion/') {
+			return new Response(mobilePage.replace('__ACCOUNT_EPOCH__',epoch),{headers:{...headers,'Content-Type':'text/html; charset=utf-8',
+				'Content-Security-Policy':"default-src 'none'; worker-src 'self'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}});
+		}
+	}
 	if (url.pathname === '/' && request.method === 'GET') {
 		let html=accountState?.closed ? closedPage : page;
 		if (sso) { html=html.replaceAll('/signout-with-chatgpt?return_to=%2F','/cdn-cgi/access/logout'); }
@@ -784,6 +796,8 @@ async function route(request, env, ctx) {
 	}
 	if(action.startsWith('sync')){return syncAction(db,user,input);}
 	requireValue(size(raw)<=70000,'Request too large.',413);
+	if (action==='liveRead') { return liveApp(db,user,input,null,{json,requireValue,digest}); }
+	if (action.startsWith('push')) { return devices(db,user,env,input,{json,requireValue}); }
 	if (action==='billingSources') { return json(await fundingSources(db,user,env)); }
 	if (['billingRead','billingSubscribe','billingCancel','billingResume','billingBudget','billingSeen','billingPortal'].includes(action)) {
 		return billing(db,user,env,input,{json,requireValue,origin:url.origin});
@@ -895,6 +909,7 @@ async function route(request, env, ctx) {
 	}
 	const current = await ownSpace(db, user, String(space));
 	requireValue(current, 'Workspace not found.', 404);
+	if (action.startsWith('live')) { return liveApp(db,user,input,current,{json,requireValue,random,digest}); }
 	if (action === 'github') {
 		requireValue(input.connected===undefined || typeof input.connected==='boolean','Invalid import mode.');
 		return input.connected ? repositoryRead(env,ctx,user,key,input) : importPublicFile(input);
@@ -908,6 +923,13 @@ async function route(request, env, ctx) {
 		return json({ ok: true });
 	}
 	requireValue(rev === current.rev, 'This workspace changed. Copy any unsaved work and reload.', 409);
+	if (action === 'decline') {
+		const declined=await query(db,`UPDATE jobs SET status='rejected' WHERE owner=? AND space=? AND id=? AND rev=?
+			AND status='completed' AND changes!='{}' AND EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND rev=?)`,
+			user,space,String(input.job),rev,user,space,rev).run();
+		requireValue(declined.meta.changes,'This proposal changed. Refresh first.',409);
+		return json({declined:true});
+	}
 	if (action === 'sharePullRequest' || action === 'retryReply') {
 		const row=await query(db,`SELECT t.*,s.repository,j.status FROM job_threads t JOIN jobs j ON t.job=j.id
 			JOIN subscriptions s ON s.id=t.subscription WHERE t.owner=? AND t.space=? AND t.job=?`,user,space,String(input.job)).first();
@@ -957,7 +979,9 @@ async function route(request, env, ctx) {
 			requireValue(job && job.changes !== '{}', 'Review a current proposal first.', 409);
 			next = { ...files, ...JSON.parse(job.changes) };
 		}
-		const saved = await query(db, 'UPDATE spaces SET files=?,rev=rev+1,modified=? WHERE owner=? AND id=? AND rev=?', validate(next), Date.now(), user, space, rev).run();
+		const saved = await query(db, `UPDATE spaces SET files=?,rev=rev+1,modified=? WHERE owner=? AND id=? AND rev=?
+			AND (?='save' OR EXISTS(SELECT 1 FROM jobs WHERE owner=? AND space=? AND id=? AND rev=? AND status='completed'))`,
+			validate(next), Date.now(), user, space, rev,action,user,space,String(input.job),rev).run();
 		requireValue(saved.meta.changes, 'Workspace changed. Reload first.', 409);
 		return json({ rev: rev + 1 });
 	}
@@ -989,7 +1013,7 @@ async function route(request, env, ctx) {
 		requireValue(typeof input.task === 'string' && input.task.trim() && input.task.length <= 2000, 'Use a prompt of up to 2,000 characters.');
 		task = input.task;
 	}
-	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task,input});
+	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task,input,cancellable:input.companion===true});
 }
 
 async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,thread=null,checked=null,tokenId=null,cancellable=false}) {
@@ -1070,7 +1094,9 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 	requireValue(inserted.meta.changes, 'Workspace changed, retry already submitted or job limit reached. Refresh the job list.', 409);
 	// Offline checks are fast. Give clients that requested cancellation a brief queued window.
 	const ready=cancellable?new Promise(resolve=>setTimeout(resolve,2500)):Promise.resolve();
-	ctx.waitUntil(ready.then(()=>execute(db,user,{ id,kind,task,routes,calls:[],plan,funding },files,env)).then(() =>
+	ctx.waitUntil(ready.then(()=>execute(db,user,{ id,kind,task,routes,calls:[],plan,funding },files,env)).then(async changed=>{
+		if (changed) { await notifyDevices(db,user,env).catch(()=>undefined); }
+	}).then(() =>
 		query(db, 'DELETE FROM jobs WHERE owner=? AND space=? AND id NOT IN (SELECT id FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 50)', user,space,user,space).run()).catch(async error=>{
 		// A revoked account can no longer write even a final cancellation receipt.
 		const current=await query(rawDB,'SELECT epoch FROM account_epochs WHERE owner=?',user).first();
@@ -1274,6 +1300,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 <aside id="rail">
  <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
  <button id="fresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8-4 1Z"/></svg> New task</button>
+ <button id="mobileOpen" onclick="window.open('/companion/','_blank','noopener')">Mobile &amp; live apps ↗</button>
  <button id="syncOpen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></svg> Thread sync</button>
  <button id="threads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg> Desktop threads</button>
  <a class="launchAgent" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml" title="Run an autonomous task in the public pascal.codes repository"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg> Cloud agents ↗</a>
@@ -2376,7 +2403,7 @@ function jobs() {
   }
   if (job.report) { card.append(el('pre',job.report)); }
   if (['running','queued'].includes(job.status)) { card.append(button('Cancel',()=>post('cancel',{job:job.id}))); }
-  if (Object.keys(job.changes).length) {
+  if (job.status==='completed' && Object.keys(job.changes).length) {
    if (state.space.rev !== job.rev) { card.append(el('small','Previous revision')); }
    else { card.append(button('Review changes',()=>review(job))); }
   }

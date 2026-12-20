@@ -101,7 +101,9 @@ async function scheduled(controller,env,ctx) {
 
 export default {
 	async scheduled(controller,env,ctx) {
-		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),checkConnections(env),stepTeams(env.DB),pruneAudit(env.DB)]);
+		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),checkConnections(env),stepTeams(env.DB),pruneAudit(env.DB),
+			env.DB.prepare('DELETE FROM live_apps WHERE expires<=?').bind(Date.now()).run(),
+			env.DB.prepare('DELETE FROM push_devices WHERE expires<=?').bind(Date.now()).run()]);
 	},
 	async fetch(request,env,ctx) {
 		if (new URL(request.url).pathname.startsWith("/scim/")) {

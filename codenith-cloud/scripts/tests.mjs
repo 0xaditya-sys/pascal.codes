@@ -2255,3 +2255,120 @@ test('Stable two-team GitHub issue to reviewed PR link recovers a failed reply o
 		assert.equal((await as({action:'reconcileUsage'})).periods[0].status,'matched');
 	}
 });
+
+test('Preview 5 live snapshots require owner consent, constrain scope and revoke access across accounts', async ctx=>{
+	const {call,env}=fixture(ctx);
+	const files={'index.html':'<h1>Initial</h1>','private.js':'do-not-share'};
+	const {id:space}=await call({action:'create',name:'Live',files});
+	const options={action:'liveCreate',space,scope:'private',path:'index.html',rev:1,minutes:15,confirm:true};
+	for(const patch of [{minutes:0},{minutes:1441},{path:'private.js'},{scope:'public'},{confirm:false}]){
+		assert.equal((await call({...options,...patch})).status,400);
+	}
+	assert.equal((await call(options,'guest')).status,404);
+	const personal=await call(options);
+	assert.equal(personal.status,201);
+	const read=(app,who='me',version)=>call({action:'liveRead',token:app.url.split('#')[1],version},who);
+	assert.equal((await read(personal)).html,files['index.html']);
+	assert.equal((await read(personal,'guest')).status,404);
+	const shared=await call({...options,scope:'link'});
+	assert.equal((await read(shared,'')).status,401);
+	assert.equal((await read(shared,'guest')).html,files['index.html']);
+	assert.doesNotMatch(JSON.stringify(await read(shared,'guest')),/do-not-share|private.js/);
+	assert.equal((await read(shared,'guest',1)).html,undefined);
+	const list=await call({action:'liveList',space});
+	assert.equal(list.apps.length,2);
+	assert.ok(!JSON.stringify(list).includes(shared.url.split('#')[1]));
+	const update={...options,action:'liveUpdate',id:shared.id,version:1,rev:2};
+	await call({action:'save',space,rev:1,files:{'index.html':'<h1>Updated</h1>'}});
+	assert.equal((await read(shared)).html,files['index.html']);
+	assert.equal((await call(update,'guest')).status,404);
+	assert.equal((await call(update)).status,200);
+	assert.equal((await read(shared,'guest',1)).html,'<h1>Updated</h1>');
+	assert.equal((await call(update)).status,409);
+	const revoke={action:'liveRevoke',space,id:shared.id};
+	assert.equal((await call(revoke,'guest')).status,404);
+	assert.equal((await call(revoke)).status,200);
+	assert.equal((await read(shared,'guest')).status,404);
+	await env.DB.prepare('UPDATE live_apps SET expires=0').bind().run();
+	assert.equal((await read(personal)).status,404);
+	const other=await call({...options,rev:2});
+	await call({action:'delete',space,rev:2});
+	assert.equal((await read(other)).status,404);
+});
+
+test('Preview 5 mobile review cannot apply a declined or stale proposal and queued work can be cancelled', async ctx=>{
+	const {call,create,pending}=fixture(ctx);
+	const space=await create();
+	const run={action:'run',kind:'tidy',space,rev:1};
+	const queued=await call({...run,companion:true});
+	assert.equal((await call({action:'cancel',job:queued.id,space,rev:1})).status,200);
+	const {id:job}=await call(run);
+	await Promise.all(pending);
+	const decline={action:'decline',space,job,rev:1};
+	assert.equal((await call(decline,'someone else')).status,404);
+	assert.equal((await call(decline)).status,200);
+	assert.equal((await call({...decline,action:'apply'})).status,409);
+	assert.equal((await call()).jobs.find(j=>j.id===queued.id).status,'cancelled');
+	const next=await call(run);
+	await Promise.all(pending);
+	await call({action:'save',space,rev:1,files:{'app.js':'manual'}});
+	assert.equal((await call({...decline,job:next.id})).status,409);
+	assert.equal((await call({...decline,job:next.id,action:'apply'})).status,409);
+	assert.equal((await call()).space.files['app.js'],'manual');
+});
+
+test('Preview 5 Web Push signs a generic empty notification, restricts destinations and removes gone devices', async ctx=>{
+	const {env,create,call,pending}=fixture(ctx);
+	const space=await create();
+	const endpoint='https://fcm.googleapis.com/fcm/send/browser-token';
+	const device={action:'pushAdd',endpoint};
+	assert.equal((await call(device)).status,409);
+	const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+	env.VAPID_PUBLIC_KEY=Buffer.from(await crypto.subtle.exportKey('raw',pair.publicKey)).toString('base64url');
+	env.VAPID_PRIVATE_JWK=JSON.stringify(await crypto.subtle.exportKey('jwk',pair.privateKey));
+	env.VAPID_SUBJECT='mailto:admin@example.test';
+	assert.deepEqual(await call({action:'pushConfig'}),{status:200,key:env.VAPID_PUBLIC_KEY});
+	for(const endpoint of ['http://127.0.0.1/test','https://example.test/push','https://fcm.googleapis.com/not-push']){
+		assert.equal((await call({action:'pushAdd',endpoint})).status,400);
+	}
+	assert.equal((await call(device)).status,200);
+	assert.equal((await call(device,'other')).status,409);
+	const calls=[];
+	ctx.mock.method(globalThis,'fetch',async(url,opts)=>{calls.push({url,opts});return new Response(null,{status:410});});
+	await call({action:'run',space,rev:1,kind:'audit'});
+	await Promise.all(pending);
+	assert.equal(calls.length,1);
+	const {url,opts}=calls[0];
+	assert.equal(url,endpoint);
+	assert.equal(opts.redirect,'error');
+	assert.equal(opts.body.byteLength,0);
+	const [header,payload,sig]=opts.headers.Authorization.split(',')[0].slice('vapid t='.length).split('.');
+	assert.equal(JSON.parse(Buffer.from(payload,'base64url')).aud,'https://fcm.googleapis.com');
+	assert.ok(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},pair.publicKey,Buffer.from(sig,'base64url'),Buffer.from(header+'.'+payload)));
+	assert.equal(await env.DB.prepare('SELECT * FROM push_devices').bind().first(),null);
+	assert.equal((await call()).jobs[0].status,'completed');
+});
+
+test('Preview 5 companion routes require sign-in, isolate scripts and clean up account data', async ctx=>{
+	const {call,env}=fixture(ctx);
+	const {Script}=await import('node:vm');
+	for(const path of ['/live','/companion/','/companion/sw.js']){
+		const url='https://example.test'+path;
+		assert.equal((await worker.fetch(new Request(url),env,{})).status,401);
+		const response=await worker.fetch(new Request(url,{headers:{'oai-authenticated-user-id':'me'}}),env,{});
+		const body=await response.text();
+		assert.equal(response.status,200);
+		new Script(path.endsWith('js')?body:body.split('<script>')[1].split('</script>')[0]);
+		if(path==='/live'){
+			assert.match(body,/sandbox="allow-scripts"/);
+			assert.doesNotMatch(body,/allow-same-origin/);
+			assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+		}
+	}
+	const {id:space}=await call({action:'create',name:'App',files:{'a.html':'hello'}});
+	const {url}=await call({action:'liveCreate',path:'a.html',space,rev:1,scope:'link',minutes:15,confirm:true});
+	await env.DB.prepare("INSERT INTO push_devices VALUES('sample','me',123)").bind().run();
+	assert.equal((await call({action:'deleteAccount',confirmation:'DELETE'})).status,200);
+	assert.equal((await call({action:'liveRead',token:url.split('#')[1]},'guest')).status,404);
+	assert.equal(await env.DB.prepare('SELECT * FROM push_devices').bind().first(),null);
+});

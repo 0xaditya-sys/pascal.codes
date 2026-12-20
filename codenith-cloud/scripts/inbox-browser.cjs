@@ -213,6 +213,74 @@ async function teamSmoke(browser) {
 	}
 }
 
+async function companionSmoke(browser) {
+	const page=await browser.newPage({viewport:{width:375,height:790}});
+	const errors=[];
+	page.on('pageerror',e=>errors.push(e.message));
+	page.setDefaultTimeout(10000);
+	const root='http://127.0.0.1:5164';
+	const post=async value=>{
+		const response=await page.request.post(root+'/api',{data:value});
+		assert.ok(response.ok(),await response.text());
+		return response.json();
+	};
+	const file='<button id="counter" onclick="this.textContent=Number(this.textContent)+1">0</button>';
+	const files={'index.html':file,'main.js':'demo   \n'};
+	const space=(await post({action:'create',name:'Companion',files})).id;
+	await page.goto(root+'/companion/');
+	await page.selectOption('#space',space);
+	await page.locator('#note').filter({hasText:'Revision 1'}).waitFor();
+	await page.click('#newTask summary');
+	await page.selectOption('#kind','tidy');
+	await page.click('#run');
+	await page.getByRole('button',{name:'Cancel job'}).first().waitFor();
+	await page.getByRole('button',{name:'Review changes'}).first().click();
+	await page.locator('#diff').filter({hasText:'main.js'}).waitFor();
+	await page.click('#reject');
+	await page.locator('#jobs .tag').filter({hasText:'rejected'}).first().waitFor();
+	await page.click('#newTask summary');
+	await page.click('#run');
+	await page.getByRole('button',{name:'Review changes'}).first().click();
+	await page.click('#apply');
+	await page.locator('#note').filter({hasText:'Applied to the Cloud workspace'}).waitFor();
+	await page.click('[data-tab=apps]');
+	await page.locator('#path option[value="index.html"]').waitFor({state:'attached'});
+	assert.equal(await page.locator('#scope').inputValue(),'private');
+	page.once('dialog',d=>d.accept());
+	await page.click('#publish');
+	await page.locator('#open').waitFor();
+	const link=await page.inputValue('#url');
+	assert.ok(link.startsWith(root+'/live#'));
+	const viewer=await page.context().newPage();
+	viewer.setDefaultTimeout(8000);
+	viewer.on('pageerror',e=>errors.push(e.message));
+	await viewer.goto(link);
+	const frame=viewer.frameLocator('iframe');
+	await frame.locator('#counter').click();
+	assert.equal(await frame.locator('#counter').innerText(),'1');
+	assert.equal(await frame.locator('#counter').evaluate(()=>{try{return !!parent.document;}catch{return false;}}),false);
+	await post({action:'save',space,rev:2,files:{'index.html':'<h1>New snapshot</h1>'}});
+	await page.click('[data-tab=tasks]');
+	await page.click('#refresh');
+	await page.waitForFunction(()=>data.space.rev===3);
+	await page.click('[data-tab=apps]');
+	page.once('dialog',d=>d.accept());
+	await page.getByRole('button',{name:'Publish update'}).click();
+	await page.locator('#note').filter({hasText:'Preview updated'}).waitFor();
+	await viewer.click('button');
+	await frame.locator('h1').filter({hasText:'New snapshot'}).waitFor();
+	await page.getByRole('button',{name:'Revoke'}).click();
+	await page.locator('#note').filter({hasText:'Preview revoked'}).waitFor();
+	await viewer.click('button');
+	await viewer.locator('iframe').waitFor({state:'hidden'});
+	await page.click('[data-tab=alerts]');
+	await page.locator('#activity article').first().waitFor();
+	assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+	assert.deepEqual(errors,[]);
+	console.log('PASS mobile cloud jobs, review, rejection, approval and interactive live app update, isolation and revocation');
+	await viewer.close();await page.close();
+}
+
 async function smoke() {
 	const browser = await chromium.launch(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'});
 	try {
@@ -315,6 +383,7 @@ async function smoke() {
 		assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
 		assert.deepEqual(errors,[]);
 		await teamSmoke(browser);
+		await companionSmoke(browser);
 		console.log('PASS five provider connection forms, issue delegation, subscriptions, one-time secret, removal, manual trigger, inbox, pause across reload, resume and mobile width');
 	} finally {
 		await browser.close();

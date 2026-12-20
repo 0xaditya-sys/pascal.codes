@@ -4,6 +4,24 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## 1.0.0 Preview 5 · Companion and live apps
+
+Apply migrations through **0032** before updating either Worker. The companion uses the same trusted identity gateway, database and workspace ownership checks as the main dashboard. Sign in and open **Mobile & live apps** or visit `/companion/` on your device. Keep both Workers on the same release. The automation schedule purges expired previews and subscriptions. Access checks also enforce expiration on every read.
+
+**Agents** lists the latest 20 jobs in the selected workspace. Scan, tidy or choose an enabled model. Model jobs send saved Cloud files and the reviewed prompt to the selected provider using your personal allowance. Dictation needs local browser support and an installed language pack. Cancelling a running job discards the result. Provider charges may already apply. Inspect saved and proposed text before applying to the same Cloud revision or rejecting. For paired desktop proposals, use **Thread sync** in the full dashboard. The desktop still requires local approval.
+
+**Live apps** publishes one self-contained saved HTML file per link, including its inline styles and scripts. Use the dashboard file editor to save the file first. Review the source, access level and lifetime. The default is owner-only for 15 minutes. Link mode allows signed-in people with the URL who can access this deployment. Sign in before opening a link. The token is returned once in the URL fragment and only its digest is stored in the database. The published copy stays fixed until you choose **Publish update**. Revoke and recreate to change access. Each account can hold ten active links for up to one day.
+
+The viewer runs app code in a sandboxed iframe with an opaque origin. Use trusted content only. External dependencies, API calls and forms are unsupported. The viewer checks for changes every ten seconds while connected. Expiry and revocation prevent future reads. They cannot erase copies already retrieved by viewers. Never include credentials, private source or customer data.
+
+**Alerts** shows recent job activity without extra configuration. For optional browser push, serve over HTTPS and configure these Worker bindings on the dashboard and automation deployments using the same VAPID key pair.
+
+- `VAPID_PUBLIC_KEY` holds the uncompressed P-256 public point in unpadded base64url form.
+- `VAPID_PRIVATE_JWK` holds the matching private signing key as a JSON string. Set this as a secret.
+- `VAPID_SUBJECT` holds a monitored mailto address or HTTPS contact URL.
+
+Choose **Enable or renew** to register a browser for 30 days. Up to five subscriptions per account are supported. The service worker is scoped to `/companion/`. Supported push destinations use the FCM, Mozilla or Apple push services. Signed empty notifications carry no project content. Push delivery is best effort. Select **Turn off** before leaving a shared device. Revoked or expired subscriptions do not receive further sends. Deleting the account removes its links and subscriptions. The local demonstration uses simulated delivery and never needs real provider credentials.
+
 ## Operations and support
 
 Before enabling 0.9.0, back up the database, apply migrations through 0031 and upgrade the dashboard and automation workers together. Test recovery in an isolated deployment. Both workers must share the same database. Enable the automation timer for outbound checks and reply recovery.
@@ -350,7 +368,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0031 before enabling writes on this release. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0032 before enabling writes on this release. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account
