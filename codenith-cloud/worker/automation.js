@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // Public Worker entry point. Never forward an HTTP request to the private dashboard.
 import { receiveCommand, flushReplies } from './integrations.js';
-import { deliver, stepTeams } from './index.js';
+import { deliver, stepTeams, jobAPI } from './index.js';
 
 const minute=60000;
 const reply=status=>new Response(null,{status});
@@ -102,6 +102,10 @@ export default {
 		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),stepTeams(env.DB)]);
 	},
 	async fetch(request,env,ctx) {
+		if (new URL(request.url).pathname.startsWith('/v1/')) {
+			try { return await jobAPI(request,env,ctx); }
+			catch (error) { return error instanceof Response ? error : reply(503); }
+		}
 		try { return await receive(request,env,ctx); }
 		catch (error) { return reply(error instanceof Response ? error.status : 503); }
 	}

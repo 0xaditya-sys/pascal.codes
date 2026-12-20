@@ -1337,3 +1337,63 @@ test('MCP needs team, deployment, task and skill authorization and fails closed 
 	assert.equal((await act('teamTool',{...args,version:current.version},'Alex')).status,403);
 	assert.equal((await send('teamConfig',{project})).policy.skills[0].tools.length,0);
 });
+
+test('headless API, SDK and CLI enforce one scope, deduplicate concurrent retries and revoke status access',async ctx=>{
+	const {call,create,env,pending}=fixture(ctx);
+	const {createJobsClient}=await import('./jobs-client.mjs');
+	const {cli}=await import('./jobs-cli.mjs');
+	const space=await create();
+	const issue={action:'apiIssue',space,rev:1,confirm:true,kind:'audit'};
+	assert.equal((await call({...issue,kind:'gemini'})).status,400);
+	assert.equal((await call(issue,'unrelated')).status,404);
+	const grant=await call(issue);
+	assert.equal(grant.status,201);
+	assert.equal(grant.token.length,46);
+	const origin='https://jobs.example.test';
+	const transport=(url,init)=>automation.fetch(new Request(url,init),env,{waitUntil:p=>pending.push(p)});
+	const client=createJobsClient(origin,grant.token,transport);
+	const vars={CODENITH_API_ORIGIN:origin,CODENITH_API_TOKEN:grant.token};
+	assert.throws(()=>createJobsClient('http://jobs.example.test',grant.token));
+	await assert.rejects(client.start('tidy','wrong'),{status:403});
+	const [one,two]=await Promise.all([client.start('audit','ci.1'),cli(['start','audit','ci.1'],vars,transport)]);
+	assert.ok(one.id);
+	assert.equal(one.id,two.id);
+	assert.equal([one,two].filter(x=>x.replay).length,1);
+	await Promise.all(pending);
+	const info=await cli(['status',one.id],vars,transport);
+	assert.equal(info.status,'completed');
+	assert.deepEqual(Object.keys(info).sort(),['created','id','kind','rev','status']);
+	assert.equal((await call()).jobs.length,1);
+	const other=await call(issue);
+	await assert.rejects(createJobsClient(origin,other.token,transport).status(one.id),{status:404});
+	const grants=await call({action:'apiList',space});
+	assert.equal(grants.tokens.length,2);
+	assert.ok(!JSON.stringify(grants).includes(grant.token));
+	const exported=await call({action:'accountExport',section:'api_tokens'});
+	assert.ok(!JSON.stringify(exported).includes(grant.token));
+	assert.equal(exported.rows[0].digest,undefined);
+	assert.equal((await call({action:'apiRevoke',id:grant.id,space})).status,200);
+	await assert.rejects(client.status(one.id),{status:401});
+	await assert.rejects(client.start('audit','ci.1'),{status:401});
+});
+
+test('API tokens respect expiry, workspace pauses, saved revisions and per-token request limits',async ctx=>{
+	const {call,create,env,pending}=fixture(ctx);
+	const space=await create();
+	const {id,token}=await call({action:'apiIssue',kind:'tidy',space,rev:1,confirm:true});
+	const run=async key=>automation.fetch(new Request('https://jobs.example.test/v1/jobs/tidy',{
+		method:'POST',headers:{Authorization:'Bearer '+token,'Idempotency-Key':key,'oai-authenticated-user-id':'forged'}
+	}),env,{waitUntil:p=>pending.push(p)});
+	assert.equal((await run('')).status,400);
+	await env.DB.prepare('UPDATE spaces SET paused=1 WHERE id=?').bind(space).run();
+	assert.equal((await run('key')).status,409);
+	await env.DB.prepare('UPDATE spaces SET paused=0 WHERE id=?').bind(space).run();
+	assert.equal((await run('key')).status,202);
+	await Promise.all(pending);
+	await call({action:'save',rev:1,space,files:{'app.js':'edited'}});
+	assert.equal((await run('key')).status,409);
+	await env.DB.prepare('UPDATE api_tokens SET window=?,used=60 WHERE id=?').bind(Math.floor(Date.now()/60000),id).run();
+	assert.equal((await run('second')).status,429);
+	await env.DB.prepare('UPDATE api_tokens SET expires=0 WHERE id=?').bind(id).run();
+	assert.equal((await run('third')).status,401);
+});

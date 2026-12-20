@@ -4,6 +4,22 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Headless jobs in Preview 6
+
+This development build starts the jobs API. Apply migrations through 0025 and upgrade both workers. Open a saved workspace and choose **Background agent → Headless API tokens**. Choose audit or cleanup and confirm. Copy the token once and store it in a CI secret named `CODENITH_API_TOKEN`. Assign the HTTPS origin of your automation worker to `CODENITH_API_ORIGIN`. Run the following commands with Node 24 in this folder.
+
+```sh
+node scripts/jobs-cli.mjs start audit build-104
+node scripts/jobs-cli.mjs status JOB_UUID
+```
+
+For JavaScript, import `createJobsClient` from `./scripts/jobs-client.mjs`, call it with the origin and token, then await `client.start('audit', 'build-104')` and `client.status(id)`. Use a unique key for each intended run. Retry with the original key after network failure.
+
+- Send an empty POST to `/v1/jobs/audit` or `/v1/jobs/tidy` with an Authorization bearer token and an Idempotency-Key of 1–96 letters, digits, periods, underscores, colons or hyphens. The response contains a job ID. Repeated submissions by that token return the same ID. A changed saved revision produces HTTP 409 instead of scheduling a different run with the same key.
+- Send GET to `/v1/jobs/JOB_UUID` with the same bearer token. It returns the job ID, status, operation, revision and creation time while the job remains in history. The dashboard retains reports and cleanup proposals for review.
+- Each token lasts 24 hours, permits one operation in one workspace and can read only its own job statuses. Each workspace has up to eight active tokens. The API allows 60 requests per token per UTC minute, plus existing job quotas. HTTP 429 means the token request limit was reached. Pausing triggers prevents new API jobs. Revoking a token stops further requests. Already submitted jobs remain in the dashboard.
+- Streaming, API cancellation and artifact downloads are planned for subsequent work.
+
 ## Shared settings in Preview 5
 
 Apply migrations through 0024 and update both workers. In the private dashboard open **Teams → Team settings**, or **Project settings** beside a shared copy. Select a type and **Add entry**. Expand an entry to edit or remove it. Members can read settings. Only the team owner can change them or restore a version. Refresh after changing teams. Settings apply to shared Cloud tasks. Personal projects, installed desktop plugins and model accounts stay separate.
@@ -73,7 +89,7 @@ Apply migration 0021 before starting this worker. Under Background agent, run an
 Apply migrations through 0021 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
 
 1. From codenith-cloud, copy wrangler.automation.example.toml to wrangler.automation.toml. Fill in your database name and ID. Keep deployment settings private. Use a database with foreign keys enabled.
-2. Deploy with `npx wrangler deploy --config wrangler.automation.toml`. Confirm the entry is **worker/automation.js** and the one-minute cron is enabled. This public entry point only accepts signed POSTs under /hooks/. Use the database binding and configure provider credentials only for the optional integrations below. Protect access to D1 and its backups because they contain webhook signing secrets.
+2. Deploy with `npx wrangler deploy --config wrangler.automation.toml`. Confirm the entry is **worker/automation.js** and the one-minute cron is enabled. This public entry point accepts signed POSTs under /hooks/ and scoped bearer requests under /v1/jobs/. Use the database binding and configure provider credentials only for the optional integrations below. Protect access to D1 and its backups because they contain webhook signing secrets.
 3. In **Background agent → Event subscriptions and schedules**, choose one of the options below. Pick **Find unfinished work** or **Trim trailing whitespace**. Up to eight rules per workspace can act on the latest saved revision. No automatic model requests, shell commands, file writes or PRs. Cleanup produces a proposal. Review before applying.
 4. Check **Recent jobs** for results. **Pause triggers** blocks new jobs across the workspace. Resume skips paused schedule times. **Remove** revokes the endpoint. Remove and recreate a subscription to rotate the secret. Also remove the corresponding webhook at its source.
 

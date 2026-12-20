@@ -8,6 +8,10 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 0.9.0 Preview 6 in development
+
+[Start headless checks and read job status](codenith-cloud/README.md#headless-jobs-in-preview-6) with the first scoped API tokens, JavaScript client and CLI. Apply migrations through 0025 before updating either worker.
+
 ## 0.9.0 Preview 5
 
 [Shared settings in Codenith Cloud](codenith-cloud/README.md#shared-settings-in-preview-5) let owners manage rules, skills, hooks, plugins, MCP servers and searchable knowledge. Projects inherit team settings. Review effective permissions and restore earlier versions. [Project memory](codenith-cloud/README.md#project-memory-in-preview-5) has separate history and deletion controls. Upgrade the private dashboard and automation worker together after applying migrations through 0024.

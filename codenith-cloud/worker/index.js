@@ -1,3 +1,4 @@
+import { tokens, headless } from './headless.js';
 import { advanceTeam, collaborate } from './team-projects.js';
 import { boardScript } from './team-board.js';
 export const stepTeams=db=>advanceTeam(db,agent);
@@ -145,6 +146,7 @@ const sections = new Map([
 	['team_comments',['id,team,task,author,body,created',60]],
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
+	['api_tokens',['id,space,kind,created,expires',64]],
 	['subscriptions', ['id,space,source,kind,repository,clock,zone,created,delegate_id', 80]],
 	['job_threads',['job,space,subscription,destination,stage,approved_pr,attempts,next_try',80]],
 	['deliveries', ['space,source,event,job,rev,kind,created,issue_url', 100]],
@@ -490,7 +492,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.9.0-preview.5';
+const release = '0.9.0-preview.6';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
@@ -674,6 +676,19 @@ export async function deliver(env,ctx,subscription,key,issueUrl=null,thread=null
 	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event:id+'/'+key,trigger:true,subscription:id,issueUrl,thread,checked:source==='schedule'?subscription.checked:null});
 }
 
+export function jobAPI(request,env,ctx) {
+	return headless(request,env,ctx,{json,requireValue,digest,submit:async(env,ctx,token,key)=>{
+		const {owner:user,space,kind,id}=token;
+		const rawDB=env.DB;
+		const state=await query(rawDB,'SELECT epoch,closed FROM account_epochs WHERE owner=?',user).first();
+		requireValue(!state?.closed,'Unavailable.',410);
+		const epoch=state?.epoch??'',db=scopedDatabase(rawDB,user,epoch);
+		const current=await ownSpace(db,user,space);
+		requireValue(current,'Unavailable.',410);
+		return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source:'api',event:id+'/'+key,trigger:true,tokenId:id});
+	}});
+}
+
 async function route(request, env, ctx) {
 	const url = new URL(request.url);
 	const user = request.headers.get('oai-authenticated-user-id');
@@ -843,6 +858,9 @@ async function route(request, env, ctx) {
 		requireValue(input.connected===undefined || typeof input.connected==='boolean','Invalid import mode.');
 		return input.connected ? repositoryRead(env,ctx,user,key,input) : importPublicFile(input);
 	}
+	if (['apiIssue','apiList','apiRevoke'].includes(action)) {
+		return tokens(db,user,current,input,{json,requireValue,digest,random});
+	}
 	if (action === 'cancel') {
 		const stopped = await query(db, "UPDATE jobs SET status='cancelled',report='Cancelled. Results discarded.' WHERE owner=? AND space=? AND id=? AND status IN ('running','queued')", user, space, String(input.job)).run();
 		requireValue(stopped.meta.changes, 'This job has already finished.', 409);
@@ -933,7 +951,7 @@ async function route(request, env, ctx) {
 	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task,input});
 }
 
-async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,thread=null,checked=null}) {
+async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,thread=null,checked=null,tokenId=null}) {
 	const {id:space,rev}=current;
 	const files=JSON.parse(current.files);
 	const receipt = async () => {
@@ -974,8 +992,9 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 			query(rawDB, enqueue + `
 				AND EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND paused=0)
 				AND (? IS NULL OR EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND owner=? AND space=? AND source=? AND kind=? AND (? IS NULL OR checked=?)))
+				AND (? IS NULL OR EXISTS(SELECT 1 FROM api_tokens WHERE id=? AND owner=? AND space=? AND kind=? AND expires>?))
 				AND NOT EXISTS(SELECT 1 FROM deliveries WHERE owner=? AND space=? AND source=? AND event=?)`,
-				...args,user,space,subscription??null,subscription??null,user,space,source,kind,checked,checked,user,space,source,event),
+				...args,user,space,subscription??null,subscription??null,user,space,source,kind,checked,checked,tokenId,tokenId,user,space,kind,created,user,space,source,event),
 			query(rawDB, `INSERT INTO deliveries(owner,space,source,event,job,rev,kind,created,issue_url)
 				SELECT owner,space,?,?,id,rev,kind,created,? FROM jobs WHERE id=? AND owner=?`,source,event,issueUrl,id,user),
 			...(thread ? [query(rawDB,`INSERT INTO job_threads(job,owner,space,subscription,destination,scope)
@@ -1101,7 +1120,9 @@ summary{cursor:pointer}
 #automations input,#automations select,#hookDialog input{display:block;width:100%;margin:4px 0 10px}
 #automations p,#rules .entry{margin:10px 0;overflow-wrap:anywhere}
 #automations label,#automations p{font-size:.86rem}
-#hookDialog{max-width:min(30rem,92vw)}
+#apiPanel .row{flex-wrap:wrap;gap:8px;margin:12px 0}
+#apiValue{width:100%}
+#apiPanel,#hookDialog{max-width:min(30rem,92vw)}
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 @media(max-width:990px){body{grid-template-columns:190px minmax(0,1fr)}#workspace{display:block;overflow:auto}#code{flex:none;height:44dvh}.jobs{border-top:1px solid var(--line);border-left:0}}
 @media(max-width:690px){body{display:block}main{height:100dvh}aside{display:none;position:fixed;inset:0 auto 0 0;z-index:3;width:250px;box-shadow:20px 0 70px #0009}aside.show{display:flex}#menu{display:flex}.bar{padding:8px}#editor{padding:12px}.row{gap:6px}button,select{padding:8px}#title{font-size:.95rem}}
@@ -1261,6 +1282,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <select id="kind"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option><option value="replace">Replace text across files</option></select>
    <div id="params"></div><p id="hint"></p><button id="run" class="primary">Run on saved files</button>
    <div class="row"><button id="pauseTriggers" class="ghost">Pause triggers</button><small id="triggerStatus"></small></div>
+   <button id="apiManage" class="ghost">Headless API tokens</button>
    <details id="automations">
     <summary>Event subscriptions and schedules</summary>
     <p>Run on the latest saved files. Cleanup creates a proposal for review. Requires the automation worker.</p>
@@ -1364,6 +1386,14 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <div role="status" id="repoMessage"></div><label for="ref">Branch, tag or commit</label><input list="branches" id="ref" placeholder="Default branch" maxlength="140">
  <div class="row"><button class="primary">Load draft</button><button id="skip" type="button">Cancel</button></div>
 </form></dialog>
+<dialog id="apiPanel" aria-label="Headless API tokens">
+ <div class="row"><strong id="apiTitle"></strong><button id="apiClose">Done</button></div>
+ <p>Tokens last 24 hours. Each can run one saved-file operation and check only its own job statuses.</p>
+ <select aria-label="API scope" id="apiKind"><option value="audit">Audit</option><option value="tidy">Propose cleanup</option></select>
+ <button id="apiIssue">Create token</button>
+ <label id="apiSecret" hidden>Copy once and store privately<input readonly id="apiValue"></label>
+ <p id="apiNote" role="status"></p><div id="apiList"></div>
+</dialog>
 <dialog id="hookDialog">
  <h2>Connect the sender</h2>
  <p>Append this path to your automation worker URL. Send JSON with a SHA-256 signature. Save the secret now. It will only appear once.</p>
@@ -2023,6 +2053,47 @@ function renderRules(){
   $('rules').append(entry);
  }
 }
+let apiSession=0;
+$('apiManage').onclick=()=>{
+ const {id:space,name,rev}=state.space;
+ const session=++apiSession;
+ const live=()=>session===apiSession&&$('apiPanel').open;
+ $('apiTitle').textContent='API tokens · '+name;
+ $('apiPanel').showModal();
+ let pending=false;
+ async function refreshTokens(action,fields={}){
+  if(pending||!live()){return;}
+  pending=true;
+  $('apiIssue').disabled=true;
+  $('apiNote').textContent='';
+  $('apiSecret').hidden=true;
+  $('apiValue').value='';
+  try{
+   if(action){
+    const result=await request({action,space,rev,...fields});
+    if(!live()){return;}
+    if(result.token){$('apiValue').value=result.token;$('apiSecret').hidden=false;}
+   }
+   const {tokens}=await request({action:'apiList',space});
+   if(!live()){return;}
+   $('apiList').replaceChildren(...tokens.map(t=>workRow(el('span',t.kind+' · '+t.id.slice(0,8)+' · expires '+new Date(t.expires).toLocaleString()),
+    button('Revoke',()=>{if(confirm('Revoke this token?')){refreshTokens('apiRevoke',{id:t.id});}}))));
+  }catch(error){if(live()){$('apiNote').textContent=error.message;}}
+  finally{pending=false;if(live()){$('apiIssue').disabled=false;}}
+ }
+ $('apiIssue').onclick=()=>{
+  const kind=$('apiKind').value;
+  if(confirm('Allow '+kind+' on saved files in '+name+' for 24 hours?')){refreshTokens('apiIssue',{kind,confirm:true});}
+ };
+ refreshTokens();
+};
+$('apiClose').onclick=()=>$('apiPanel').close();
+$('apiPanel').onclose=()=>{
+ ++apiSession;
+ $('apiValue').value='';
+ $('apiSecret').hidden=true;
+ $('apiList').replaceChildren();
+};
 $('hookDone').onclick=()=>$('hookDialog').close();
 $('hookDialog').onclose=()=>{$('hookKey').value='';$('hookPath').value='';};
 $('subscribe').onclick=()=>guard(async()=>{
