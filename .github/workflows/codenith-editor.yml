@@ -15,7 +15,8 @@ on:
       - 'src/vs/platform/codenith/electron-main/semanticIndex.ts'
       - 'src/vs/platform/codenith/electron-main/workspaceFiles.ts'
       - 'src/vs/platform/codenith/electron-main/context.ts'
-      - 'src/vs/workbench/contrib/codenith/electron-browser/media/agent.js'
+      - 'src/vs/workbench/contrib/codenith/electron-browser/media/agent.*'
+      - 'test/codenith/agent-sidebar.cjs'
 permissions:
   contents: read
 jobs:
@@ -38,3 +39,5 @@ jobs:
           npm run gulp compile-client
       - name: Test Tab suggestions, cancellation and diff review
         run: node --test test/codenith/{tabPrediction,editorActions,channel,review,conflicts,context}.test.cjs
+      - name: Test project sidebar queues and composer in Chrome
+        run: CHROME_PATH="$(command -v google-chrome)" node --test test/codenith/agent-sidebar.cjs

@@ -65,6 +65,11 @@
 		</nav>
 		<input id="filter" placeholder="[[Filter threads…]]" aria-label="[[Filter threads]]" hidden>
 		<div id="heading"><span id="section">[[Threads]]</span><button data-action="openFolder" title="[[Open Folder]]" aria-label="[[Open Folder]]"><svg><use href="#plus"/></svg></button></div>
+		<div id="queues" role="group" aria-label="[[Filter threads]]">
+			<button data-queue="all" aria-pressed="true" aria-controls="threads">[[All]]</button>
+			<button data-queue="review" aria-pressed="false" aria-controls="threads" title="[[Ready for review]]">[[Review]] <span id="reviewCount">0</span></button>
+			<button data-queue="running" aria-pressed="false" aria-controls="threads">[[Running]] <span id="runningCount">0</span></button>
+		</div>
 		<div id="threads"></div>
 		<button id="open" data-action="openFolder"><svg><use href="#folder"/></svg>[[Open Folder]]</button>
 		<div class="spacer"></div>

@@ -8,6 +8,10 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 3 in development
+
+In Agent, choose **Review** in the project sidebar to see threads with pending edits that have finished running. **Running** shows active tasks. Search narrows either list by project name, title or last answer. Open a thread to review it. Change filters without changing the active thread, interrupting a worker or discarding the prompt. The counters update as tasks finish and reviews close.
+
 ## 1.0.0 Preview 2
 
 [Download Preview 2](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.2) for Windows x64. Open a trusted local project in Agent mode.

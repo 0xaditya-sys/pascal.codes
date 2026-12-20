@@ -86,31 +86,53 @@
 		$('threads').append(item);
 	}
 
+	let queue = 'all';
+	const queues = $('queues').querySelectorAll('button');
+	for (const button of queues) {
+		button.onclick = () => {
+			queue = button.dataset.queue;
+			renderThreads();
+		};
+	}
+
 	function renderThreads() {
 		if (!state) { return; }
 		const query = $('filter').value.toLowerCase().trim();
-		const match = thread => !query || [thread.title, thread.last].join(' ').toLowerCase().includes(query);
-		const threads = state.folders.flatMap(folder => folder.threads).filter(match);
-		const pending = threads.filter(thread => thread.pending).length;
-		$('section').textContent = split && pending ? label('review') + ' ' + pending : label('threads');
+		const ready = thread => thread.pending && !thread.busy;
+		const groups = state.folders.map((folder, index) => ({
+			name: folder.name, index,
+			threads: folder.threads.filter(thread => !query || [folder.name, thread.title, thread.last].join(' ').toLowerCase().includes(query))
+		}));
+		const matches = groups.flatMap(group => group.threads);
+		const pending = matches.filter(ready).length;
+		$('reviewCount').textContent = String(pending);
+		$('runningCount').textContent = String(matches.filter(thread => thread.busy).length);
+		for (const button of queues) { button.setAttribute('aria-pressed', String(button.dataset.queue === queue)); }
+		$('section').textContent = queue === 'review' ? label('review') : label('threads');
 		$('threads').replaceChildren();
-		$('open').hidden = !!query;
-		if (split) {
-			threads.sort((a, b) => Number(b.pending) - Number(a.pending) || b.when - a.when).forEach(showThread);
+		const filtered = !!query || queue !== 'all';
+		$('open').hidden = filtered;
+		const include = thread => queue === 'review' ? ready(thread) : queue === 'running' ? thread.busy : true;
+		if (split && queue === 'all') {
+			matches.sort((a, b) => Number(ready(b)) - Number(ready(a)) || b.when - a.when).forEach(showThread);
 		} else {
-			for (const [index, folder] of state.folders.entries()) {
-				const collapsed = folded.has(index);
+			for (const folder of groups) {
+				const threads = folder.threads.filter(include);
+				if (filtered && !threads.length) { continue; }
+				const key = queue + ':' + folder.index;
+				const collapsed = !query && folded.has(key);
 				const group = button(folder.name, 'folder' + (collapsed ? ' folded' : ''), () => {
-					if (collapsed) { folded.delete(index); } else { folded.add(index); }
+					if (collapsed) { folded.delete(key); } else { folded.add(key); }
 					renderThreads();
 				}, 'folder');
+				group.disabled = !!query;
 				group.append(node('span', '', folder.name), icon('down', 'tiny'));
 				group.setAttribute('aria-expanded', String(!collapsed));
 				$('threads').append(group);
-				if (!collapsed || query) { folder.threads.filter(match).forEach(showThread); }
+				if (!collapsed) { threads.sort((a, b) => b.when - a.when).forEach(showThread); }
 			}
 		}
-		if (query && !threads.length) { $('threads').append(node('div', 'quiet', label('noMatches'))); }
+		if (filtered && !$('threads').childElementCount) { $('threads').append(node('div', 'quiet', label('noMatches'))); }
 	}
 
 	function renderChange(edit, index) {
