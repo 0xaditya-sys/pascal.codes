@@ -4,6 +4,17 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Team workspaces in Preview 4
+
+After migration 0021, open **Teams** in the private dashboard. The deployment must admit each participant under their own trusted gateway identity. Owner-only deployments remain single-user until configured for team members. Do not share gateway credentials.
+
+1. Choose **Create team**, enter a name and choose an invitation role. A team may have 30 active or pending members.
+2. Enter a member label. Share the code privately with the intended teammate. Whoever redeems the code first obtains that role. Codes expire after 24 hours and only a digest is stored. Revoke unused codes under Members.
+3. The teammate selects **Join with code**. Owners and editors can add up to 100 shared draft titles per team and assign them to active editors. Viewers can read drafts and labels. Personal files, job results, provider tokens and execution rights remain private.
+4. Use **Refresh** to see new drafts or membership changes. Removing a member blocks future reads and writes and clears their assignments. Existing draft titles remain visible to the team. Previously displayed content cannot be recalled. Owner account deletion removes their teams. Other account deletions remove that person's memberships and authored drafts.
+
+Shared project files, live job steering, comments and review handoffs remain in development.
+
 ## Thread sync
 
 Apply the sync_points migration to the existing private deployment. Use Thread Sync from a trusted desktop project and confirm pairing in the signed-in browser on the same computer. Confirm only sessions you initiated. The bridge is bound to 127.0.0.1, checks Host and the exact private Site origin and accepts only the random session bearer. It relays list, read, save and history operations. Site cookies remain in the browser. No inbound firewall rule or public port is needed. Use the JSON handoff if local network access is unavailable. An active tab is required and background throttling may delay updates.
@@ -14,11 +25,11 @@ The dashboard can create threads, save prompts and plans, download a checkpoint,
 
 ## Trigger inbox
 
-Apply migration 0020 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
+Apply migration 0021 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
 
 ### External events and daily schedules
 
-Apply migrations through 0020 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
+Apply migrations through 0021 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
 
 1. From codenith-cloud, copy wrangler.automation.example.toml to wrangler.automation.toml. Fill in your database name and ID. Keep deployment settings private. Use a database with foreign keys enabled.
 2. Deploy with `npx wrangler deploy --config wrangler.automation.toml`. Confirm the entry is **worker/automation.js** and the one-minute cron is enabled. This public entry point only accepts signed POSTs under /hooks/. Use the database binding and configure provider credentials only for the optional integrations below. Protect access to D1 and its backups because they contain webhook signing secrets.
@@ -48,7 +59,7 @@ The payload limit is 256 KiB. Expect 202 for acceptance and 200 for a duplicate.
 
 Use this option when you want a start message, a result status and the option to share one approved pull request link back to the original thread. It runs one of two templates on the saved workspace. **audit** reports unfinished work. **tidy** proposes whitespace cleanup for review. Neither template executes text from the conversation. Reports, file paths, job IDs and proposals stay private.
 
-1. Apply migrations through 0020 and deploy the private dashboard and separate automation worker against the same database. Keep the one-minute cron for retries and approved links. Back up first. Migration 0020 copies existing subscriptions into a table with the expanded set of sources.
+1. Apply migrations through 0021 and deploy the private dashboard and separate automation worker against the same database. Keep the one-minute cron for retries and approved links. Back up first. Migration 0020 copies existing subscriptions into a table with the expanded set of sources.
 2. Open **Background agent → Event subscriptions and schedules**. Under **Delegation with replies**, choose a provider. Enter the GitHub owner/repository allowed for PR links and choose a template. Use **Add subscription**, then **Copy hook path**. Append the path to the worker's HTTPS origin. The last component of the path is the subscription ID.
 3. Register the URL with the provider. Set the automation worker secret with `npx wrangler secret put CODENITH_INTEGRATIONS --config wrangler.automation.toml`. Paste a JSON object keyed by those subscription IDs. Include all connections on each update. Use a separate signing secret per webhook or app. Bind credentials to a subscription only after verifying the workspace owner and intended recipient. The dashboard never receives tokens.
 4. Send the exact command below as the configured user. Verify the two status messages and the private job in **Recent jobs**. Tests in this repository simulate API responses. Validate a new connection in a test channel or project before using it for real work.
@@ -175,7 +186,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0020 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0021 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

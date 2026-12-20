@@ -6,6 +6,65 @@
 const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 
+async function teamSmoke(browser) {
+	const {database}=await import('./test-db.mjs');
+	const {default:app}=await import('../worker/index.js');
+	const DB=database();
+	const errors=[];
+	const open=async user=>{
+		const page=await browser.newPage({viewport:{width:1200,height:850}});
+		page.on('pageerror',error=>errors.push(error.message));
+		page.setDefaultTimeout(8000);
+		const origin='https://team.example.test';
+		await page.route(origin+'/**',async route=>{
+			const req=route.request();
+			const response=await app.fetch(new Request(req.url(),{
+				method:req.method(),headers:{origin,'content-type':'application/json','oai-authenticated-user-id':user},
+				body:req.postData()??undefined
+			}),{DB},{});
+			await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
+		});
+		await page.goto(origin);
+		await page.click('#teamOpen');
+		await page.waitForFunction(()=>!document.querySelector('#teamArea').inert);
+		return page;
+	};
+	const prompt=async(page,button,answer)=>{
+		page.once('dialog',dialog=>dialog.accept(answer));
+		await page.click(button);
+		await page.waitForFunction(()=>!document.querySelector('#teamArea').inert);
+	};
+	try {
+		const owner=await open('owner');
+		const editor=await open('editor');
+		await prompt(owner,'#addTeam','Design');
+		await owner.selectOption('#memberRole','editor');
+		await prompt(owner,'#inviteUser','Alex');
+		const code=await owner.inputValue('#inviteCode');
+		assert.equal(code.length,43);
+		await prompt(editor,'#joinTeam',code);
+		await editor.getByText('Alex · editor',{exact:true}).waitFor();
+		assert.equal(await editor.locator('#inviteUser').isVisible(),false);
+		await editor.selectOption('#assignMember',{label:'Alex'});
+		await prompt(editor,'#addDraft','Check empty states');
+		await owner.click('#reloadTeams');
+		await owner.getByText('Check empty states · Alex',{exact:true}).waitFor();
+		assert.equal(await owner.inputValue('#inviteCode'),'');
+		owner.once('dialog',dialog=>dialog.accept());
+		await owner.locator('#members button').click();
+		await owner.getByText('Check empty states · Unassigned',{exact:true}).waitFor();
+		await editor.click('#reloadTeams');
+		await editor.locator('#teamControls').waitFor({state:'hidden'});
+		assert.equal(await editor.locator('#sharedTasks .entry').count(),0);
+		assert.deepEqual(errors,[]);
+		await owner.close();
+		await editor.close();
+		console.log('PASS team invite, assignment, member removal and stale access checks');
+	} finally {
+		DB.close();
+	}
+}
+
 async function smoke() {
 	const browser = await chromium.launch(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'});
 	try {
@@ -66,6 +125,7 @@ async function smoke() {
 		assert.equal(await page.getByText('Copy hook path',{exact:true}).count(),5);
 		assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
 		assert.deepEqual(errors,[]);
+		await teamSmoke(browser);
 		console.log('PASS five provider connection forms, issue delegation, subscriptions, one-time secret, removal, manual trigger, inbox, pause across reload, resume and mobile width');
 	} finally {
 		await browser.close();

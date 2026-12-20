@@ -133,6 +133,9 @@ async function linked(db, user, key) {
 }
 // Export only account content. Keep session handles, credentials and internal owner IDs out of the archive.
 const sections = new Map([
+	['teams',['id,name,created',10]],
+	['team_members',['id,team,label,role,expires',40]],
+	['team_tasks',['id,team,title,assignee,created',100]],
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
 	['subscriptions', ['id,space,source,kind,repository,clock,zone,created,delegate_id', 80]],
@@ -480,7 +483,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.9.0-preview.3';
+const release = '0.9.0-preview.4';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
@@ -529,6 +532,87 @@ async function health(db,user) {
 	} catch {
 		return json({release,ready:false,error:'Storage unavailable or migrations incomplete.'},503);
 	}
+}
+
+// Teams share explicit drafts only. Membership never grants access to personal workspaces.
+async function teamAction(db,user,input) {
+	const {action}=input;
+	const team=String(input.team ?? '');
+	const now=Date.now();
+	const field=(key,limit)=>{
+		const value=input[key];
+		requireValue(typeof value==='string' && value.trim().length>0 && value.length<=limit && !/[\x00-\x1f]/.test(value),'Enter a valid '+key+'.');
+		return value.trim();
+	};
+	if (action==='teamCreate') {
+		const id=crypto.randomUUID();
+		const saved=await query(db,`INSERT OR IGNORE INTO teams(id,owner,name,created)
+			SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM teams WHERE owner=?)<10`,id,user,field('name',64),now,user).run();
+		requireValue(saved.meta.changes,'Choose a distinct name or remove one of your ten teams.',409);
+		return json({id},201);
+	}
+	if (action==='teamList') {
+		const rows=await query(db,`SELECT t.id,t.name,CASE WHEN t.owner=? THEN 'owner' ELSE m.role END AS role
+			FROM teams t LEFT JOIN team_members m ON m.team=t.id AND m.owner=? AND m.code_hash IS NULL
+			WHERE t.owner=? OR m.id IS NOT NULL ORDER BY t.name,t.id`,user,user,user).all();
+		return json({teams:rows.results});
+	}
+	if (action==='teamJoin') {
+		requireValue(typeof input.code==='string' && /^[A-Za-z0-9_-]{43}$/.test(input.code),'Invalid invitation.',400);
+		const hash=await digest(input.code);
+		const joined=await query(db,`UPDATE OR IGNORE team_members SET owner=?,code_hash=NULL,expires=0
+			WHERE code_hash=? AND expires>? AND owner<>?
+			AND (SELECT COUNT(*) FROM team_members WHERE owner=? AND code_hash IS NULL)<40 RETURNING team`,user,hash,now,user,user).first();
+		requireValue(joined,'Invitation expired, already used or membership limit reached.',409);
+		return json({id:joined.team});
+	}
+	const canRead=`EXISTS(SELECT 1 FROM teams t WHERE t.id=? AND (t.owner=? OR EXISTS(
+		SELECT 1 FROM team_members m WHERE m.team=t.id AND m.owner=? AND m.code_hash IS NULL)))`;
+	if (action==='teamRead') {
+		const members=await query(db,`SELECT id,label,role,expires,code_hash IS NOT NULL AS pending FROM team_members
+			WHERE team=? AND (code_hash IS NULL OR (owner=? AND expires>?)) AND ${canRead} ORDER BY label`,
+			team,user,now,team,user,user).all();
+		const tasks=await query(db,`SELECT id,title,assignee,created FROM team_tasks WHERE team=? AND ${canRead} ORDER BY created DESC LIMIT 100`,
+			team,team,user,user).all();
+		requireValue(await query(db,'SELECT 1 WHERE '+canRead,team,user,user).first(),'Team unavailable.',404);
+		return json({members:members.results,tasks:tasks.results});
+	}
+	if (action==='teamDraft') {
+		const assignee=input.assignee ?? null;
+		requireValue(assignee===null || typeof assignee==='string','Choose a team member.');
+		const id=crypto.randomUUID();
+		const saved=await query(db,`INSERT INTO team_tasks(id,team,owner,title,assignee,created)
+			SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM teams t WHERE t.id=? AND (t.owner=? OR EXISTS(
+				SELECT 1 FROM team_members m WHERE m.team=t.id AND m.owner=? AND m.code_hash IS NULL AND m.role='editor')))
+			AND (? IS NULL OR EXISTS(SELECT 1 FROM team_members WHERE team=? AND id=? AND code_hash IS NULL AND role='editor'))
+			AND (SELECT COUNT(*) FROM team_tasks WHERE team=?)<100`,
+			id,team,user,field('title',240),assignee,now,team,user,user,assignee,team,assignee,team).run();
+		requireValue(saved.meta.changes,'Check editor access, assignment and the 100-draft limit.',403);
+		return json({id},201);
+	}
+	const owner=await query(db,'SELECT id FROM teams WHERE id=? AND owner=?',team,user).first();
+	requireValue(owner,'Only the team owner can perform this action.',403);
+	if (action==='teamInvite') {
+		requireValue(['viewer','editor'].includes(input.role),'Choose viewer or editor.');
+		const label=field('label',48), code=random(), id=crypto.randomUUID(), expires=now+86400000;
+		await query(db,'DELETE FROM team_members WHERE team=? AND code_hash IS NOT NULL AND expires<=?',team,now).run();
+		const saved=await query(db,`INSERT OR IGNORE INTO team_members(id,team,owner,label,role,code_hash,expires)
+			SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM team_members WHERE team=?)<30`,
+			id,team,user,label,input.role,await digest(code),expires,team).run();
+		requireValue(saved.meta.changes,'Use a new label or remove one of the 30 invitations or members.',409);
+		return json({id,code,expires},201);
+	}
+	if (action==='teamRemove') {
+		const removed=await query(db,'DELETE FROM team_members WHERE team=? AND id=?',team,String(input.member)).run();
+		requireValue(removed.meta.changes,'Member or invitation unavailable.',404);
+		return json({removed:true});
+	}
+	if (action==='teamDelete') {
+		requireValue(input.confirm===true,'Confirm deletion.');
+		await query(db,'DELETE FROM teams WHERE owner=? AND id=?',user,team).run();
+		return json({removed:true});
+	}
+	throw json({error:'Unknown team action.'},400);
 }
 
 async function subscribe(db,user,current,input) {
@@ -650,6 +734,7 @@ async function route(request, env, ctx) {
 	const { action, space, rev } = input;
 	if(action.startsWith('sync')){return syncAction(db,user,input);}
 	requireValue(size(raw)<=70000,'Request too large.',413);
+	if (action.startsWith('team')) { return teamAction(db,user,input); }
 	if (action === 'deleteAccount') { return closeAccount(rawDB,user,epoch,input); }
 	if (action === 'recoverInterrupted') {
 		const changed=await query(db,"UPDATE jobs SET status='failed',report='Worker interrupted. Review the saved revision before retrying.' WHERE owner=? AND status IN ('queued','running') AND created<=?",user,Date.now()-45000).run();
@@ -1057,6 +1142,12 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 #syncTurns .row{justify-content:flex-start}#syncTurns summary{font-size:14px}#syncEvents{overflow-wrap:anywhere}
 #syncOpen.hasUpdates:after{content:"";background:#72ce9a;width:7px;height:7px;border-radius:50%;margin-left:auto}
 @media(max-width:620px){.diffGrid{grid-template-columns:minmax(0,1fr)}#syncCenter{padding:16px}#syncCenter select{width:100%}}
+#teamPanel{width:min(550px,94vw);max-height:92dvh;overflow:auto;overflow-wrap:anywhere}
+#teamPanel .row{flex-wrap:wrap;gap:8px;margin:10px 0}
+#teamPanel h2{margin-top:18px}
+#teamPanel select,#teamPanel input{padding:8px;max-width:100%}
+#inviteCode,#teamSelect{width:100%}
+#teamNote{color:var(--mint)}
 </style>
 </head>
 <body>
@@ -1067,6 +1158,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <button id="threads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg> Desktop threads</button>
  <a class="launchAgent" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml" title="Run an autonomous task in the public pascal.codes repository"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg> Cloud agents ↗</a>
  <button id="environments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Environments</button>
+ <button id="teamOpen"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M2 20v-1a7 7 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6m2 3a6 6 0 0 1 4 6"/></svg> Teams</button>
  <button id="new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11Z"/></svg> New workspace</button>
  <h2>Workspaces</h2><nav id="spaces"></nav>
  <footer><div id="healthBadge">Checking cloud…</div><button id="settingsButton"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 21a8 7 0 0 1 16 0M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/></svg> Account</button><div id="account"></div><a id="signout" target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
@@ -1089,6 +1181,28 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
   <input type="search" id="filter" aria-label="Filter tasks" placeholder="Search tasks" hidden>
   <div id="inbox"></div>
  </section>
+ <dialog id="teamPanel">
+  <div class="row"><strong>Team workspaces</strong><button id="teamDone">Done</button></div>
+  <p>Only shared draft titles and member labels appear here. Personal files, jobs and credentials stay private.</p>
+  <div id="teamArea">
+   <div class="row"><button id="addTeam">Create team</button><button id="joinTeam">Join with code</button><button id="reloadTeams">Refresh</button></div>
+   <select id="teamSelect" aria-label="Team"></select>
+   <p id="teamNote" role="status"></p>
+   <input aria-label="One-time invitation code" id="inviteCode" readonly hidden>
+   <div id="teamControls" hidden>
+    <h2>Members</h2>
+    <div id="members"></div>
+    <div id="inviteControls" hidden>
+     <div class="row"><select aria-label="Invitation role" id="memberRole"><option value="viewer">Viewer</option><option value="editor">Editor</option></select><button id="inviteUser">Invite member</button><button id="deleteTeam" class="ghost">Delete team</button></div>
+    </div>
+    <h2>Shared drafts</h2>
+    <div id="draftControls" hidden>
+     <div class="row"><select id="assignMember" aria-label="Assign to"></select><button id="addDraft">Add draft</button></div>
+    </div>
+    <div id="sharedTasks"></div>
+   </div>
+  </div>
+ </dialog>
  <dialog id="env">
   <div class="row"><strong>Cloud environments</strong><button id="done">Done</button></div>
   <p>Open a full repository and terminal in GitHub Codespaces. Choose trusted projects only. Compute and storage charges may apply.</p>
@@ -1752,6 +1866,95 @@ function post(action, data = {}) {
  });
 }
 $('zone').value=Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const teamPanel=$('teamPanel');
+const teamNote=text=>{$('teamNote').textContent=text;};
+let teamBusy=false;
+async function teamRequest(action,fields={}){
+ if(teamBusy){return;}
+ teamBusy=true;
+ $('teamArea').inert=true;
+ teamNote('');
+ $('inviteCode').hidden=true;
+ $('inviteCode').value='';
+ try{
+  let team=$('teamSelect').value;
+  if(action){
+   const result=await request({action,team,...fields});
+   if(action==='teamCreate'||action==='teamJoin'){team=result.id;}
+   if(result.code && teamPanel.open){
+    $('inviteCode').value=result.code;
+    $('inviteCode').hidden=false;
+    teamNote('Share this one-time code privately. Anyone with it can join within 24 hours.');
+   }
+  }
+  const {teams}=await request({action:'teamList'});
+  $('teamSelect').replaceChildren(...teams.map(t=>option(t.name+' · '+t.role,t.id)));
+  const current=teams.find(t=>t.id===team) || teams[0];
+  $('teamControls').hidden=!current;
+  $('members').replaceChildren();
+  $('sharedTasks').replaceChildren();
+  if(!current){return;}
+  $('teamSelect').value=current.id;
+  const {members,tasks}=await request({action:'teamRead',team:current.id});
+  $('inviteControls').hidden=current.role!=='owner';
+  $('draftControls').hidden=current.role==='viewer';
+  $('assignMember').replaceChildren(option('Unassigned',''));
+  for(const m of members){
+   const row=el('div','','row');
+   row.append(el('span',m.label+' · '+m.role+(m.pending?' · invited':'')));
+   if(current.role==='owner'){
+    row.append(button(m.pending?'Revoke':'Remove',()=>{
+     if(confirm('Revoke access for '+m.label+'?')){teamRequest('teamRemove',{member:m.id});}
+    }));
+   }
+   if(!m.pending && m.role==='editor'){$('assignMember').append(option(m.label,m.id));}
+   $('members').append(row);
+  }
+  for(const task of tasks){
+   const person=members.find(m=>m.id===task.assignee);
+   $('sharedTasks').append(el('p',task.title+' · '+(person?.label || 'Unassigned'),'entry'));
+  }
+  if(!tasks.length){$('sharedTasks').append(el('p','No shared drafts yet.'));}
+ }catch(error){
+  $('teamControls').hidden=true;
+  $('sharedTasks').replaceChildren();
+  $('members').replaceChildren();
+  teamNote(error.message);
+ }finally{teamBusy=false;$('teamArea').inert=false;}
+}
+$('teamOpen').onclick=()=>{
+ $('rail').classList.remove('show');
+ teamPanel.showModal();
+ teamRequest();
+};
+$('teamDone').onclick=()=>teamPanel.close();
+teamPanel.onclose=()=>{
+ $('inviteCode').value='';
+ $('inviteCode').hidden=true;
+ $('teamControls').hidden=true;
+ $('sharedTasks').replaceChildren();
+ $('members').replaceChildren();
+};
+$('teamSelect').onchange=$('reloadTeams').onclick=()=>teamRequest();
+$('addTeam').onclick=()=>{
+ const name=prompt('Team name');
+ if(name){teamRequest('teamCreate',{name});}
+};
+$('joinTeam').onclick=()=>{
+ const code=prompt('Paste the invitation code');
+ if(code){teamRequest('teamJoin',{code:code.trim()});}
+};
+$('inviteUser').onclick=()=>{
+ const label=prompt('Member label visible to this team');
+ if(label){teamRequest('teamInvite',{label,role:$('memberRole').value});}
+};
+$('addDraft').onclick=()=>{
+ const title=prompt('Short task visible to everyone on this team');
+ if(title){teamRequest('teamDraft',{title,assignee:$('assignMember').value||null});}
+};
+$('deleteTeam').onclick=()=>{
+ if(confirm('Delete this team, its invitations and all shared drafts?')){teamRequest('teamDelete',{confirm:true});}
+};
 const providers={github:'GitHub Issues',slack:'Slack',linear:'Linear',jira:'Jira Cloud',teams:'Microsoft Teams'};
 $('eventSource').onchange=()=>{
  const source=$('eventSource').value;
