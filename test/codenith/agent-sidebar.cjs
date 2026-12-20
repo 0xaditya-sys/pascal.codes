@@ -149,3 +149,77 @@ for (const [surface, width] of [['full', 1250], ['dock', 340]]) {
 		assert.deepEqual(errors, []);
 	});
 }
+
+test('Agent workspace shows live conversations, checkpoints, worker actions and trusted diffs', async ctx => {
+	const { page, errors } = await openAgent(ctx);
+	const receive = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })), data);
+	const last = () => page.evaluate(() => window.sent.at(-1));
+	const edit = { path: 'routes.ts', state: 'pending', added: 1, removed: 1, version: 2 };
+	const turn = { prompt: 'Rename', steps: [], answer: 'Ready', edits: [edit], checkpoint: 'Baseline' };
+	const state = {
+		type: 'state', folders: [{ name: 'Web', selected: true, threads: [{ id: 'a', title: 'Rename', when: 1 }, { id: 'b', title: 'Audit', when: 2 }] }],
+		root: 'Web', id: 'a', title: 'Rename', trusted: true, mode: 'agent', model: 'Local Tools', slots: 2,
+		files: [], extra: [], checks: [], turns: [turn], panels: [],
+		workers: [{ id: 'b', title: 'Audit', parentId: 'a', busy: true, step: 'Reading', count: 3, usage: { used: 2, limit: 5 } }]
+	};
+	await receive(state);
+	const row = page.locator('.thread').filter({ hasText: 'Audit' });
+	await row.hover();
+	await row.locator('.beside').click();
+	assert.deepEqual(await last(), { type: 'beside', id: 'b' });
+	state.panels = [{ id: 'b', title: 'Audit', turns: [{ ...turn, answer: '', edits: [] }], busy: true },
+		{ id: 'c', title: 'Docs', turns: [turn], busy: false }];
+	await receive(state);
+	assert.equal(await page.locator('.companion').count(), 2);
+	await page.locator('#prompt').fill('Main draft');
+	await page.locator('.side-draft').first().fill('Audit draft');
+	assert.deepEqual(await last(), { type: 'cloudDraft', id: 'b', prompt: 'Audit draft' });
+	await receive({ type: 'draft', id: 'b', text: 'Live report' });
+	assert.equal(await page.locator('.side-stream').innerText(), 'Live report');
+	assert.equal(await page.locator('#conversation .draft').count(), 0);
+	assert.match(await page.locator('.worker-info').innerText(), /2\/5 requests/);
+	await page.locator('#stopGroup').click();
+	assert.deepEqual(await last(), { type: 'stopGroup', id: 'a' });
+	state.workers[0] = { ...state.workers[0], busy: false, outcome: 'completed', summary: 'Looks good' };
+	await receive(state);
+	assert.equal(await page.locator('.worker-stop').count(), 0);
+	assert.match(await page.locator('.worker-info').innerText(), /Looks good/);
+	assert.equal(await page.locator('.side-draft').first().inputValue(), 'Audit draft');
+	await page.locator('.activate').first().click();
+	assert.deepEqual(await last(), { type: 'thread', id: 'b' });
+	await page.locator('[data-view="checkpoints"]').click();
+	await page.locator('.event').click();
+	await page.locator('.branch').click();
+	assert.deepEqual(await last(), { type: 'branch', id: 'a', index: 0 });
+	await page.locator('[data-view="checkpoints"]').click();
+	await page.locator('.inspect-change').click();
+	assert.deepEqual(await last(), { type: 'panelDiff', id: 'a', index: 0, path: 'routes.ts', version: 2 });
+	const diff = { type: 'diff', id: 'a', index: 0, ...edit, ranges: [
+		{ line: 2, modified: 2, removed: 'old', added: '<b>new</b>' }, { line: 6, modified: 7, removed: '', added: 'new' }
+	] };
+	await receive(diff);
+	assert.equal(await page.locator('#ranges b').count(), 0);
+	assert.match(await page.locator('.added code').first().innerText(), /<b>new/);
+	await page.locator('#nextRange').click();
+	assert.equal(await page.locator('#position').innerText(), '2/2');
+	edit.version++;
+	await receive(state);
+	await receive(diff);
+	assert.equal(await page.locator('#diffPanel').isVisible(), false);
+	await page.locator('#previewToggle').click();
+	await page.locator('#expandPreview').click();
+	assert.equal(await page.locator('main').isVisible(), false);
+	await page.locator('#closePreview').click();
+	assert.equal(await page.locator('#prompt').inputValue(), 'Main draft');
+	assert.equal(await page.locator('.side-draft').first().inputValue(), 'Audit draft');
+	for (const width of [1440, 900, 390]) {
+		await page.setViewportSize({width, height: 820});
+		assert.equal(await page.locator('main').isVisible(), true);
+		assert.equal(await page.locator('.side-draft').first().isVisible(), true);
+		assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+	}
+	await receive({ ...state, trusted: false, turns: [] });
+	assert.equal(await page.locator('.companion').count(), 0);
+	assert.equal(await page.locator('.worker').count(), 0);
+	assert.deepEqual(errors, []);
+});

@@ -12,6 +12,9 @@
 	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
 		data-running-thread="[[Go to running task]]"
 		data-queued="[[Queued]]" data-paused="[[Paused]]" data-resume="[[Resume queue]]" data-blocked="[[Review edits and clear attachments before resuming in Agent mode.]]"
+		data-beside="[[Open beside]]" data-unpin="[[Close side conversation]]" data-activate="[[Continue here]]" data-side-draft="[[Draft a follow-up]]" data-older="[[Earlier turns]]"
+		data-monitor="[[Agents]]" data-running="[[Running]]" data-completed="[[Completed]]" data-stopped="[[Stopped]]" data-steps="[[steps]]" data-calls="[[requests]]"
+		data-checkpoint="[[Name conversation checkpoint]]" data-branch="[[Restore in new thread]]" data-diff="[[Inspect changes]]" data-no-diff="[[No selected changes]]"
 		data-working="[[Working…]]" data-delete="[[Delete Thread]]" data-no-matches="[[No matching threads]]" data-open="[[Open Folder]]"
 		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-git="[[Git Changes]]" data-docs="[[Project Docs]]" data-problems="[[Problems]]" data-folder="[[Folder]]" data-thread="[[Thread]]" data-image="[[Image]]"
 		data-health="[[Index]]" data-file-count="[[files]]" data-symbols="[[symbols]]" data-skipped="[[skipped]]" data-limited="[[limited]]" data-updated="[[refreshed]]" data-sources="[[Sources]]" data-budget="[[Extra context]]" data-dense="[[Ollama embeddings]]" data-offline="[[Local]]"
@@ -53,9 +56,11 @@
 		<symbol id="settingsIcon" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
 	</svg>
 	<aside id="sidebar">
+		<div class="wordmark"><svg><use href="#model"/></svg>Codenith<span>[[Agent]]</span></div>
 		<nav>
 			<button data-action="new"><svg><use href="#new"/></svg>[[New thread]]</button>
 			<button id="find"><svg><use href="#search"/></svg>[[Search threads]]</button>
+			<details id="connections"><summary><svg><use href="#local"/></svg>[[Projects and cloud]]<svg class="tiny"><use href="#down"/></svg></summary>
 			<button id="ssh" data-action="ssh"><svg><use href="#local"/></svg>[[SSH Projects]]</button>
 			<button id="threadSync" data-action="threadSync"><svg><use href="#local"/></svg>[[Thread Sync]]</button>
 			<button id="runCloudAgent" data-action="runCloudAgent"><svg><use href="#local"/></svg>[[Run Autonomous Cloud Agent]]</button>
@@ -63,6 +68,7 @@
 			<button id="openCloud" data-action="openCloud"><svg><use href="#file"/></svg>[[Open Cloud Workspace]]</button>
 			<button id="cloudAccount" data-action="cloudAccount"><svg><use href="#file"/></svg>[[Manage GitHub Account]]</button>
 			<button id="webHandoff" data-action="webHandoff"><svg><use href="#file"/></svg>[[Copy for Web]]</button>
+			</details>
 			<button id="skillsButton"><svg><use href="#skillsIcon"/></svg>[[Shortcuts]]</button>
 		</nav>
 		<input id="filter" placeholder="[[Filter threads…]]" aria-label="[[Filter threads]]" hidden>
@@ -80,9 +86,11 @@
 	<main>
 		<header>
 			<button id="collapse" title="[[Toggle Threads]]" aria-label="[[Toggle Threads]]"><svg class="reverse"><use href="#panel"/></svg></button>
+			<button id="parent" hidden title="[[Back to parent thread]]" aria-label="[[Back to parent thread]]"><svg><use href="#arrow"/></svg></button>
 			<strong id="title">[[New thread]]</strong>
 			<button class="only-dock" data-action="new" title="[[New Thread]]"><svg><use href="#plus"/></svg></button>
 			<button class="only-dock" data-action="agent" title="[[Open Agent]]"><svg><use href="#model"/></svg>[[Agent]]</button>
+			<button id="newBeside" hidden title="[[New thread beside this one]]" aria-label="[[New thread beside this one]]"><svg><use href="#panel"/></svg><svg class="tiny"><use href="#plus"/></svg></button>
 			<button id="previousEdit" data-action="previousEdit" title="[[Review Previous Pending Edit]]" aria-label="[[Review Previous Pending Edit]]" hidden>←</button>
 			<button id="nextEdit" data-action="nextEdit" title="[[Review Next Pending Edit]]" hidden>[[Next edit]]</button>
 			<button id="skills" data-action="skills" title="[[Skills and Plugins]]" aria-label="[[Skills and Plugins]]"><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span>[[Skills]]</span></button>
@@ -91,10 +99,21 @@
 			<button id="previewToggle" title="[[Toggle Preview]]" aria-label="[[Toggle Preview]]"><svg><use href="#panel"/></svg></button>
 			<button data-action="editor" title="[[Return to Editor]]"><svg><use href="#code"/></svg>[[Editor]]</button>
 		</header>
-		<div id="workers" hidden aria-live="polite"></div>
+		<section id="monitor" hidden>
+			<div class="monitor-head">
+				<button id="monitorToggle" aria-expanded="true" aria-controls="workers"><svg><use href="#parallelIcon"/></svg><span></span><svg class="tiny"><use href="#down"/></svg></button>
+				<button id="stopGroup" hidden>[[Stop agents]]</button>
+			</div>
+			<div id="workers" aria-live="polite"></div>
+		</section>
 		<section id="empty">
 			<svg class="emblem" viewBox="0 0 48 48"><path d="M11 37c-4-4-5-8-5-14C6 13 14 6 24 6s18 7 18 17-8 18-18 18c-3 0-6-1-8-2l-8 2z"/><path d="m16 18 5 5-5 5m9 0h7"/></svg>
 			<h1>[[Let’s build]]</h1>
+			<div class="welcome">
+				<button data-task="Explore project"><svg><use href="#folder"/></svg>[[Explore project]]</button>
+				<button data-task="Find TODOs"><svg><use href="#search"/></svg>[[Find TODOs]]</button>
+				<button id="startParallel"><svg><use href="#parallelIcon"/></svg>[[Parallel Agents]]</button>
+			</div>
 			<div class="only-dock" id="tools">
 				<h2>[[Code with Codenith]]</h2>
 				<button id="useFile" data-action="context"><svg><use href="#file"/></svg>[[Add Current File]]<kbd>Ctrl L</kbd></button>
@@ -108,6 +127,7 @@
 				<button data-view="activity" aria-controls="events">[[Activity]]<span></span></button>
 				<button data-view="plans" aria-controls="events">[[Plans]]<span></span></button>
 				<button data-view="checks" aria-controls="events">[[Checks]]<span></span></button>
+				<button data-view="checkpoints" aria-controls="events">[[Checkpoints]]<span></span></button>
 				<button data-view="changes" aria-controls="events">[[Changes]]<span></span></button>
 			</div>
 			<div id="events" hidden></div>
@@ -158,6 +178,19 @@
 			<footer><span><svg><use href="#local"/></svg>[[Local]]</span><button class="only-dock" id="automatic" data-action="automatic" aria-pressed="false" title="[[Toggle Automatic Tab Suggestions]]">[[Tab]]</button><button id="trust" data-action="trust" hidden>[[Manage Trust]]</button><button id="folderName" data-action="choose"></button></footer>
 		</div>
 	</main>
+	<section id="companions" aria-label="[[Side conversations]]" hidden></section>
+	<section id="diffPanel" aria-label="[[Inspect changes]]" hidden>
+		<div class="diff-head">
+			<strong id="diffPath"></strong>
+			<button id="prevRange" aria-label="[[Previous change]]">↑</button>
+			<span id="position"></span>
+			<button id="nextRange" aria-label="[[Next change]]">↓</button>
+			<button id="diffEditor"><svg><use href="#code"/></svg>[[Editor]]</button>
+			<button id="closeDiff" aria-label="[[Close changes]]"><svg><use href="#close"/></svg></button>
+		</div>
+		<div class="diff-label"><span>[[Before]]</span><span>[[After]]</span></div>
+		<div id="ranges"></div>
+	</section>
 	<section id="preview" hidden>
 		<div id="toolbar">
 			<button id="back" aria-label="[[Back]]" title="[[Back]]"><svg><use href="#arrow"/></svg></button>
@@ -165,6 +198,7 @@
 			<button id="refresh" aria-label="[[Reload]]" title="[[Reload]]"><svg><use href="#reload"/></svg></button>
 			<input id="address" type="url" placeholder="http://localhost:3000" aria-label="[[Local Preview URL]]" spellcheck="false">
 			<button id="inspect" title="[[Inspect in a separate local browser]]" aria-pressed="false">[[Inspect]]</button>
+			<button id="expandPreview" aria-pressed="false" title="[[Expand browser]]" aria-label="[[Expand browser]]"><svg><use href="#panel"/></svg></button>
 			<button id="closePreview" title="[[Close Preview]]" aria-label="[[Close Preview]]"><svg><use href="#panel"/></svg></button>
 		</div>
 		<section id="inspector" hidden>

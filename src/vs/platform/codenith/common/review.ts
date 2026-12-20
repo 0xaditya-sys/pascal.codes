@@ -191,3 +191,16 @@ export function undoCandidate(edit: Edit, current: string): string | undefined {
 	const result = parts.join('');
 	return result === current ? undefined : result;
 }
+
+/** Return the complete changed ranges, falling back to both whole texts for large rewrites. */
+export function reviewRanges(before: string | null, after: string) {
+	if (before === after) { return []; }
+	const hunks = changes(before, after, true);
+	if (!hunks.length) { return [{ line: 1, modified: 1, removed: before ?? '', added: after }]; }
+	let shift = 0;
+	return hunks.map(({ line, removed, added }) => {
+		const modified = line + shift;
+		shift += lines(added).length - lines(removed).length;
+		return { line, modified, removed, added };
+	});
+}

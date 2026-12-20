@@ -56,6 +56,8 @@ export function validRequestLimit(value: number): boolean {
 }
 
 export interface Turn {
+	checkpoint?: string;
+	workerOutcome?: 'completed' | 'failed' | 'stopped';
 	limitReached?: boolean;
 	comparison?: string[];
 	usage?: RequestUsage;

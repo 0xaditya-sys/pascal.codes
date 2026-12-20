@@ -93,3 +93,38 @@ test('Agent queue is bounded, text only and does not queue shell check commands'
 	}
 	assert.equal(queue.list(session).length, 5);
 });
+
+test('Agent diff shows complete selected ranges and adjusts line numbers after insertions', () => {
+	const { reviewRanges } = require('../../out/vs/platform/codenith/common/review.js');
+	const original = 'first\r\nkeep\r\nold';
+	const extra = 'x'.repeat(320);
+	const updated = 'first\r\n' + extra + '\r\nkeep\r\nnew';
+	assert.deepEqual(reviewRanges(original, updated), [
+		{ line: 2, modified: 2, removed: '', added: extra + '\r\n' },
+		{ line: 3, modified: 4, removed: 'old', added: 'new' }
+	]);
+	const review = new EditReview({ before: original, after: updated });
+	review.choose(0, false);
+	assert.deepEqual(reviewRanges(original, review.candidate()), [{ line: 3, modified: 3, removed: 'old', added: 'new' }]);
+	assert.deepEqual(reviewRanges(original, original), []);
+	assert.deepEqual(reviewRanges(null, 'new'), [{ line: 1, modified: 1, removed: '', added: 'new' }]);
+});
+
+test('checkpoint names survive a reload and branch without replaying actions or inheriting later turns', () => {
+	const { checkpointBranch, saveSessions, loadSessions } = require('../../out/vs/platform/codenith/common/sessionHistory.js');
+	const turn = { mode: 'agent', prompt: 'Review', answer: 'Done', steps: [], checkpoint: 'Before rename',
+		edits: [{ path: 'a.ts', before: 'a', after: 'b', state: 'applied' }], check: { output: 'local' }, workerOutcome: 'completed' };
+	const session = { root: '/project', id: 'source', title: 'Rename', when: 1, turns: [turn, { ...turn, checkpoint: undefined, answer: 'later' }] };
+	const raw = saveSessions({ threads: [session], current: session, mode: 'agent', root: session.root }, new WeakMap(), undefined, 'Stopped');
+	const restored = loadSessions(raw, [session.root], new WeakMap()).current;
+	assert.equal(restored.turns[0].workerOutcome, 'completed');
+	assert.equal(checkpointBranch(restored, 1, 'fork', 2), undefined);
+	const fork = checkpointBranch(restored, 0, 'fork', 2);
+	assert.equal(fork.title, 'Before rename');
+	assert.equal(fork.turns.length, 1);
+	assert.equal(fork.turns[0].answer, 'Done');
+	assert.equal(fork.turns[0].check, undefined);
+	assert.deepEqual(fork.turns[0].edits, []);
+	assert.equal(restored.turns[0].edits[0].state, 'applied');
+	assert.equal(loadSessions(raw, ['/other'], new WeakMap()).current, undefined);
+});
