@@ -197,11 +197,11 @@ export async function billing(db,user,env,input,{json,requireValue:check,origin}
 }
 
 export async function fundingSources(db,user,env) {
-	const rows=await query(db,`SELECT a.team,t.name,a.ends,
+	const rows=await query(db,`SELECT a.team,t.name,t.allowed_models,a.ends,
 		(SELECT count(*) FROM billing_alerts WHERE account=a.id AND period=a.period AND seen=0 AND owner=?) AS unread
 		FROM billing_accounts a LEFT JOIN teams t ON t.id=a.team
 		WHERE (a.owner=? OR EXISTS(SELECT 1 FROM team_members m WHERE m.team=a.team AND m.owner=?
 			AND m.code_hash IS NULL AND m.role='editor')) AND a.state IN ('active','ending') ORDER BY t.name`,user,user,user).all();
-	return {teams:rows.results.filter(r=>r.team).map(({team,name})=>({team,name})),
+	return {teams:rows.results.filter(r=>r.team).map(({team,name,allowed_models})=>({team,name,allowed:JSON.parse(allowed_models)})),
 		unread:rows.results.reduce((n,r)=>n+r.unread,0),keys:Object.keys(personalKeys(env,user)).filter(k=>['openai','gemini','anthropic'].includes(k))};
 }

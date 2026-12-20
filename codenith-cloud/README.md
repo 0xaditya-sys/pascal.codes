@@ -4,6 +4,14 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Team controls in Preview 8
+
+Apply migrations through 0029 and upgrade both workers. In **Teams → Team controls**, the owner can inherit the deployment model catalog or select allowed provider/model IDs for jobs using this team's allowance. An empty selection blocks all team-funded model calls. The server checks the route before submission and again at each dispatch. A policy change cancels queued and running team jobs that have a disallowed model among their approved routes. Refresh the dashboard to see the latest options. Personal funding and personal keys are outside this policy.
+
+Removing an editor cancels their pending and running jobs on that team's allowance. A request already sent to a provider can still finish and count toward usage. Its late response cannot publish a proposal to the cancelled job.
+
+**Export audit log** downloads newline-delimited JSON for the last 30 days. It covers membership joins and removals, model policy changes and team-funded dispatch reservations from this upgrade onward. Records include a timestamp, event, membership ID or owner role, and the relevant role or model IDs. No prompts, file contents, keys or user email addresses are recorded. The automation worker prunes expired entries on its timer. Exports also prune expired entries. Team deletion removes that team's log. SSO and SCIM provisioning are still in development.
+
 ## Plans and invoices in Preview 7
 
 Apply migrations through 0028, then upgrade both workers. Billing is a sandbox. It does not collect live subscription payments. A hosted model call can still incur real provider charges. Use fixture keys and mock responses for local tests.
@@ -287,7 +295,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0028 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0029 before enabling writes on this development branch. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

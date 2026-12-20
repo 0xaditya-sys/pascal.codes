@@ -41,13 +41,15 @@ export async function reserveModel(db,user,env,job,model) {
 		AND ((? IS NULL AND (j.funding='personal-key' OR (j.funding='personal' AND NOT EXISTS(
 			SELECT 1 FROM billing_accounts WHERE owner=j.owner AND team IS NULL AND state IN ('active','ending')))))
 		 OR EXISTS(SELECT 1 FROM billing_accounts b JOIN billing_periods p ON p.account=b.id AND p.period=b.period
-			WHERE b.id=? AND b.period=? AND b.ends>? AND b.state IN ('active','ending') AND p.used<b.budget
+			WHERE b.id=? AND b.period=? AND b.ends>?
+			AND (b.team IS NULL OR EXISTS(SELECT 1 FROM teams t WHERE t.id=b.team AND
+				(t.allowed_models IS NULL OR ? IN (SELECT value FROM json_each(t.allowed_models))))) AND b.state IN ('active','ending') AND p.used<b.budget
 			AND (SELECT count(*) FROM model_attempts WHERE billing_id=b.id AND period=b.period AND owner=j.owner)<b.member_cap
 			AND ((b.team IS NULL AND b.owner=j.owner AND j.funding='personal') OR (b.team=j.funding AND
 				(b.owner=j.owner OR EXISTS(SELECT 1 FROM team_members m WHERE m.team=b.team AND m.owner=j.owner AND m.role='editor' AND m.code_hash IS NULL))))))
 		ON CONFLICT(owner,job,ordinal) DO NOTHING`,
 		job.calls.length+1,day,model,job.plan?.id??null,job.plan?.period??null,user,job.id,day,day,cap,cap,
-		job.plan?.id??null,job.plan?.id??null,job.plan?.period??null,Date.now()).run();
+		job.plan?.id??null,job.plan?.id??null,job.plan?.period??null,Date.now(),model).run();
 	return saved.meta.changes===1;
 }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // Public Worker entry point. Never forward an HTTP request to the private dashboard.
 import { receiveCommand, flushReplies } from './integrations.js';
+import { pruneAudit } from './team-admin.js';
 import { deliver, stepTeams, jobAPI } from './index.js';
 
 const minute=60000;
@@ -99,7 +100,7 @@ async function scheduled(controller,env,ctx) {
 
 export default {
 	async scheduled(controller,env,ctx) {
-		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),stepTeams(env.DB)]);
+		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),stepTeams(env.DB),pruneAudit(env.DB)]);
 	},
 	async fetch(request,env,ctx) {
 		if (new URL(request.url).pathname.startsWith('/v1/')) {

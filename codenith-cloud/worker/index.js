@@ -1,3 +1,4 @@
+import { teamAdmin, adminScript, pruneAudit } from './team-admin.js';
 import { billing, fundingPlan, fundingSources, personalKeys } from './billing.js';
 import { billingScript } from './billing-board.js';
 import { allowance, setAllowance, reserveModel, settleAttempt, projectUsage } from './allowance.js';
@@ -136,7 +137,8 @@ async function linked(db, user, key) {
 }
 // Export only account content. Keep session handles, credentials and internal owner IDs out of the archive.
 const sections = new Map([
-	['teams',['id,name,created,config,config_rev',5]],
+	['teams',['id,name,created,config,config_rev,allowed_models,policy_version',5]],
+	['team_audit',['id,team,event,subject,detail,created',100]],
 	['config_history',['team,project,version,body,replaced',6]],
 	['team_members',['id,team,label,role,expires',40]],
 	['team_tasks',['id,team,title,assignee,created,project,reviewer,version,status',100]],
@@ -165,6 +167,7 @@ const sections = new Map([
 ]);
 async function exportPage(db, user, input) {
 	if (input.section === undefined) { return json({format:'codenith-account-v1',sections:[...sections.keys()]}); }
+	if (input.section==='team_audit') { await pruneAudit(db); }
 	const cursor = input.cursor ?? 0;
 	const section = sections.get(input.section);
 	requireValue(section && Number.isSafeInteger(cursor) && cursor >= 0, 'Invalid export section or cursor.');
@@ -476,7 +479,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.9.0-preview.7';
+const release = '0.9.0-preview.8';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
@@ -750,6 +753,9 @@ async function route(request, env, ctx) {
 	}
 	if (action==='getAllowance') { return json({quota:await allowance(db,user,env),byProject:await projectUsage(db,user)}); }
 	if (action==='setAllowance') { return setAllowance(db,user,env,input.daily,{json,requireValue}); }
+	if (['teamPolicy','teamPolicySave','teamAudit'].includes(action)) {
+		return teamAdmin(db,user,input,{json,check:requireValue,models:catalog(env)});
+	}
 	if (action.startsWith('team')) { return teamAction(db,user,input,env); }
 	if (action === 'deleteAccount') { return closeAccount(rawDB,user,epoch,input); }
 	if (action === 'recoverInterrupted') {
@@ -968,6 +974,14 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 	if(kind==='gemini'){
 		requireValue(typeof funding==='string' && funding.length>0 && funding.length<=64,'Choose a billing account.');
 		plan=await fundingPlan(db,user,env,funding,requireValue);
+		if(plan && funding!=='personal'){
+			const policy=await query(db,'SELECT allowed_models FROM teams WHERE id=?',funding).first();
+			requireValue(policy,'Team unavailable.',403);
+			const allowed=JSON.parse(policy.allowed_models);
+			if(allowed!==null){
+				requireValue(routes.every(id=>allowed.includes(id)),'A selected model is blocked by team policy. Choose an allowed route.',403);
+			}
+		}
 		const quota=await usageToday(db,user,env);
 		if (trigger && quota && quota.limit !== null && quota.used >= quota.limit) {
 			const prior = await receipt();
@@ -1244,7 +1258,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <p id="teamNote" role="status"></p>
    <input aria-label="One-time invitation code" id="inviteCode" readonly hidden>
    <div id="teamControls" hidden>
-    <button id="teamBilling">Team billing</button>
+    <div class="row"><button id="teamBilling">Team billing</button><button id="teamAdmin">Team controls</button></div>
     <h2>Members</h2>
     <div id="members"></div>
     <div id="inviteControls" hidden>
@@ -1990,6 +2004,8 @@ async function teamRequest(action,fields={}){
   $('inviteControls').hidden=current.role!=='owner';
   $('teamBilling').hidden=current.role==='viewer';
   $('teamBilling').onclick=()=>openBilling(current);
+  $('teamAdmin').hidden=current.role!=='owner';
+  $('teamAdmin').onclick=()=>openControls(current);
   $('draftControls').hidden=current.role==='viewer';
   $('assignMember').replaceChildren(option('Unassigned',''));
   for(const m of members){
@@ -2090,6 +2106,7 @@ function renderRules(){
  }
 }
 ${billingScript}
+${adminScript}
 function allowanceSummary(q){
  const remaining=q.remaining===null?'No daily cap':q.remaining+' remaining';
  const warning=q.alert==='exhausted'?' · Limit reached':q.alert==='near'?' · At least 80% used':'';
@@ -2580,7 +2597,12 @@ $('route').onchange=()=>localStorage.setItem('codenith.route',$('route').value);
 $('run').onclick=()=>{
  const kind=$('kind').value, values=[...$('params').children].map(item=>item.value);
  const route=$('route').value;
- const approved=route==='auto'?state.models:[route];
+ const funding=$('funding').value;
+ const allowed=state.funding?.teams.find(t=>t.team===funding)?.allowed;
+ const approved=route==='auto'?state.models.filter(id=>!allowed||allowed.includes(id)):[route];
+ if(kind==='gemini' && (!approved.length||approved.some(id=>allowed&&!allowed.includes(id)))){
+  message('The team model policy blocks this selection. Check with your team owner.',true);return;
+ }
  if(kind==='gemini' && !confirm('Send the prompt and all saved workspace files to '+approved.join(', ')+' using '+$('funding').selectedOptions[0].textContent+'? Each attempt may incur charges.')) { return; }
  const data={kind,route,approved,funding:$('funding').value,from:values[0],to:values[1],task:values[0]};
  if(kind==='replace' || state.space.paused){post('run',data);}

@@ -6,7 +6,7 @@ dist_root="$project_root/dist"
 
 rm -rf "$dist_root"
 mkdir -p "$dist_root/server" "$dist_root/.openai"
-cp "$project_root"/worker/{index,team-projects,team-board,team-config,config-board,headless,allowance,billing,billing-board}.js "$dist_root/server/"
+cp "$project_root"/worker/{index,team-projects,team-board,team-config,config-board,headless,allowance,billing,billing-board,team-admin}.js "$dist_root/server/"
 cp "$project_root/.openai/hosting.json" "$dist_root/.openai/hosting.json"
 
 cp -R "$project_root/drizzle" "$dist_root/drizzle"
