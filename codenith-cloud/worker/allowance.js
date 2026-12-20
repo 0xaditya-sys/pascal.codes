@@ -31,15 +31,23 @@ export async function setAllowance(db,user,env,daily,{json,requireValue}) {
 // This single write checks both caps, confirms the job is still active and debits the UTC day by trigger.
 export async function reserveModel(db,user,env,job,model) {
 	const cap=dailyLimit(env)??Number.MAX_SAFE_INTEGER,day=today();
-	const saved=await query(db,`INSERT INTO model_attempts(owner,space,job,ordinal,day,model)
-		SELECT j.owner,j.space,j.id,?,?,? FROM jobs j
+	const saved=await query(db,`INSERT INTO model_attempts(owner,space,job,ordinal,day,model,funding,billing_id,period)
+		SELECT j.owner,j.space,j.id,?,?,?,j.funding,?,? FROM jobs j
 		LEFT JOIN model_usage u ON u.owner=j.owner
 		LEFT JOIN personal_allowances a ON a.owner=j.owner
 		WHERE j.owner=? AND j.id=? AND j.status='running'
 		AND (u.day IS NULL OR u.day<=?)
 		AND CASE WHEN u.day=? THEN u.used ELSE 0 END < MIN(?,COALESCE(a.daily,?))
+		AND ((? IS NULL AND (j.funding='personal-key' OR (j.funding='personal' AND NOT EXISTS(
+			SELECT 1 FROM billing_accounts WHERE owner=j.owner AND team IS NULL AND state IN ('active','ending')))))
+		 OR EXISTS(SELECT 1 FROM billing_accounts b JOIN billing_periods p ON p.account=b.id AND p.period=b.period
+			WHERE b.id=? AND b.period=? AND b.ends>? AND b.state IN ('active','ending') AND p.used<b.budget
+			AND (SELECT count(*) FROM model_attempts WHERE billing_id=b.id AND period=b.period AND owner=j.owner)<b.member_cap
+			AND ((b.team IS NULL AND b.owner=j.owner AND j.funding='personal') OR (b.team=j.funding AND
+				(b.owner=j.owner OR EXISTS(SELECT 1 FROM team_members m WHERE m.team=b.team AND m.owner=j.owner AND m.role='editor' AND m.code_hash IS NULL))))))
 		ON CONFLICT(owner,job,ordinal) DO NOTHING`,
-		job.calls.length+1,day,model,user,job.id,day,day,cap,cap).run();
+		job.calls.length+1,day,model,job.plan?.id??null,job.plan?.period??null,user,job.id,day,day,cap,cap,
+		job.plan?.id??null,job.plan?.id??null,job.plan?.period??null,Date.now()).run();
 	return saved.meta.changes===1;
 }
 
@@ -51,9 +59,9 @@ export async function settleAttempt(db,user,job,receipt) {
 }
 
 export async function projectUsage(db,user) {
-	return (await query(db,`SELECT space,model,count(*) AS attempts,
+	return (await query(db,`SELECT space,model,funding,count(*) AS attempts,
 		SUM(outcome='pending') AS pending,SUM(micros IS NULL) AS unpriced,
 		COALESCE(SUM(micros),0) AS micros,COALESCE(SUM(input_tokens),0) AS inputTokens,
 		COALESCE(SUM(output_tokens),0) AS outputTokens
-		FROM model_attempts WHERE owner=? AND day=? GROUP BY space,model ORDER BY space,model`,user,today()).all()).results;
+		FROM model_attempts WHERE owner=? AND day=? GROUP BY space,model,funding ORDER BY space,model`,user,today()).all()).results;
 }

@@ -4,13 +4,39 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Plans and invoices in Preview 7
+
+Apply migrations through 0028, then upgrade both workers. Billing is a sandbox. It does not collect live subscription payments. A hosted model call can still incur real provider charges. Use fixture keys and mock responses for local tests.
+
+1. Open **Plans and invoices** for a personal plan or **Teams → Team billing** for the selected team. Only the owner can subscribe, manage renewal, change limits, acknowledge alerts or download invoices. Editors can view their own allowance and total usage. Viewers have no billing access.
+2. Start a sandbox subscription. Set a monthly budget in hosted model requests up to the included allowance. Teams can also set a common monthly cap per member. Zero blocks new requests. Set a warning percentage between 1 and 100.
+3. In a saved workspace choose a model and **Request allowance**. Choose the team explicitly to use its pool. The job and its files stay private. A retry uses its original funding source. An exhausted or inaccessible team does not switch to personal funding. Existing daily limits also apply.
+4. Review **Usage and limits** for today's breakdown. Each hosted attempt, including fallbacks and retries, consumes one request. An in-flight cancellation discards the job result but keeps the reservation. A failed or unpriced attempt still counts. Team totals survive removal of the member or workspace.
+5. The billing screen shows current-period usage and warnings. The owner's sidebar shows unread alerts after a workspace refresh or a job update. Warning and exhaustion messages are recorded at most once each per period. Mark them read from the plan. The current balance remains visible after acknowledgement.
+
+### Local simulator
+
+The default `BILLING_MODE=sandbox` uses calendar months in UTC. Sample personal and team plans include 100 and 500 requests respectively, with illustrative flat fees of USD 10 and USD 40. Set `PERSONAL_MONTHLY_REQUESTS` and `TEAM_MONTHLY_REQUESTS` to positive integer allowances before creating a plan. A sandbox invoice is generated on first use of a period. Download the text invoice for its dates, included requests, usage at download, sample fee and zero amount due. The dashboard shows the last 24 issued invoices. Cancellation stops renewal at month end. Resume before it ends to keep renewing. Changing a limit or resuming a plan does not reset usage.
+
+An unconfigured personal account retains the deployment's existing request policy. Set `REQUIRE_SUBSCRIPTION=1` to require a plan for hosted keys on every account. Do not treat this simulator as payment verification.
+
+### Stripe test adapter
+
+Use a separate test deployment and database. Set `BILLING_MODE=stripe-test`, save `STRIPE_TEST_SECRET` as a private worker secret, and configure `STRIPE_PERSONAL_PRICE` and `STRIPE_TEAM_PRICE` with recurring monthly Stripe test price IDs. Enable the [test customer portal](https://docs.stripe.com/customer-management) with cancellation controls. Keep quantity at one and disable switching to unsupported prices. Live keys are rejected. Never put keys in the public worker configuration, shared project, source or browser.
+
+Use **Open test checkout** and follow the Stripe link. After returning, refresh the original personal or team billing screen. The private worker queries Stripe on demand and before admitting a hosted job. It checks the customer, price, quantity, period and subscription status. The return link cannot activate a plan. A provider error blocks admission. For Stripe plans use **Manage in Stripe** to manage renewal, then refresh. Test invoices open on the provider's hosted page or download through a supplied PDF link. Deleting local data does not delete external test customer records. Release automation exercises simulated Stripe responses. Operators should test their own price, portal and invoice settings in a Stripe sandbox.
+
+### Personal model keys
+
+Operators may provision a private worker secret `PERSONAL_PROVIDER_KEYS` containing a JSON object keyed by the gateway's authenticated user ID. Each value maps provider names such as `gemini` or `openai` to that user's own key. Only use this option with the user's consent. Choose **Personal key** for an already configured provider route. Automatic fallback requires a personal key for every selected provider. Personal-key calls count toward daily safety limits and appear separately in usage. They never use a monthly plan or a team pool. Provider pricing still applies. Remove the external secret separately when deprovisioning the account.
+
 ## Usage and limits in Preview 7
 
-Apply migrations through 0027 before deploying both development workers. Open a saved workspace and choose **Background agent → Usage and limits**. The daily cap applies across the signed-in account's hosted projects. Choose zero to pause model calls or clear the field to remove your personal cap. The lower of the personal and deployment limits applies. The dashboard warns at 80% and when no requests remain. The counter resets at midnight UTC.
+Apply migrations through 0028 before deploying both workers. Open a saved workspace and choose **Background agent → Usage and limits**. The daily cap applies across the signed-in account's hosted projects. Choose zero to pause model calls or clear the field to remove your personal cap. The lower of the personal and deployment limits applies. The dashboard warns at 80% and when no requests remain. The counter resets at midnight UTC.
 
 Each hosted attempt reserves one slot immediately before dispatch. Automatic fallbacks and explicit retries each need their own slot. If a request fails, times out or returns after cancellation, it still used a slot. Cancellation prevents a late result from changing the job outcome. Offline operations, including the jobs API checks, do not consume these slots.
 
-The project breakdown starts with this upgrade. Existing account totals remain intact. Each row groups today's attempts by saved workspace and provider/model. Attempts waiting for a receipt are pending and also count as unpriced. The cost estimate uses only responses with known usage and configured rates. Removed workspaces are grouped together. Deleting the account clears the ledger and personal limit. This is usage tracking only. Subscriptions, invoices and shared team budgets are still in development.
+The project breakdown starts with this upgrade. Existing account totals remain intact. Each row groups today's attempts by saved workspace and provider/model. Attempts waiting for a receipt are pending and also count as unpriced. The cost estimate uses only responses with known usage and configured rates. Removed workspaces are grouped together. Deleting the account clears the ledger and personal limit. Estimated model costs are separate from simulated subscription fees.
 
 ## Headless jobs in Preview 6
 
@@ -261,7 +287,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0027 before enabling writes on this development branch. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0028 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

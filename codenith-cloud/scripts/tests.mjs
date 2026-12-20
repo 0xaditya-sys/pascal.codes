@@ -1591,3 +1591,227 @@ test('Preview 7 counts a provider receipt after cancellation without publishing 
 	assert.equal(summary.byProject[0].micros,2100);
 	assert.equal((await call()).jobs[0].status,'cancelled');
 });
+
+const subscribePlan={action:'billingSubscribe',confirm:true,mode:'sandbox'};
+const reviewJob=space=>({action:'run',space,rev:1,kind:'gemini',task:'Review'});
+test('billing sandbox issues one personal invoice per period and supports budgets, cancellation, resumption and expiry',async ctx=>{
+	const {env,create,call,pending}=fixture(ctx);
+	providers(env);
+	env.REQUIRE_SUBSCRIPTION='1';
+	const space=await create();
+	assert.equal((await call(reviewJob(space))).status,409);
+	assert.equal((await call({...subscribePlan,confirm:false})).status,400);
+	await Promise.all([call(subscribePlan),call(subscribePlan)]);
+	const account=await call({action:'billingRead'});
+	assert.equal(account.invoices.length,1);
+	assert.equal(account.state,'active');
+	assert.equal(account.kind,'personal');
+	assert.equal((await call({action:'billingRead'},'stranger')).invoices.length,0);
+	const budget={action:'billingBudget',version:account.version,budget:2,threshold:50};
+	assert.equal((await call({...budget,budget:101})).status,400);
+	assert.equal((await call(budget)).budget,2);
+	assert.equal((await call(budget)).status,409);
+	ctx.mock.method(globalThis,'fetch',async()=>answer());
+	assert.equal((await call(reviewJob(space))).status,202);
+	await Promise.all(pending);
+	const billed=await call({action:'billingRead'});
+	assert.equal(billed.used,1);
+	assert.equal(billed.invoices[0].used,1);
+	assert.equal(billed.alerts[0].level,'warning');
+	assert.equal((await call()).funding.unread,1);
+	await call({action:'billingSeen',period:billed.period});
+	assert.equal((await call()).funding.unread,0);
+	const cancel=version=>call({action:'billingCancel',version,confirm:true});
+	const ending=await cancel(billed.version);
+	assert.equal(ending.state,'ending');
+	const resumed=await call({action:'billingResume',confirm:true,version:ending.version});
+	assert.equal(resumed.state,'active');
+	assert.equal(resumed.invoices.length,1);
+	await cancel(resumed.version);
+	await env.DB.prepare('UPDATE billing_accounts SET ends=1').bind().run();
+	assert.equal((await call({action:'billingRead'})).state,'cancelled');
+	assert.equal((await call(reviewJob(space))).status,409);
+	const sameMonth=await call(subscribePlan);
+	assert.equal(sameMonth.used,1);
+	assert.equal(sameMonth.invoices.length,1);
+});
+
+test('team subscription isolates invoices, admits editors, enforces a shared last slot and revokes future dispatch',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	providers(env);
+	const team=(await call({action:'teamCreate',name:'Team'})).id;
+	const mine=await create();
+	const editor=(await call({action:'create',name:'Private editor',files:{'app.js':'personal'}},'editor')).id;
+	const invite=async(role,label)=>{
+		const {code,id}=await call({action:'teamInvite',team,role,label});
+		await call({action:'teamJoin',code},label);
+		return id;
+	};
+	const member=await invite('editor','editor');
+	await invite('viewer','viewer');
+	const read=user=>call({action:'billingRead',team},user);
+	assert.equal((await call({...subscribePlan,team},'editor')).status,403);
+	const plan=await call({...subscribePlan,team});
+	assert.equal(plan.kind,'team');
+	assert.equal(plan.invoices.length,1);
+	assert.equal((await read('viewer')).status,403);
+	assert.deepEqual((await read('editor')).invoices,[]);
+	const config={action:'billingBudget',team,version:plan.version,budget:1,threshold:50,memberCap:1};
+	assert.equal((await call(config,'editor')).status,403);
+	assert.equal((await call(config)).budget,1);
+	let dispatched=0;
+	ctx.mock.method(globalThis,'fetch',async()=>{dispatched++;return answer();});
+	const run=(space,user)=>call({...reviewJob(space),funding:team},user);
+	await Promise.all([run(mine,'me'),run(editor,'editor')]);
+	await Promise.all(pending);
+	assert.equal(dispatched,1);
+	const full=await read('me');
+	assert.equal(full.used,1);
+	assert.equal(full.alerts[0].level,'exhausted');
+	assert.equal(full.alerts.length,1);
+	assert.ok(!JSON.stringify(full).includes('Private editor'));
+	assert.equal((await run(editor,'editor')).status,429);
+	const increased=await call({...config,version:full.version,budget:4,memberCap:1});
+	const held=(await read('editor')).mine===1;
+	assert.equal((await run(editor,'editor')).status,held?429:202);
+	await Promise.all(pending);
+	assert.equal((await run(editor,'editor')).status,429);
+	assert.equal((await call({...config,version:increased.version,budget:4,memberCap:4})).status,200);
+	const used=(await read('me')).used;
+	await call({action:'teamRemove',team,member});
+	assert.equal((await run(editor,'editor')).status,403);
+	assert.equal((await read('editor')).status,403);
+	await call({action:'deleteAccount',confirmation:'DELETE'},'editor');
+	assert.equal((await read('me')).used,used);
+	await call({action:'teamDelete',team,confirm:true});
+	assert.equal((await call({action:'accountExport',section:'billing_periods'})).rows.length,0);
+});
+
+test('plan ledger counts failed, retried and cancelled model calls once and stops automatic fallback at a hard cap',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	const plan=await call(subscribePlan);
+	const cap={action:'billingBudget',version:plan.version,budget:1,threshold:80};
+	const saved=await call(cap);
+	const approved=(await call()).models;
+	let n=0,release,started;
+	const hold=new Promise(r=>release=r),ready=new Promise(r=>started=r);
+	ctx.mock.method(globalThis,'fetch',async()=>{
+		n++;
+		if(n===1){return new Response(null,{status:503});}
+		if(n===3){started();await hold;}
+		return answer();
+	});
+	const first=await call({...reviewJob(space),route:'auto',approved});
+	await Promise.all(pending);
+	assert.equal(n,1);
+	assert.equal((await call()).jobs[0].status,'failed');
+	await call({...cap,budget:3,version:saved.version});
+	assert.equal((await call({action:'retry',job:first.id,space,rev:1,confirmModel:true})).status,202);
+	await Promise.all(pending);
+	const {id}=await call(reviewJob(space));
+	await ready;
+	await call({action:'cancel',job:id,space});
+	release();
+	await Promise.all(pending);
+	const bill=await call({action:'billingRead'});
+	assert.equal(bill.used,3);
+	assert.equal(bill.invoices[0].used,3);
+	assert.equal((await call()).jobs[0].status,'cancelled');
+	assert.equal((await call(reviewJob(space))).status,429);
+	assert.equal(n,3);
+});
+
+test('personal provider keys stay server-side and do not draw subscription requests',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	const plan=await call(subscribePlan);
+	await call({action:'billingBudget',version:plan.version,budget:0,threshold:50});
+	assert.equal((await call(reviewJob(space))).status,429);
+	const personal={...reviewJob(space),funding:'personal-key'};
+	assert.equal((await call(personal)).status,409);
+	env.PERSONAL_PROVIDER_KEYS=JSON.stringify({me:{gemini:'provider-test-fixture'}});
+	const sent=[];
+	ctx.mock.method(globalThis,'fetch',async(url,options)=>{sent.push(options.headers.Authorization);return answer();});
+	assert.equal((await call(personal)).status,202);
+	await Promise.all(pending);
+	assert.deepEqual(sent,['Bearer provider-test-fixture']);
+	assert.equal((await call({action:'billingRead'})).used,0);
+	const summary=await call({action:'getAllowance'});
+	assert.equal(summary.byProject[0].funding,'personal-key');
+	assert.equal(summary.quota.used,1);
+	assert.ok(!JSON.stringify(await call()).includes('provider-test-fixture'));
+	assert.deepEqual((await call(null,'other')).funding.keys,[]);
+});
+
+test('Stripe test checkout uses scoped customers, refreshes entitlements, filters invoices and fails closed on provider errors',async ctx=>{
+	const {env,call,create}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	env.BILLING_MODE='stripe-test';
+	env.STRIPE_PERSONAL_PRICE='price_Demo';
+	const subscribe={...subscribePlan,mode:'stripe-test'};
+	const seen=[];
+	let paid=false,broken=false;
+	ctx.mock.method(globalThis,'fetch',async(endpoint,opts)=>{
+		const path=new URL(endpoint).pathname;
+		seen.push(path);
+		assert.equal(opts.headers.Authorization,'Bearer sk_test_fixture');
+		assert.equal(opts.redirect,'error');
+		if(broken){return new Response(null,{status:503});}
+		if(path==='/v1/customers'){assert.ok(opts.headers['Idempotency-Key']);return Response.json({id:'cus_demo'});}
+		if(path==='/v1/checkout/sessions' && opts.method==='POST'){
+			assert.equal(opts.body.get('customer'),'cus_demo');
+			assert.equal(opts.body.get('line_items[0][price]'),'price_Demo');
+			assert.equal(opts.body.get('success_url'),'https://example.test/#billing');
+			return Response.json({url:'https://checkout.stripe.com/c/pay/test'});
+		}
+		if(path==='/v1/billing_portal/sessions'){return Response.json({url:'https://billing.stripe.com/test'});}
+		if(path==='/v1/invoices'){return Response.json({data:[{customer:'cus_demo',id:'in_1',total:2000,currency:'usd',status:'paid',created:1,
+			hosted_invoice_url:'https://invoice.stripe.com/test',invoice_pdf:'https://untrusted.test/file'},{customer:'cus_unrelated',id:'private'}]});}
+		if(path==='/v1/subscriptions' && paid){
+			const now=Math.floor(Date.now()/1000);
+			return Response.json({data:[{customer:'cus_demo',status:'active',items:{data:[{price:{id:env.STRIPE_PERSONAL_PRICE,recurring:{interval:'month',interval_count:1}},
+				quantity:1,current_period_start:now-60,current_period_end:now+10000}]}}]});
+		}
+		return Response.json({data:[]});
+	});
+	env.STRIPE_TEST_SECRET='invalid';
+	assert.equal((await call(subscribe)).status,503);
+	assert.equal(seen.length,0);
+	env.STRIPE_TEST_SECRET='sk_test_fixture';
+	assert.equal((await call(subscribe)).url,'https://checkout.stripe.com/c/pay/test');
+	assert.equal((await call(reviewJob(space))).status,409);
+	paid=true;
+	const summary=await call({action:'billingRead'});
+	assert.equal(summary.state,'active');
+	assert.equal(summary.invoices.length,1);
+	assert.equal(summary.invoices[0].pdf,null);
+	assert.equal((await call({action:'billingPortal'})).url,'https://billing.stripe.com/test');
+	assert.ok(!JSON.stringify(summary).includes('sk_test'));
+	broken=true;
+	assert.equal((await call(reviewJob(space))).status,503);
+});
+
+test('renewal opens a fresh period once and keeps the last invoice while upcoming limits stay in force',async ctx=>{
+	const {env,call}=fixture(ctx);
+	const plan=await call(subscribePlan);
+	await call({action:'billingBudget',version:plan.version,budget:3,threshold:100});
+	const last=Date.UTC(new Date(plan.period).getUTCFullYear(),new Date(plan.period).getUTCMonth()-1,1);
+	await env.DB.prepare('UPDATE billing_periods SET period=?,ends=?,used=3').bind(last,plan.period).run();
+	await env.DB.prepare('UPDATE billing_accounts SET period=?,ends=?').bind(last,plan.period).run();
+	await Promise.all([call({action:'billingRead'}),call({action:'billingRead'})]);
+	const next=await call({action:'billingRead'});
+	assert.equal(next.invoices.length,2);
+	assert.equal(next.budget,3);
+	assert.equal(next.used,0);
+	assert.equal(next.invoices[1].used,3);
+	assert.equal(next.invoices[1].id,plan.invoices[0].id);
+	assert.equal(next.period,plan.period);
+	await call({action:'deleteAccount',confirmation:'DELETE'});
+	for(const tab of ['billing_accounts','billing_periods','billing_alerts']){
+		assert.equal((await env.DB.prepare('SELECT COUNT(*) n FROM '+tab).bind().first()).n,0);
+	}
+});

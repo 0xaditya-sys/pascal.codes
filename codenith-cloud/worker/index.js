@@ -1,3 +1,5 @@
+import { billing, fundingPlan, fundingSources, personalKeys } from './billing.js';
+import { billingScript } from './billing-board.js';
 import { allowance, setAllowance, reserveModel, settleAttempt, projectUsage } from './allowance.js';
 import { tokens, headless } from './headless.js';
 import { advanceTeam, collaborate } from './team-projects.js';
@@ -91,7 +93,7 @@ async function gateway(db, user, env, job, files) {
 			try {
 				response = await fetch(endpoints[provider], {
 					method:'POST', redirect:'error', signal:AbortSignal.timeout(8000),
-					headers:{'Content-Type':'application/json', Authorization:'Bearer ' + env[provider.toUpperCase() + '_API_KEY']},
+					headers:{'Content-Type':'application/json', Authorization:'Bearer ' + (job.funding==='personal-key'?personalKeys(env,user)[provider]:env[provider.toUpperCase() + '_API_KEY'])},
 					body:JSON.stringify(body)
 				});
 			} catch (error) {
@@ -153,8 +155,11 @@ const sections = new Map([
 	['threads', ['id,title,transcript,draft,rev,modified', 6]],
 	['sync_points', ['id,rev,title,label,modified,doc', 1]],
 	['jobs', ['id,space,rev,kind,task,status,created,report,changes,retry_parent,attempt,route,approved,calls', 8]],
+	['billing_accounts',['id,team,mode,state,period,ends,included,budget,member_cap,threshold,version',10]],
+	['billing_periods',['account,period,ends,used,included,cents,invoice',50]],
+	['billing_alerts',['account,period,level,used,budget,created,seen',50]],
 	['personal_allowances',['daily',1]],
-	['model_attempts',['space,job,ordinal,day,model,outcome,input_tokens,output_tokens,micros',100]],
+	['model_attempts',['space,job,ordinal,day,model,outcome,input_tokens,output_tokens,micros,funding,period',100]],
 	['model_usage', ['day,used', 1]],
 	['model_cost', ['day,model,attempts,unpriced,micros', 100]]
 ]);
@@ -387,7 +392,7 @@ async function execute(db, user, job, files, env) {
 		await transition('running', 'completed', report, changes);
 	} catch (error) {
 		await transition('running', 'failed', error instanceof RangeError && error.message === 'quota' ?
-			'Daily model request limit reached. Resets at 00:00 UTC.' : 'Job failed. Check the request, model configuration and workspace size before retrying.');
+			'Daily model limit or monthly allowance reached. Check your plan and team membership.' : 'Job failed. Check the request, model configuration and workspace size before retrying.');
 	}
 }
 // A checkpoint is a single atomic insert, guarded by its predecessor revision.
@@ -706,7 +711,7 @@ async function route(request, env, ctx) {
 		const jobs = [];
 		if (space) {
 			space.files = JSON.parse(space.files);
-			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent,route,approved,calls,(SELECT source FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS source,(SELECT issue_url FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS issueUrl FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
+			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent,route,approved,calls,funding,(SELECT source FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS source,(SELECT issue_url FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS issueUrl FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
 			const threads=(await query(db,`SELECT t.job,t.stage,t.approved_pr,t.attempts,t.next_try,t.destination,t.scope,s.repository,s.source
 				FROM job_threads t JOIN subscriptions s ON t.subscription=s.id AND t.owner=s.owner AND t.space=s.space WHERE t.owner=? AND t.space=?`,user,space.id).all()).results;
 			for (const row of rows.results) {
@@ -725,7 +730,7 @@ async function route(request, env, ctx) {
 		const reviews = (await query(db,"SELECT space,kind,status,created FROM jobs WHERE owner=? AND (kind='gemini' OR changes!='{}') ORDER BY created DESC LIMIT 100",user).all()).results;
 		const costs = (await query(db, 'SELECT model,attempts,micros,unpriced FROM model_cost WHERE owner=? AND day=?',user,utcDay()).all()).results;
 		const subscriptions=space ? (await query(db,'SELECT id,source,kind,repository,clock,zone,delegate_id FROM subscriptions WHERE owner=? AND space=? ORDER BY created',user,space.id).all()).results : [];
-		return json({ subscriptions, models:catalog(env),costs,quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
+		return json({ funding:await fundingSources(db,user,env), subscriptions, models:catalog(env),costs,quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
@@ -739,6 +744,10 @@ async function route(request, env, ctx) {
 	const { action, space, rev } = input;
 	if(action.startsWith('sync')){return syncAction(db,user,input);}
 	requireValue(size(raw)<=70000,'Request too large.',413);
+	if (action==='billingSources') { return json(await fundingSources(db,user,env)); }
+	if (['billingRead','billingSubscribe','billingCancel','billingResume','billingBudget','billingSeen','billingPortal'].includes(action)) {
+		return billing(db,user,env,input,{json,requireValue,origin:url.origin});
+	}
 	if (action==='getAllowance') { return json({quota:await allowance(db,user,env),byProject:await projectUsage(db,user)}); }
 	if (action==='setAllowance') { return setAllowance(db,user,env,input.daily,{json,requireValue}); }
 	if (action.startsWith('team')) { return teamAction(db,user,input,env); }
@@ -903,7 +912,7 @@ async function route(request, env, ctx) {
 	}
 	let parent = null;
 	if (action === 'retry') {
-		parent = await query(db, "SELECT id,kind,task,attempt,route,approved FROM jobs WHERE owner=? AND space=? AND id=? AND rev=? AND status='failed' AND attempt<3",user,space,String(input.job),rev).first();
+		parent = await query(db, "SELECT id,kind,task,attempt,route,approved,funding FROM jobs WHERE owner=? AND space=? AND id=? AND rev=? AND status='failed' AND attempt<3",user,space,String(input.job),rev).first();
 		requireValue(parent, 'Retry only a failed job on its original revision, up to two times.',409);
 		if (parent.kind === 'gemini') {
 			requireValue(modelEnabled(env) && input.confirmModel === true,'Confirm resending the saved files and prompt to the original models.',409);
@@ -950,7 +959,15 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 	const id = crypto.randomUUID();
 	const routes = kind === 'gemini' ? routePlan(env,input,parent,size(task)+size(current.files)) : [];
 	const route = routes.length > 1 ? 'auto' : routes[0] ?? null;
+	const funding=kind==='gemini'?(parent?.funding??input.funding??'personal'):'personal';
+	let plan=null;
+	if (funding==='personal-key') {
+		const keys=personalKeys(env,user);
+		requireValue(routes.every(id=>typeof keys[id.split('/')[0]]==='string' && keys[id.split('/')[0]].trim()),'Configure a personal key for every selected provider or pin a model.',409);
+	}
 	if(kind==='gemini'){
+		requireValue(typeof funding==='string' && funding.length>0 && funding.length<=64,'Choose a billing account.');
+		plan=await fundingPlan(db,user,env,funding,requireValue);
 		const quota=await usageToday(db,user,env);
 		if (trigger && quota && quota.limit !== null && quota.used >= quota.limit) {
 			const prior = await receipt();
@@ -959,11 +976,11 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 		requireValue(quota && (quota.limit===null || quota.used<quota.limit),'Daily model request limit reached. Resets at 00:00 UTC.',429);
 	}
 	const created = Date.now();
-	const enqueue = `INSERT OR IGNORE INTO jobs (id,owner,space,rev,kind,task,status,created,retry_parent,attempt,route,approved)
-		SELECT ?,?,?,?,?,?,'queued',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=?)
+	const enqueue = `INSERT OR IGNORE INTO jobs (id,owner,space,rev,kind,task,status,created,retry_parent,attempt,route,approved,funding)
+		SELECT ?,?,?,?,?,?,'queued',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=?)
 		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>? AND status IN ('running','queued'))<3
 		AND (SELECT COUNT(*) FROM jobs WHERE owner=? AND created>?)<20`;
-	const args = [id,user,space,rev,kind,task,created,parent?.id ?? null,(parent?.attempt ?? 0)+1,route,JSON.stringify(routes),space,user,rev,user,created-45000,user,created-60000];
+	const args = [id,user,space,rev,kind,task,created,parent?.id ?? null,(parent?.attempt ?? 0)+1,route,JSON.stringify(routes),funding,space,user,rev,user,created-45000,user,created-60000];
 	let inserted;
 	if (trigger) {
 		// Commit the receipt with the job. Keep it even after the 50-job history rolls over.
@@ -992,7 +1009,7 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 	requireValue(inserted.meta.changes, 'Workspace changed, retry already submitted or job limit reached. Refresh the job list.', 409);
 	// Offline checks are fast. Give clients that requested cancellation a brief queued window.
 	const ready=cancellable?new Promise(resolve=>setTimeout(resolve,2500)):Promise.resolve();
-	ctx.waitUntil(ready.then(()=>execute(db,user,{ id,kind,task,routes,calls:[] },files,env)).then(() =>
+	ctx.waitUntil(ready.then(()=>execute(db,user,{ id,kind,task,routes,calls:[],plan,funding },files,env)).then(() =>
 		query(db, 'DELETE FROM jobs WHERE owner=? AND space=? AND id NOT IN (SELECT id FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 50)', user,space,user,space).run()));
 	return json({ id }, 202);
 }
@@ -1103,6 +1120,12 @@ summary{cursor:pointer}
 #automations input,#automations select,#hookDialog input{display:block;width:100%;margin:4px 0 10px}
 #automations p,#rules .entry{margin:10px 0;overflow-wrap:anywhere}
 #automations label,#automations p{font-size:.86rem}
+#billingPanel{width:min(620px,94vw);max-height:92dvh;overflow:auto;overflow-wrap:anywhere}
+#billingPanel .row{flex-wrap:wrap;justify-content:space-between;gap:8px;margin:10px 0}
+#billingPanel input{max-width:100%;width:9em}
+#billingPanel progress{width:100%;accent-color:var(--mint)}
+#billingPanel h2{font-size:1rem;margin-top:20px}
+#billingPanel .warn{color:#ffbf67}
 #allowancePanel{max-height:92dvh;overflow:auto;overflow-wrap:anywhere}
 #allowancePanel .row{justify-content:space-between}
 #allowancePanel input{max-width:100%}
@@ -1188,6 +1211,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <button id="threads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg> Desktop threads</button>
  <a class="launchAgent" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml" title="Run an autonomous task in the public pascal.codes repository"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg> Cloud agents ↗</a>
  <button id="environments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 0 1-.7-9A7 7 0 0 1 19 10a4 4 0 0 1-1 8Z"/></svg> Environments</button>
+ <button id="billingOpen">Plans and invoices</button>
  <button id="teamOpen"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M2 20v-1a7 7 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6m2 3a6 6 0 0 1 4 6"/></svg> Teams</button>
  <button id="new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11Z"/></svg> New workspace</button>
  <h2>Workspaces</h2><nav id="spaces"></nav>
@@ -1220,6 +1244,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <p id="teamNote" role="status"></p>
    <input aria-label="One-time invitation code" id="inviteCode" readonly hidden>
    <div id="teamControls" hidden>
+    <button id="teamBilling">Team billing</button>
     <h2>Members</h2>
     <div id="members"></div>
     <div id="inviteControls" hidden>
@@ -1264,7 +1289,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
   </div>
   <section class="jobs">
    <strong>Background agent</strong><small id="quota" hidden></small>
-   <div id="routing" hidden><label for="route">Review model</label><select id="route"></select></div>
+   <div id="routing" hidden><label for="route">Review model</label><select id="route"></select><label for="funding">Request allowance</label><select id="funding"></select></div>
    <label for="kind">Task</label>
    <select id="kind"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option><option value="replace">Replace text across files</option></select>
    <div id="params"></div><p id="hint"></p><button id="run" class="primary">Run on saved files</button>
@@ -1374,6 +1399,10 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <div role="status" id="repoMessage"></div><label for="ref">Branch, tag or commit</label><input list="branches" id="ref" placeholder="Default branch" maxlength="140">
  <div class="row"><button class="primary">Load draft</button><button id="skip" type="button">Cancel</button></div>
 </form></dialog>
+<dialog id="billingPanel" aria-labelledby="billingHeading">
+ <div class="row"><strong id="billingHeading">Plans and invoices</strong><button id="billingDone">Done</button></div>
+ <p id="billingNote" role="status"></p><div id="billingBody"></div>
+</dialog>
 <dialog id="allowancePanel" aria-labelledby="allowanceHeading">
  <div class="row"><strong id="allowanceHeading">Usage and limits</strong><button id="allowanceClose">Done</button></div>
  <p id="allowanceSummary"></p>
@@ -1891,6 +1920,7 @@ function update(data, path, home=false) {
  }));
  if (state.model && !$('kind').querySelector('[value="gemini"]')) { $('kind').append(option('AI code review','gemini')); }
  $('routing').hidden=!state.model;
+ showFunding(state.funding);
  const saved=localStorage.getItem('codenith.route');
  $('route').replaceChildren(option('Auto · allow fallback','auto'),...state.models.map(id=>option('Pin · '+id,id)));
  if(saved && saved!=='auto' && !state.models.includes(saved)){
@@ -1918,7 +1948,7 @@ function post(action, data = {}) {
   const id = action === 'create' ? result.id : action === 'delete' ? undefined : s.id;
   if (action === 'trigger' || action === 'run' || action === 'retry' || action === 'cancel') {
    const data = await request(null,id);
-   state.subscriptions=data.subscriptions; state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
+   state.subscriptions=data.subscriptions; state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; showFunding(data.funding); jobs();
    message(action !== 'cancel' ? 'Job submitted. You can close this tab and return later.' : 'Job cancelled. Any result will be discarded.');
   } else {
    update(await request(null,id),active,action==='delete');
@@ -1958,6 +1988,8 @@ async function teamRequest(action,fields={}){
   $('teamSelect').value=current.id;
   const {members,tasks,projects}=await request({action:'teamRead',team:current.id});
   $('inviteControls').hidden=current.role!=='owner';
+  $('teamBilling').hidden=current.role==='viewer';
+  $('teamBilling').onclick=()=>openBilling(current);
   $('draftControls').hidden=current.role==='viewer';
   $('assignMember').replaceChildren(option('Unassigned',''));
   for(const m of members){
@@ -2057,6 +2089,7 @@ function renderRules(){
   $('rules').append(entry);
  }
 }
+${billingScript}
 function allowanceSummary(q){
  const remaining=q.remaining===null?'No daily cap':q.remaining+' remaining';
  const warning=q.alert==='exhausted'?' · Limit reached':q.alert==='near'?' · At least 80% used':'';
@@ -2086,7 +2119,7 @@ $('allowanceOpen').onclick=async()=>{
    const name=state.spaces.find(s=>s.id===row.space)?.name||'Removed project';
    const cost=row.attempts>row.unpriced?'~$'+(row.micros/1e6).toFixed(6):'Cost unknown';
    const item=el('div','','entry');
-   item.append(el('strong',name+' · '+row.model),el('p',row.attempts+' attempts · '+row.inputTokens+' input tokens · '+row.outputTokens+' output tokens · '+cost+' · '+row.unpriced+' unpriced · '+row.pending+' pending'));
+   item.append(el('strong',name+' · '+row.model+' · '+fundingName(row.funding)),el('p',row.attempts+' attempts · '+row.inputTokens+' input tokens · '+row.outputTokens+' output tokens · '+cost+' · '+row.unpriced+' unpriced · '+row.pending+' pending'));
    $('projectUsage').append(item);
   }
  }catch(error){if(live()){$('allowanceSummary').textContent=error.message;}return;}
@@ -2234,7 +2267,7 @@ function jobs() {
    link.rel='noopener noreferrer';
    card.append(link);
   }
-  if(job.route){card.append(el('small',job.route==='auto'?'Auto':'Pinned · '+job.route));}
+  if(job.route){card.append(el('small',fundingName(job.funding)));card.append(el('small',job.route==='auto'?'Auto':'Pinned · '+job.route));}
   for(const c of job.calls){
    card.append(el('small',c.id+' · '+c.status+(c.input===null?'':' · '+c.input+' in / '+c.output+' out')+' · '+(c.micros===null?'cost unknown':'~$'+(c.micros/1e6).toFixed(6))));
   }
@@ -2243,7 +2276,7 @@ function jobs() {
    card.append(button('Retry',()=>{
     if(dirty){message('Save or discard your edits first.',true);return;}
     const confirmModel=job.kind==='gemini';
-    if(confirmModel && !confirm('Send the original prompt and files again via '+(job.approved.join(', ')||'Gemini')+'? This may incur another charge.')){return;}
+    if(confirmModel && !confirm('Send the original prompt and files again via '+(job.approved.join(', ')||'Gemini')+' using the original allowance? This may incur another charge.')){return;}
     post('retry',{job:job.id,confirmModel});
    }));
   }
@@ -2263,7 +2296,7 @@ function refresh() {
  const id = state.space.id;
  request(null,id).then(data=>{
   if (state.space?.id !== id || data.space?.id !== id) { return; }
-  state.subscriptions=data.subscriptions; state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
+  state.subscriptions=data.subscriptions; state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; showFunding(data.funding); jobs();
   if (data.space.rev !== state.space.rev) { message('Another session saved changes. Copy unsaved work before reopening the workspace.',true); }
  }).catch(e=>message(e.message,true));
 }
@@ -2548,8 +2581,8 @@ $('run').onclick=()=>{
  const kind=$('kind').value, values=[...$('params').children].map(item=>item.value);
  const route=$('route').value;
  const approved=route==='auto'?state.models:[route];
- if(kind==='gemini' && !confirm('Send the prompt and all saved workspace files to '+approved.join(', ')+'? Each attempt may incur charges.')) { return; }
- const data={kind,route,approved,from:values[0],to:values[1],task:values[0]};
+ if(kind==='gemini' && !confirm('Send the prompt and all saved workspace files to '+approved.join(', ')+' using '+$('funding').selectedOptions[0].textContent+'? Each attempt may incur charges.')) { return; }
+ const data={kind,route,approved,funding:$('funding').value,from:values[0],to:values[1],task:values[0]};
  if(kind==='replace' || state.space.paused){post('run',data);}
  else{post('trigger',{...data,source:'manual',event:crypto.randomUUID(),confirmModel:kind==='gemini'});}
 };
@@ -2565,6 +2598,7 @@ load().then(()=>{
   watchPoints();setInterval(watchPoints,8500);
  }
  if (location.hash==='#sync' && state) { $('syncOpen').click(); }
+ if(location.hash==='#billing' && state){openBilling();}
  if (location.hash==='#account' && state) { $('settingsButton').click(); }
  const code=new URLSearchParams(location.search).get('github');
  if (code) { history.replaceState(null,'','/');message(code==='linked'?'GitHub connected.':code==='cancelled'?'Connection cancelled.':'GitHub authorization failed. Try again from Account.',code==='failed'); }
