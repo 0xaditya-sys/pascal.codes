@@ -8,6 +8,10 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 2 in development
+
+Use `/symbol authenticate` in the desktop composer for local declaration lookup. Exact names appear before prefix matches. Use `/docs recovery` to search documentation with file and line references. Both commands reuse the local index and refresh changed, renamed, removed and ignored files on the next search. Declaration matching is heuristic. The existing scan and result limits apply.
+
 ## 1.0.0 Preview 1
 
 [Download Preview 1](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.1) to try the Editor changes. The [0.9.0 stable build](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.9.0) remains available for regular use.

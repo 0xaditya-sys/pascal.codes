@@ -174,3 +174,35 @@ test('Tab imports require a verified local export, a used identifier and a permi
 	await write('.gitignore', 'lib.ts');
 	assert.equal(await suggest(), 'render()');
 });
+
+test('Preview 2 symbol and documentation lookups update monorepo citations without provider requests',async ctx=>{
+	const {root,task,write}=await fixture(ctx);
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('Unexpected provider call');});
+	await mkdir(join(root,'packages/core'),{recursive:true});
+	await mkdir(join(root,'packages/website'),{recursive:true});
+	await write('packages/core/main.ts','// example\nexport function refreshToken() {}\nexport function refresh() {}');
+	await write('packages/website/docs.md','# Manual\n\n## Rotation\nUse refreshToken to renew a session.');
+	await write('packages/website/example.ts','// Rotation\nrefreshToken();');
+	const symbol=()=>task('/symbol refresh',{model});
+	const docs=()=>task('/docs Rotation',{model});
+	assert.deepEqual((await task('/symbol',{model})).sources,[]);
+	assert.deepEqual((await task('/docs',{model})).sources,[]);
+	const first=await symbol();
+	assert.deepEqual(first.sources,[{path:'packages/core/main.ts',line:3},{path:'packages/core/main.ts',line:2}]);
+	const guide=await docs();
+	assert.deepEqual(guide.sources,[{path:'packages/website/docs.md',line:3}]);
+	assert.match(guide.answer,/renew a session/);
+	assert.equal(guide.index.refreshed,0);
+	await rename(join(root,'packages/core/main.ts'),join(root,'packages/core/token.ts'));
+	await write('packages/core/token.ts','export function refreshKey() {}');
+	const moved=await symbol();
+	assert.deepEqual(moved.sources,[{path:'packages/core/token.ts',line:1}]);
+	assert.equal(moved.index.refreshed,1);
+	assert.doesNotMatch(moved.answer,/refreshToken/);
+	await write('packages/website/.codenithignore','docs.md');
+	assert.deepEqual((await docs()).sources,[]);
+	await rm(join(root,'packages/core/token.ts'));
+	assert.deepEqual((await symbol()).sources,[]);
+	assert.equal(calls,0);
+});

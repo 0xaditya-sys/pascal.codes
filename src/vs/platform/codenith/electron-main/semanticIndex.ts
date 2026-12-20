@@ -60,6 +60,9 @@ interface Chunk extends Reference {
 	embedding?: Float32Array;
 }
 
+const documentation = /(?:^|\/)(?:readme|changelog|contributing|license)$|\.(?:md|mdx|markdown|rst|adoc|txt)$/i;
+type SearchScope = 'all' | 'symbol' | 'docs';
+
 function split(path: string, content: string): Chunk[] {
 	const result: Chunk[] = [];
 	const lines = content.split(/\r?\n/);
@@ -74,8 +77,9 @@ function split(path: string, content: string): Chunk[] {
 		}
 	};
 	for (let i = 0; i < lines.length && result.length < 160; i++) {
-		const name = declaration.exec(lines[i].slice(0, 300))?.[1];
-		if (name || i - start >= 28) {
+		const heading = documentation.test(path) && /^#{1,6}\s+/.test(lines[i]);
+		const name = documentation.test(path) ? undefined : declaration.exec(lines[i].slice(0, 300))?.[1];
+		if (heading || name || i - start >= 28) {
 			flush(i);
 			start = i;
 			symbol = name ?? '';
@@ -110,8 +114,12 @@ export class SemanticIndex {
 	private files = new Map<string, Entry>();
 	private generation = 0;
 
-	async search(root: string, paths: string[], query: string, signal: AbortSignal, t: Translate, dense = false) {
+	async search(root: string, paths: string[], query: string, signal: AbortSignal, t: Translate, dense = false, scope: SearchScope = 'all') {
 		const generation = ++this.generation;
+		// Visit documentation first so generated code cannot exhaust the chunk limit before the guides.
+		if (scope === 'docs') {
+			paths = [...paths.filter(p => documentation.test(p)), ...paths.filter(p => !documentation.test(p))];
+		}
 		const rules = new ProjectRules(root);
 		const next = new Map<string, Entry>();
 		const chunks: Chunk[] = [];
@@ -150,7 +158,16 @@ export class SemanticIndex {
 				if (chunk.terms.has(term)) { freq.set(term, (freq.get(term) ?? 0) + 1); }
 			}
 		}
-		let ranked = chunks.map(chunk => {
+		const name = query.trim().toLowerCase();
+		const candidates = chunks.filter(chunk => {
+			if (scope === 'symbol') { return !!chunk.symbol && chunk.symbol.toLowerCase().startsWith(name); }
+			return scope === 'all' || documentation.test(chunk.path);
+		});
+		let ranked = candidates.map(chunk => {
+			if (scope === 'symbol') {
+				const score = chunk.symbol === query.trim() ? 3 : chunk.symbol.toLowerCase() === name ? 2 : 1;
+				return { chunk, score };
+			}
 			let score = 0;
 			for (const [term, weight] of q) {
 				score += weight * (chunk.terms.get(term) ?? 0) * Math.log(2 + chunks.length / (1 + (freq.get(term) ?? 0)));

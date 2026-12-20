@@ -143,17 +143,23 @@ export async function runTask(task: Task): Promise<void> {
 	turn.sources = [];
 	turn.index = undefined;
 	const { notes, images } = await collectContext(root, paths, task.context ?? [], turn, signal, t);
-	if (images.length && (!complete || /^\/(search|embed)\s/i.test(turn.prompt))) { throw Error(t("Choose a vision model before sending images.")); }
-	const explicit = !task.editFiles && task.editOffset === undefined ? /^\/(search|embed)\s+(.+)/is.exec(turn.prompt.trim()) : null;
+	const explicit = !task.editFiles && task.editOffset === undefined ? /^\/(search|embed|symbol|docs)\s+(.+)/is.exec(turn.prompt.trim()) : null;
+	if (!task.editFiles && task.editOffset === undefined && /^\/(symbol|docs)$/i.test(turn.prompt.trim())) {
+		turn.answer = t("Enter a symbol name or documentation search term.");
+		return;
+	}
+	if (images.length && (!complete || explicit)) { throw Error(t("Choose a vision model before sending images.")); }
 	const localLookup = !complete && !/^replace |^find |\btodos?\b|explore|overview|summarize|structure/i.test(turn.prompt);
 	const lookup = explicit || (!task.editFiles && task.editOffset === undefined && (complete || localLookup));
-	const matches = lookup ? await (task.index ?? new SemanticIndex()).search(root, paths, explicit?.[2] ?? turn.prompt, signal, t, explicit?.[1].toLowerCase() === 'embed') : undefined;
+	const command = explicit?.[1].toLowerCase();
+	const scope = command === 'symbol' || command === 'docs' ? command : 'all';
+	const matches = lookup ? await (task.index ?? new SemanticIndex()).search(root, paths, explicit?.[2] ?? turn.prompt, signal, t, command === 'embed', scope) : undefined;
 	if (matches) {
 		turn.index = matches.health;
 		for (const hit of matches.hits) { cite(turn, hit.path, hit.line); }
 	}
 	if (explicit || (!task.editFiles && localLookup && task.editOffset === undefined)) {
-		turn.answer = matches?.hits.map(hit => hit.path + ':' + hit.line + '  ' + hit.text.split('\n')[0].slice(0, 140)).join('\n') || t("No matches in the scanned files.");
+		turn.answer = matches?.hits.map(hit => hit.path + ':' + hit.line + '  ' + (scope === 'docs' ? hit.text.slice(0, 400) : hit.text.split('\n')[0].slice(0, 140))).join('\n') || t("No matches in the scanned files.");
 		if (notes.length) { turn.answer += '\n\n' + notes.map(n => n.name + '\n' + n.text).join('\n\n'); }
 		return;
 	}

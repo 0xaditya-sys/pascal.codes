@@ -9,6 +9,10 @@ on:
       - 'src/vs/platform/codenith/electron-main/codenithChannel.ts'
       - 'src/vs/workbench/contrib/codenith/electron-browser/codenith.contribution.ts'
       - 'test/codenith/tabPrediction.test.cjs'
+      - 'test/codenith/editorActions.test.cjs'
+      - 'test/codenith/context.test.cjs'
+      - 'src/vs/platform/codenith/electron-main/agent.ts'
+      - 'src/vs/platform/codenith/electron-main/semanticIndex.ts'
 permissions:
   contents: read
 jobs:
@@ -30,4 +34,4 @@ jobs:
           done
           npm run gulp compile-client
       - name: Test Tab suggestions, cancellation and diff review
-        run: node --test test/codenith/{tabPrediction,channel,review,conflicts}.test.cjs
+        run: node --test test/codenith/{tabPrediction,editorActions,channel,review,conflicts,context}.test.cjs
