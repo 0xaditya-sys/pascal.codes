@@ -484,7 +484,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '1.0.0-preview.6';
+const release = '1.0.0-preview.7';
 const ownedTables = ['push_devices', 'live_apps', 'github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth

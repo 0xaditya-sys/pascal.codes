@@ -8,7 +8,17 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 7 in development
+
+### Windows setup and updates
+
+The first per-user Windows x64 setup prototype is under test. It uses Inno Setup 6, installs under LocalAppData by default and offers a desktop shortcut. Its test builds from the pinned, checksum-verified Preview 6 archive. It checks the app version and source commit, protects unrelated folders, installs, reinstalls, launches and uninstalls in a disposable Windows environment. Setup is still in development and is excluded from the Preview 6 downloads.
+
+From this source tree, run `node build/codenith/check-updates.mjs 1.0.0-preview.6 preview` with Node 24 to look for a newer Windows portable release on GitHub. Replace the version with your installed version. Omit `preview` to see stable releases only. A null update means no eligible newer package was found. A failed check exits with an error. The checker requires an exact versioned asset, GitHub download URL, size and SHA-256 digest. It only displays metadata. Download and installation remain manual.
+
 ## 1.0.0 Preview 6
+
+[Preview 6 downloads and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.6) · [Integration and Windows run](https://github.com/0xaditya-sys/pascal.codes/actions/runs/50649317331)
 
 ### Workspace and settings
 

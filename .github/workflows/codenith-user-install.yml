@@ -1,0 +1,120 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith user installer
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codenith-user-install.yml'
+      - 'build/codenith/codenith-user.iss'
+      - 'build/codenith/check-updates.mjs'
+      - 'test/codenith/updates.test.cjs'
+permissions:
+  contents: read
+jobs:
+  user-install:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      VERSION: 1.0.0-preview.6
+      ARCHIVE_SHA256: 29a5672a495a93b85e9a7797ab15539267e008e8946722162cd6387c27ff68e3
+      SOURCE_COMMIT: db0aa645aff22da843e4c7de04a0b4d6959bda38
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            build/codenith
+            test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test stable and preview selection
+        run: node --test test/codenith/updates.test.cjs
+      - name: Verify the public release and pinned Windows archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:VERSION
+          $archive = "Codenith-$version-windows-x64.zip"
+          $url = "https://github.com/0xaditya-sys/pascal.codes/releases/download/v$version/$archive"
+          $meta = "repos/0xaditya-sys/pascal.codes/releases/tags/v$version"
+          gh api $meta > release.json
+          if ($LASTEXITCODE) { throw 'Cannot load the pinned release' }
+          @'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import { selectUpdate } from './build/codenith/check-updates.mjs';
+          const row = JSON.parse(fs.readFileSync('release.json','utf8'));
+          const update = selectUpdate([row], '1.0.0-preview.5', 'preview');
+          assert.equal(update.version,process.env.VERSION);
+          assert.equal(update.sha256,process.env.ARCHIVE_SHA256);
+          assert.equal(selectUpdate([row], process.env.VERSION, 'preview'),null);
+          assert.equal(selectUpdate([row], '1.0.0-preview.5', 'stable'),null);
+          console.log('PASS - release selection and digest');
+          '@ | node --input-type=module -
+          if ($LASTEXITCODE) { throw 'Unexpected release metadata' }
+          curl.exe --retry 3 -fsSL $url -o portable.zip
+          if ($LASTEXITCODE -or (Get-FileHash portable.zip).Hash -ne $env:ARCHIVE_SHA256) { throw 'Archive integrity failure' }
+          $source = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'payload')
+          tar.exe -xf portable.zip -C $source.FullName
+          if ($LASTEXITCODE) { throw 'Archive extraction failed' }
+          $product = Get-Content (Join-Path $source.FullName 'Codenith\resources\app\product.json') -Raw | ConvertFrom-Json
+          if ($product.commit -ne $env:SOURCE_COMMIT -or $product.codenithVersion -ne $version) { throw 'Package identity mismatch' }
+      - name: Compile per-user setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) { throw 'The Windows runner needs Inno Setup 6' }
+          $source = Join-Path $env:RUNNER_TEMP 'payload\Codenith'
+          & $iscc /Qp "/DPayload=$source" "/DReleaseVersion=$env:VERSION" "/O$env:RUNNER_TEMP" build\codenith\codenith-user.iss
+          if ($LASTEXITCODE) { throw 'Windows setup compilation failed' }
+      - name: Exercise install, launch, reinstall, folder protection and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP "Codenith-$env:VERSION-user-setup-x64.exe"
+          $root = Join-Path $env:RUNNER_TEMP 'Installed Preview'
+          $profilePath = Join-Path $env:RUNNER_TEMP 'User Profile'
+          $binary = Join-Path $root 'Codenith.exe'
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{23C578D7-BF31-53DB-A78A-106650429038}_is1'
+          function Invoke-PreviewSetup([string]$folder, [string]$phase) {
+            $argsList = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $folder + '"'),('/LOG="' + $env:RUNNER_TEMP + '\' + $phase + '.log"'))
+            $result = Start-Process -FilePath $installer -ArgumentList $argsList -Wait -PassThru
+            return $result.ExitCode
+          }
+          New-Item -ItemType Directory -Path $profilePath | Out-Null
+          Set-Content -Path (Join-Path $profilePath 'sentinel.txt') -Value 'preserve'
+          if ((Invoke-PreviewSetup $profilePath 'foreign') -eq 0 -or (Test-Path (Join-Path $profilePath 'Codenith.exe'))) { throw 'Nonempty folder was accepted' }
+          Write-Host 'PASS - unrelated directory refused'
+          foreach ($phase in @('install','reinstall')) {
+            if ((Invoke-PreviewSetup $root $phase) -ne 0) { throw "Failed to $phase" }
+            if (!(Test-Path $binary) -or !(Test-Path $registry)) { throw 'Missing executable or per-user registration' }
+            $state = Get-ItemProperty -Path $registry
+            if ($state.DisplayVersion -ne $env:VERSION) { throw 'Incorrect installed version' }
+            if ((Get-FileHash $binary).Hash -ne (Get-FileHash (Join-Path $env:RUNNER_TEMP 'payload\Codenith\Codenith.exe')).Hash) { throw 'Installed executable differs' }
+            Write-Host "PASS - $phase and user registration"
+          }
+          $startArgs = @(('--user-data-dir="' + $profilePath + '"'),'--disable-extensions')
+          $process = Start-Process -FilePath $binary -WorkingDirectory $root -ArgumentList $startArgs -PassThru
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if ($process.HasExited) { throw 'Installed process exited early' }
+              if ($process.MainWindowHandle -and $process.Responding) { break }
+            }
+            if (!$process.MainWindowHandle -or !$process.Responding) { throw 'Installed desktop failed to open' }
+            Write-Host 'PASS - installed desktop opened a responsive window'
+          } finally {
+            if (!$process.HasExited) {
+              $null = $process.CloseMainWindow()
+              if (!$process.WaitForExit(15000)) { $process.Kill($true); $process.WaitForExit() }
+            }
+          }
+          $uninstaller = Join-Path $root 'unins000.exe'
+          $result = Start-Process $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($result.ExitCode -ne 0 -or (Test-Path $binary) -or (Test-Path $registry)) { throw 'Uninstall failed' }
+          if ((Get-Content (Join-Path $profilePath 'sentinel.txt')) -ne 'preserve') { throw 'Profile was damaged' }
+          Write-Host 'PASS - uninstall removed the executable and registration, preserved the user profile'
