@@ -6,11 +6,33 @@ Use Node 24 and run node --test scripts/tests.mjs in this folder to test the wor
 
 ## Team controls in Preview 8
 
-Apply migrations through 0029 and upgrade both workers. In **Teams → Team controls**, the owner can inherit the deployment model catalog or select allowed provider/model IDs for jobs using this team's allowance. An empty selection blocks all team-funded model calls. The server checks the route before submission and again at each dispatch. A policy change cancels queued and running team jobs that have a disallowed model among their approved routes. Refresh the dashboard to see the latest options. Personal funding and personal keys are outside this policy.
+Apply migrations through 0030 and upgrade both workers. In **Teams → Team controls**, the owner can inherit the deployment model catalog or select allowed provider/model IDs for jobs using this team's allowance. An empty selection blocks all team-funded model calls. The server checks the route before submission and again at each dispatch. A policy change cancels queued and running team jobs that have a disallowed model among their approved routes. Refresh the dashboard to see the latest options. Personal funding and personal keys are outside this policy.
 
 Removing an editor cancels their pending and running jobs on that team's allowance. A request already sent to a provider can still finish and count toward usage. Its late response cannot publish a proposal to the cancelled job.
 
-**Export audit log** downloads newline-delimited JSON for the last 30 days. It covers membership joins and removals, model policy changes and team-funded dispatch reservations from this upgrade onward. Records include a timestamp, event, membership ID or owner role, and the relevant role or model IDs. No prompts, file contents, keys or user email addresses are recorded. The automation worker prunes expired entries on its timer. Exports also prune expired entries. Team deletion removes that team's log. SSO and SCIM provisioning are still in development.
+**Privacy and retention** lets owners prevent new project copies, disable outbound MCP calls and turn off invitations. Disabling invitations also removes pending codes. Existing shared copies remain. Remote work already sent can still complete. Set audit retention to 1–365 days (default 30). Shortening retention deletes older events immediately. This period applies only to the audit log. Account content, directory entries, billing history and downloaded exports have independent lifetimes.
+
+**Export audit log** downloads NDJSON for the configured window. Events include membership IDs, model routes, privacy settings, directory changes and credential aliases. Prompts, files, token values and directory names are excluded. The automation timer and exports prune expired events. Team deletion removes its log. **Download admin report** returns JSON with policy, member, invitation, project and task counts, reservations per model in the retained window and the last recorded billing period. It omits member names and project content.
+
+### Managed sign-in and provisioning
+
+Use a separate private dashboard and D1 database for a managed deployment. Protect the entire dashboard origin with Cloudflare Access and a human identity provider. Keep the automation worker on a separate HTTPS origin sharing the same DB. Never route dashboard traffic through that public worker. These identities do not map to existing ChatGPT Site accounts.
+
+1. On **both** workers set `ACCESS_ISSUER` to the exact team origin such as `https://example.cloudflareaccess.com` with no trailing slash, `ACCESS_AUD` to the dashboard application's audience and `ACCESS_OWNER_SUB` to the bootstrap administrator's verified Access subject. Keep deployment settings outside source control. Partial configuration blocks sign-in. Leaving all three unset selects the original trusted Sites gateway.
+2. The dashboard checks the Access assertion's RS256 signature against the configured issuer's keys, issuer, audience, token type, expiry and optional not-before time. It requires a user email and uses issuer plus subject for identity. Only the bootstrap owner can create teams. Invitations are disabled in this mode.
+3. As owner, create a team and use **Team controls → Create SCIM token**. Store the one-time bearer credential in the provisioning service. Use the automation origin plus the displayed `/scim/v2/<team UUID>` path as its base URL. Only a digest is stored. Rotation or revocation prevents further provisioning with that token. It leaves existing memberships intact.
+4. Send SCIM JSON to `/Users`. Map immutable `externalId` to the exact Access `sub`, supply unique `userName` and `displayName` values, and set optional `userType` to `viewer` (default) or `editor` at creation. Editors may spend team allowance. Use boolean `active`. Labels are visible to teammates and default to userName. Set a non-sensitive display name. Roles are fixed until deletion and recreation. A team permits 30 members and invitations combined, and 100 directory entries including inactive accounts.
+5. Test with a non-owner account. Start a team-funded job, send the replacement below to `PATCH /Users/<id>`, then verify cancellation, denied requests and a retained removal event. The final active membership removal invalidates old tabs, GitHub sessions, headless tokens and subscriptions. Other team memberships still grant access to their own teams. Deprovisioning preserves personal files. Delete inactive directory entries with `DELETE /Users/<id>`.
+
+```json
+{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"active","value":false}]}
+```
+
+This preview supports ServiceProviderConfig, Users create, list, read, PUT, DELETE and PATCH replace of active, userName or displayName. Use startIndex and count or equality filters on userName and externalId. Groups, bulk, password sync and arbitrary filters are unsupported. Tests use locally signed assertions and simulated provider responses. Validate your provider's attribute mappings in staging.
+
+### Managed MCP credentials
+
+Set a dedicated `TEAM_SECRET_KEY` on the private dashboard worker using a secret binding containing 32 random bytes encoded as standard base64. For each approved HTTPS endpoint in `TEAM_MCP`, set `managed` to true and omit the static token. Save the bearer credential in Team controls. Owners can replace or remove it without reading it back. AES-GCM binds the saved value to the team, alias and exact endpoint URL. A missing credential blocks that endpoint. After an endpoint or encryption key change, re-enter the credential. Removing the local copy does not invalidate a token at its provider. Revoke compromised tokens there too. Keep the encryption key separate from database backups.
 
 ## Plans and invoices in Preview 7
 
@@ -295,7 +317,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0029 before enabling writes on this development branch. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0030 before enabling writes on this development branch. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

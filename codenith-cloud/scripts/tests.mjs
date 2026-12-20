@@ -1885,3 +1885,136 @@ test('Preview 8 removing a member cancels a running team job and its late receip
 	await call({action:'teamDelete',team,confirm:true});
 	assert.deepEqual((await call({action:'accountExport',section:'team_audit'})).rows,[]);
 });
+
+test('Preview 8 Access SSO and SCIM revoke a running editor, unattended grants and stale sessions while preserving policy and audit',async ctx=>{
+	const {env,pending}=fixture(ctx);
+	providers(env);
+	Object.assign(env,{ACCESS_AUD:'demo',ACCESS_ISSUER:'https://example.cloudflareaccess.com',ACCESS_OWNER_SUB:'boss'});
+	const pair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',hash:'SHA-256',publicExponent:new Uint8Array([1,0,1]),modulusLength:2048},true,['sign','verify']);
+	const jwk=await crypto.subtle.exportKey('jwk',pair.publicKey);
+	const part=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
+	const sign=async(sub,overrides={})=>{
+		const encoded=part({alg:'RS256',kid:'test'})+'.'+part({iss:env.ACCESS_ISSUER,aud:['demo'],exp:Math.floor(Date.now()/1000)+300,type:'app',sub,email:sub+'@example.org',...overrides});
+		return encoded+'.'+Buffer.from(await crypto.subtle.sign(pair.privateKey.algorithm.name,pair.privateKey,Buffer.from(encoded))).toString('base64url');
+	};
+	const owner=await sign('boss'),editor=await sign('engineer');
+	let release,started;
+	const hold=new Promise(r=>release=r),ready=new Promise(r=>started=r);
+	ctx.mock.method(globalThis,'fetch',async url=>{
+		if (url===env.ACCESS_ISSUER+'/cdn-cgi/access/certs') { return Response.json({keys:[{...jwk,kid:'test'}]}); }
+		started();await hold;return answer();
+	});
+	const api=async(token,input)=>{
+		const response=await worker.fetch(new Request('https://example.test/api',{headers:{origin:'https://example.test','Content-Type':'application/json',
+			'Cf-Access-Jwt-Assertion':token,'oai-authenticated-user-id':'boss'},method:input?'POST':'GET',body:JSON.stringify(input)}),env,{waitUntil:p=>pending.push(p)});
+		return {status:response.status,...await response.json()};
+	};
+	for(const overrides of [{aud:'bad'},{iss:'bad'},{exp:1},{nbf:9999999999},{type:'service'}]){
+		assert.equal((await api(await sign('boss',overrides))).status,401);
+	}
+	assert.equal((await api('')).status,401);
+	assert.equal((await api(owner.slice(0,-6)+'AAAAAA')).status,401);
+	assert.equal((await api(editor)).status,403);
+	const team=(await api(owner,{action:'teamCreate',name:'Secure'})).id;
+	assert.ok(team);
+	const rotate=async(revoke=false)=>(await api(owner,{action:'teamDirectoryKey',team,revoke})).token;
+	const old=await rotate(),key=await rotate();
+	const scim=async(method,path='',data,token=key)=>{
+		const response=await automation.fetch(new Request('https://jobs.example.test/scim/v2/'+team+'/Users'+path,
+			{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/scim+json'},body:JSON.stringify(data)}),env,{});
+		return {...(response.status===204?{}:await response.json()),status:response.status};
+	};
+	assert.equal((await scim('GET','',undefined,old)).status,401);
+	const user={userName:'engineer@example.org',displayName:'Engineer',externalId:'engineer',userType:'editor'};
+	assert.equal((await scim('POST','',{...user,externalId:'boss'})).status,400);
+	const created=await scim('POST','',user);
+	assert.equal(created.status,201);
+	assert.equal((await scim('POST','',user)).status,409);
+	assert.equal((await scim('GET','?filter='+encodeURIComponent('userName eq "engineer@example.org"'))).Resources[0].id,created.id);
+	assert.equal((await api(editor,{action:'teamDirectoryKey',team,revoke:false})).status,403);
+	assert.equal((await api(editor,{action:'teamCreate',name:'Other'})).status,403);
+	assert.equal((await api(owner,{action:'teamPolicySave',team,version:0,allowed:['gemini/gemini-test']})).version,1);
+	await api(owner,{...subscribePlan,team});
+	const space=(await api(editor,{action:'create',name:'Private',files:{'app.js':'private'}})).id;
+	assert.equal((await api(editor,{action:'apiIssue',space,rev:1,confirm:true,kind:'audit'})).status,201);
+	const job=await api(editor,{...reviewJob(space),funding:team});
+	assert.equal(job.status,202);
+	await ready;
+	const path='/'+created.id;
+	try {
+		assert.equal((await scim('PATCH',path,{Operations:[{op:'replace',path:'active',value:false}]})).active,false);
+		assert.equal((await api(editor)).status,403);
+		assert.equal((await env.DB.prepare('SELECT count(*) n FROM api_tokens').bind().first()).n,0);
+	} finally { release(); }
+	await Promise.all(pending);
+	const saved=await env.DB.prepare('SELECT status,changes FROM jobs WHERE id=?').bind(job.id).first();
+	assert.equal(saved.status,'cancelled');
+	assert.equal(saved.changes,'{}');
+	assert.deepEqual((await api(owner,{action:'teamPolicy',team})).allowed,['gemini/gemini-test']);
+	const audit=await api(owner,{action:'teamAudit',team});
+	assert.ok(audit.events.some(e=>e.event==='member.removed' && e.subject===created.id));
+	assert.ok(!JSON.stringify(audit).includes(key));
+	assert.equal((await scim('PUT',path,{...user,active:true})).active,true);
+	assert.equal((await api(editor)).status,410);
+	assert.equal((await scim('DELETE',path)).status,204);
+	assert.equal((await api(editor)).status,403);
+	await rotate(true);
+	assert.equal((await scim('GET')).status,401);
+});
+
+test('Preview 8 privacy settings invalidate pending invites, prevent new shares and prune only scoped audit data',async ctx=>{
+	const {env,call,create}=fixture(ctx);
+	const space=await create();
+	const team=(await call({action:'teamCreate',name:'Private'})).id;
+	const other=(await call({action:'teamCreate',name:'Other'})).id;
+	const invite={action:'teamInvite',team,label:'A',role:'editor'};
+	const {code}=await call(invite);
+	for(const id of [team,other]){
+		await call({action:'teamPolicySave',team:id,version:0,allowed:[]});
+	}
+	await env.DB.prepare('UPDATE team_audit SET created=?').bind(Date.now()-3*86400000).run();
+	const privacy={action:'teamPrivacy',team,version:1,days:2,sharing:false,tools:false,invites:false};
+	assert.equal((await call(privacy,'stranger')).status,403);
+	assert.equal((await call({...privacy,days:0})).status,400);
+	assert.equal((await call(privacy)).version,2);
+	assert.equal((await call(privacy)).status,409);
+	assert.equal((await call({action:'teamJoin',code},'A')).status,409);
+	assert.equal((await call(invite)).status,409);
+	assert.equal((await call({action:'teamShare',team,space,name:'Project',rev:1,paths:['app.js'],confirm:true})).status,409);
+	assert.deepEqual((await call({action:'teamAudit',team})).events.map(r=>r.event),['privacy.changed']);
+	assert.equal((await call({action:'teamAudit',team:other})).events[0].event,'models.changed');
+	assert.equal((await call({action:'teamReport',team},'A')).status,403);
+	const report=await call({action:'teamReport',team});
+	assert.equal(report.counts.projects,0);
+	assert.equal(report.policy.days,2);
+	assert.equal(report.policy.sharing,false);
+});
+
+test('Preview 8 MCP secrets are encrypted, bound to endpoint, rotated, removed and blocked before network access',async ctx=>{
+	const {env,send,act,team}=await projectTeam(ctx);
+	env.TEAM_SECRET_KEY=Buffer.alloc(32,2).toString('base64');
+	const endpoint=host=>JSON.stringify({[team]:{docs:{managed:true,url:'https://'+host+'/mcp',tools:['lookup']}}});
+	env.TEAM_MCP=endpoint('one.test');
+	await send('teamConfigure',{version:0,entries:[{kind:'mcp',name:'docs',tools:['lookup']}]});
+	const issue={alias:'docs',value:'very-private-token'};
+	assert.equal((await send('teamSecret',issue,'Alex')).status,403);
+	assert.equal((await send('teamSecret',issue)).status,200);
+	assert.equal((await send('teamSecret',{...issue,value:'second-private-token'})).status,200);
+	const encrypted=await env.DB.prepare('SELECT sealed FROM team_secrets').bind().first();
+	for(const obj of [encrypted,await send('teamAudit'),await send('teamPolicy'),await send('teamReport'),await send('accountExport',{section:'teams'})]){
+		assert.doesNotMatch(JSON.stringify(obj),/private-token/);
+	}
+	const headers=[];
+	ctx.mock.method(globalThis,'fetch',async(url,options)=>{headers.push(options.headers.Authorization);return new Response(null,{status:502});});
+	const args={tool:'docs/lookup',args:{},confirm:true,version:(await act('teamDetail')).version};
+	assert.equal((await act('teamTool',args,'Alex')).status,502);
+	assert.deepEqual(headers,['Bearer second-private-token']);
+	env.TEAM_MCP=endpoint('two.test');
+	assert.equal((await act('teamTool',args,'Alex')).status,503);
+	env.TEAM_MCP=endpoint('one.test');
+	await send('teamPrivacy',{version:0,days:10,tools:false,sharing:true,invites:true});
+	assert.equal((await act('teamTool',args,'Alex')).status,403);
+	assert.equal((await send('teamSecret',{alias:'docs',value:null})).status,200);
+	assert.equal((await env.DB.prepare('SELECT count(*) n FROM team_secrets').bind().first()).n,0);
+	assert.equal(headers.length,1);
+});

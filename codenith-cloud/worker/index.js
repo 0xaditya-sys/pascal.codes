@@ -1,3 +1,4 @@
+import { identity, managed } from './enterprise.js';
 import { teamAdmin, adminScript, pruneAudit } from './team-admin.js';
 import { billing, fundingPlan, fundingSources, personalKeys } from './billing.js';
 import { billingScript } from './billing-board.js';
@@ -137,7 +138,7 @@ async function linked(db, user, key) {
 }
 // Export only account content. Keep session handles, credentials and internal owner IDs out of the archive.
 const sections = new Map([
-	['teams',['id,name,created,config,config_rev,allowed_models,policy_version',5]],
+	['teams',['id,name,created,config,config_rev,allowed_models,policy_version,audit_days,allow_tools,allow_sharing,allow_invites',5]],
 	['team_audit',['id,team,event,subject,detail,created',100]],
 	['config_history',['team,project,version,body,replaced',6]],
 	['team_members',['id,team,label,role,expires',40]],
@@ -508,6 +509,7 @@ async function closeAccount(db,user,epoch,input) {
 	const next=crypto.randomUUID();
 	await db.batch([
 		guardEpoch(db,user,epoch),
+		query(db,'DELETE FROM directory_users WHERE principal=?',user),
 		...ownedTables.map(table=>query(db,'DELETE FROM '+table+' WHERE owner=?',user)),
 		query(db,`INSERT INTO account_epochs(owner,epoch,closed) VALUES(?,?,1)
 			ON CONFLICT(owner) DO UPDATE SET closed=1, epoch=excluded.epoch`,user,next)
@@ -518,7 +520,7 @@ async function closeAccount(db,user,epoch,input) {
 async function health(db,user) {
 	try {
 		// A missing migration or incompatible column should fail readiness.
-		const columns = [...sections, ['github_sessions',['handle,secret']], ['account_epochs',['epoch']]];
+		const columns = [...sections, ['teams',['scim_hash']], ['directory_users',['id,team,principal,active']], ['team_secrets',['team,alias,sealed']], ['github_sessions',['handle,secret']], ['account_epochs',['epoch']]];
 		const probes = columns.map(([table,[names]]) => 'EXISTS(SELECT '+names+' FROM '+table+' LIMIT 0)');
 		const counts = await query(db,`SELECT
 			COUNT(CASE WHEN created<=? THEN 1 END) AS interrupted,
@@ -557,7 +559,7 @@ async function teamAction(db,user,input,env) {
 		requireValue(typeof input.code==='string' && /^[A-Za-z0-9_-]{43}$/.test(input.code),'Invalid invitation.',400);
 		const hash=await digest(input.code);
 		const joined=await query(db,`UPDATE OR IGNORE team_members SET owner=?,code_hash=NULL,expires=0
-			WHERE code_hash=? AND expires>? AND owner<>?
+			WHERE code_hash=? AND expires>? AND owner<>? AND team IN (SELECT id FROM teams WHERE allow_invites=1)
 			AND (SELECT COUNT(*) FROM team_members WHERE owner=? AND code_hash IS NULL)<40 RETURNING team`,user,hash,now,user,user).first();
 		requireValue(joined,'Invitation expired, already used or membership limit reached.',409);
 		return json({id:joined.team});
@@ -588,7 +590,7 @@ async function teamAction(db,user,input,env) {
 		return json({id},201);
 	}
 	if (!['teamInvite','teamRemove','teamDelete'].includes(action)) {
-		return collaborate(db,user,input,{json,requireValue,validate,agent,env});
+		return collaborate(db,user,input,{json,requireValue,validate,agent,env,protect});
 	}
 	const owner=await query(db,'SELECT id FROM teams WHERE id=? AND owner=?',team,user).first();
 	requireValue(owner,'Only the team owner can perform this action.',403);
@@ -597,9 +599,9 @@ async function teamAction(db,user,input,env) {
 		const label=field('label',48), code=random(), id=crypto.randomUUID(), expires=now+86400000;
 		await query(db,'DELETE FROM team_members WHERE team=? AND code_hash IS NOT NULL AND expires<=?',team,now).run();
 		const saved=await query(db,`INSERT OR IGNORE INTO team_members(id,team,owner,label,role,code_hash,expires)
-			SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM team_members WHERE team=?)<30`,
-			id,team,user,label,input.role,await digest(code),expires,team).run();
-		requireValue(saved.meta.changes,'Use a new label or remove one of the 30 invitations or members.',409);
+			SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM team_members WHERE team=?)<30 AND EXISTS(SELECT 1 FROM teams WHERE id=? AND allow_invites=1)`,
+			id,team,user,label,input.role,await digest(code),expires,team,team).run();
+		requireValue(saved.meta.changes,'Check invitation policy, label and 30-member limit.',409);
 		return json({id,code,expires},201);
 	}
 	if (action==='teamRemove') {
@@ -678,17 +680,26 @@ export function jobAPI(request,env,ctx) {
 
 async function route(request, env, ctx) {
 	const url = new URL(request.url);
-	const user = request.headers.get('oai-authenticated-user-id');
+	const sso=managed(env);
+	const login=sso?await identity(request,env):null;
+	if (sso && !login) { return json({error:'Verified Access sign-in required.'},401); }
+	const user = sso?login.user:request.headers.get('oai-authenticated-user-id');
 	if (!user) {
 		if (url.pathname === '/') { return Response.redirect(url.origin + '/signin-with-chatgpt?return_to=%2F'); }
 		return json({ error: 'Sign in to use this workspace.' }, 401);
 	}
 	const rawDB = env.DB;
-	if (url.pathname === '/health' && request.method === 'GET') { return health(rawDB,user); }
 	const accountState=await query(rawDB,'SELECT epoch,closed FROM account_epochs WHERE owner=?',user).first();
+	if (sso && !login.owner) {
+		const grant=await query(rawDB,`SELECT 1 FROM directory_users d JOIN team_members m ON m.id=d.id AND m.team=d.team
+			WHERE d.principal=? AND d.active=1 AND m.owner=d.principal AND m.code_hash IS NULL`,user).first();
+		requireValue(grant,'Directory access required.',403);
+	}
+	if (url.pathname === '/health' && request.method === 'GET') { return health(rawDB,user); }
 	const epoch=accountState?.epoch ?? '';
 	if (url.pathname === '/' && request.method === 'GET') {
-		const html=accountState?.closed ? closedPage : page;
+		let html=accountState?.closed ? closedPage : page;
+		if (sso) { html=html.replaceAll('/signout-with-chatgpt?return_to=%2F','/cdn-cgi/access/logout'); }
 		return new Response(html.replace('__ACCOUNT_EPOCH__',epoch), { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8',
 			'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' http://127.0.0.1:*; base-uri 'none'; form-action 'none'" } });
 	}
@@ -733,7 +744,7 @@ async function route(request, env, ctx) {
 		const reviews = (await query(db,"SELECT space,kind,status,created FROM jobs WHERE owner=? AND (kind='gemini' OR changes!='{}') ORDER BY created DESC LIMIT 100",user).all()).results;
 		const costs = (await query(db, 'SELECT model,attempts,micros,unpriced FROM model_cost WHERE owner=? AND day=?',user,utcDay()).all()).results;
 		const subscriptions=space ? (await query(db,'SELECT id,source,kind,repository,clock,zone,delegate_id FROM subscriptions WHERE owner=? AND space=? ORDER BY created',user,space.id).all()).results : [];
-		return json({ funding:await fundingSources(db,user,env), subscriptions, models:catalog(env),costs,quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
+		return json({ funding:await fundingSources(db,user,env), subscriptions, models:catalog(env),costs,quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: login?.email || request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
@@ -753,8 +764,11 @@ async function route(request, env, ctx) {
 	}
 	if (action==='getAllowance') { return json({quota:await allowance(db,user,env),byProject:await projectUsage(db,user)}); }
 	if (action==='setAllowance') { return setAllowance(db,user,env,input.daily,{json,requireValue}); }
-	if (['teamPolicy','teamPolicySave','teamAudit'].includes(action)) {
-		return teamAdmin(db,user,input,{json,check:requireValue,models:catalog(env)});
+	if (['teamPolicy','teamPolicySave','teamAudit','teamPrivacy','teamDirectoryKey','teamSecret','teamReport'].includes(action)) {
+		return teamAdmin(db,user,input,{json,check:requireValue,models:catalog(env),env,random,protect});
+	}
+	if (sso && (action==='teamInvite'||action==='teamJoin'||(action==='teamCreate' && !login.owner))) {
+		throw json({error:'Use the managed directory for team access.'},403);
 	}
 	if (action.startsWith('team')) { return teamAction(db,user,input,env); }
 	if (action === 'deleteAccount') { return closeAccount(rawDB,user,epoch,input); }
@@ -1024,7 +1038,11 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 	// Offline checks are fast. Give clients that requested cancellation a brief queued window.
 	const ready=cancellable?new Promise(resolve=>setTimeout(resolve,2500)):Promise.resolve();
 	ctx.waitUntil(ready.then(()=>execute(db,user,{ id,kind,task,routes,calls:[],plan,funding },files,env)).then(() =>
-		query(db, 'DELETE FROM jobs WHERE owner=? AND space=? AND id NOT IN (SELECT id FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 50)', user,space,user,space).run()));
+		query(db, 'DELETE FROM jobs WHERE owner=? AND space=? AND id NOT IN (SELECT id FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 50)', user,space,user,space).run()).catch(async error=>{
+		// A revoked account can no longer write even a final cancellation receipt.
+		const current=await query(rawDB,'SELECT epoch FROM account_epochs WHERE owner=?',user).first();
+		if ((current?.epoch??'')===epoch) { throw error; }
+	}));
 	return json({ id }, 202);
 }
 export default {

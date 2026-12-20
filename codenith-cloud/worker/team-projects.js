@@ -8,7 +8,7 @@ const membership=(team,user)=>[team,user,team,user];
 const active=`EXISTS(SELECT 1 FROM (${access}) WHERE id=? AND role=?)`;
 const pathsFor=(files,focus)=>focus?[focus]:Object.keys(files);
 
-export async function collaborate(db,user,input,{json,requireValue:check,validate,agent,env}) {
+export async function collaborate(db,user,input,{json,requireValue:check,validate,agent,env,protect}) {
 	const {action}=input, team=String(input.team??''), task=String(input.task??'');
 	const member=await sql(db,access,...membership(team,user)).first();
 	check(member,'Team unavailable.',404);
@@ -33,10 +33,10 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 		const copy=validate(Object.fromEntries(input.paths.map(p=>[p,files[p]])));
 		const id=crypto.randomUUID();
 		const saved=await sql(db,`INSERT OR IGNORE INTO team_projects(id,owner,team,name,files,created)
-			SELECT ?,?,?,?,?,? WHERE ${active} AND (SELECT count(*) FROM team_projects WHERE team=?)<10
+			SELECT ?,?,?,?,?,? WHERE ${active} AND (SELECT count(*) FROM team_projects WHERE team=?)<10 AND EXISTS(SELECT 1 FROM teams WHERE id=? AND allow_sharing=1)
 			AND EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND rev=?)`,
-			id,user,team,input.name.trim(),copy,Date.now(),...proof,team,user,input.space,input.rev).run();
-		check(saved.meta.changes,'Check project name, source revision and ten-project limit.',409);
+			id,user,team,input.name.trim(),copy,Date.now(),...proof,team,team,user,input.space,input.rev).run();
+		check(saved.meta.changes,'Check sharing policy, project name, source revision and ten-project limit.',409);
 		return json({id},201);
 	}
 	if (action==='teamProject') {
@@ -134,12 +134,22 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 	if (action==='teamTool') {
 		const selected=policy.skills.find(s=>s.id===row.skill);
 		const allowed=row.skill?(selected?.tools||[]):policy.tools;
+		let credential;
 		const authorize=async()=>{
+			const settings=await sql(db,`SELECT t.allow_tools,s.sealed FROM teams t LEFT JOIN team_secrets s
+				ON s.team=t.id AND s.alias=? WHERE t.id=?`,credential?.alias||'',team).first();
+			check(settings?.allow_tools && (!credential || settings.sealed===credential.sealed),'Tool access disabled or credential changed.',403);
 			await current();
 			check(await sql(db,'SELECT 1 FROM team_tasks WHERE team=? AND id=? AND version=? AND project=?',team,task,row.version,row.project).first(),
 				'Task permissions or tool selection changed.',409);
 		};
-		const output=await runTool(env,team,input,allowed,authorize,check);
+		const unlock=async(alias,url)=>{
+			credential=await sql(db,'SELECT alias,sealed FROM team_secrets WHERE team=? AND alias=?',team,alias).first();
+			check(credential && env.TEAM_SECRET_KEY,'Configure the team tool credential.',403);
+			try { return await protect({GITHUB_TOKEN_KEY:env.TEAM_SECRET_KEY},team,[alias,url],credential.sealed,true); }
+			catch { check(false,'Rotate the team credential for this endpoint.',503); }
+		};
+		const output=await runTool(env,team,input,allowed,authorize,check,unlock);
 		return json({output});
 	}
 	if (action==='teamPropose') {

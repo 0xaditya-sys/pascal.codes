@@ -133,7 +133,7 @@ export async function configuration(db,input,team,project,owner,{json,check,curr
 }
 
 // Use only operator-provisioned endpoints. Calls are explicit and results are transient.
-export async function runTool(env,team,input,allowed,authorize,check) {
+export async function runTool(env,team,input,allowed,authorize,check,unlock) {
 	check(input.confirm===true && typeof input.tool==='string' && allowed.includes(input.tool),'Tool unavailable or unconfirmed.',403);
 	check(object(input.args) && size(input.args)<=8192,'Use a JSON object up to 8 KiB.');
 	const [alias,name]=input.tool.split('/');
@@ -145,7 +145,9 @@ export async function runTool(env,team,input,allowed,authorize,check) {
 	check(url?.protocol==='https:' && !url.username && !url.password && !url.hash,'Check the server deployment.',503);
 	const protocolVersion='2025-06-18';
 	const headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'};
-	if (server.token) { headers.Authorization='Bearer '+server.token; }
+	if (server.managed===true) { headers.Authorization='Bearer '+await unlock(alias,url.href); }
+	else if (server.token) { headers.Authorization='Bearer '+server.token; }
+	await authorize();
 	const signal=AbortSignal.timeout(15000);
 	async function rpc(method,params,id) {
 		const response=await fetch(url,{method:'POST',headers,redirect:'error',signal,body:JSON.stringify({jsonrpc:'2.0',method,params,id})});
@@ -169,6 +171,7 @@ export async function runTool(env,team,input,allowed,authorize,check) {
 		const init=await rpc('initialize',{protocolVersion,capabilities:{},clientInfo:{name:'Codenith Cloud',version:'0.9.0'}},1);
 		if (init.protocolVersion!==protocolVersion || !init.capabilities?.tools) { throw Error(); }
 		headers['MCP-Protocol-Version']=protocolVersion;
+		await authorize();
 		await rpc('notifications/initialized',{});
 		await authorize();
 		const result=await rpc('tools/call',{name,arguments:input.args},2);

@@ -8,9 +8,9 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 0.9.0 Preview 8 in development
+## 0.9.0 Preview 8
 
-[Team controls](codenith-cloud/README.md#team-controls-in-preview-8) let owners choose allowed models for team-funded jobs and export 30 days of audit events. Removing a member cancels their pending team-funded jobs. Development deployments require migrations through 0029.
+[Codenith Cloud team controls](codenith-cloud/README.md#team-controls-in-preview-8) add Cloudflare Access SSO, SCIM user provisioning, configurable audit retention and exports, team-funded model allowlists, privacy controls, managed MCP credentials and downloadable admin reports. Removing the last directory grant revokes unattended access and cancels running jobs. Upgrade both workers with migrations through 0030. The release includes no hosted tenant or credentials.
 
 ## 0.9.0 Preview 7
 

@@ -1,3 +1,4 @@
+import { scim } from "./enterprise.js";
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // Public Worker entry point. Never forward an HTTP request to the private dashboard.
 import { receiveCommand, flushReplies } from './integrations.js';
@@ -103,6 +104,9 @@ export default {
 		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),stepTeams(env.DB),pruneAudit(env.DB)]);
 	},
 	async fetch(request,env,ctx) {
+		if (new URL(request.url).pathname.startsWith("/scim/")) {
+			try { return await scim(request,env); } catch { return reply(503); }
+		}
 		if (new URL(request.url).pathname.startsWith('/v1/')) {
 			try { return await jobAPI(request,env,ctx); }
 			catch (error) { return error instanceof Response ? error : reply(503); }
