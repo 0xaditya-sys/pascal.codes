@@ -225,7 +225,7 @@
 			action(label('editPlan'), () => {
 				revisions.set(key, turn.answer);
 				redraw();
-				$('conversation').children[index]?.querySelector('.plan-editor')?.focus();
+				$('conversation').querySelectorAll('.turn')[index]?.querySelector('.plan-editor')?.focus();
 			});
 			action(label('usePlan'), () => {
 				const text = label('planPrefix') + '\n\n' + turn.answer;
@@ -243,7 +243,12 @@
 			const check = turn.check;
 			const passed = check.exitCode === 0;
 			const details = node('details', 'check-output' + (passed ? '' : ' failed'));
-			details.open = !passed;
+			const key = JSON.stringify([state.id, index, 'log', check.command]);
+			details.open = expanded.has(key) !== !passed;
+			details.ontoggle = () => {
+				if (!details.isConnected) { return; }
+				if (details.open === passed) { expanded.add(key); } else { expanded.delete(key); }
+			};
 			const summary = node('summary', '', label(check.isolated ? 'isolatedLog' : 'localLog'));
 			summary.append(node('span', '', label(passed ? 'passed' : 'failed') + (check.exitCode === null ? '' : ' · ' + check.exitCode)));
 			details.append(summary, node('pre', '', check.output));
@@ -370,6 +375,102 @@
 		updateAssignments();
 	}
 
+	const timelineTabs = $('timelineTabs').querySelectorAll('button');
+	let view;
+	for (const tab of timelineTabs) {
+		tab.onclick = () => {
+			view = view === tab.dataset.view ? undefined : tab.dataset.view;
+			renderTimeline();
+			$('events').scrollTop = 0;
+		};
+	}
+
+	/** Keep the conversation mounted. Selecting an event jumps to its original controls. */
+	function renderTimeline() {
+		const turns = state.turns || [];
+		$('timeline').hidden = !state.trusted || !turns.length;
+		const counts = {
+			activity: turns.length,
+			plans: turns.filter(turn => turn.mode === 'plan').length,
+			checks: turns.filter(turn => turn.check).length,
+			changes: turns.reduce((sum, turn) => sum + turn.edits.length, 0)
+		};
+		if (!counts[view] || $('timeline').hidden) { view = undefined; }
+		for (const tab of timelineTabs) {
+			const kind = tab.dataset.view;
+			tab.hidden = !counts[kind];
+			tab.querySelector('span').textContent = String(counts[kind]);
+			tab.setAttribute('aria-expanded', String(view === kind));
+		}
+		const list = $('events');
+		const scroll = list.scrollTop;
+		const focus = [...list.children].indexOf(document.activeElement);
+		list.replaceChildren();
+		list.hidden = !view;
+		if (!view) { return; }
+		const sections = $('conversation').querySelectorAll('.turn');
+		function entry(index, target, heading, detail, glyph, status) {
+			const item = button(heading + (detail ? ' · ' + detail : ''), 'event', () => {
+				if (target.matches('details')) { target.open = true; }
+				target.tabIndex = -1;
+				target.focus({ preventScroll: true });
+				target.scrollIntoView({ block: 'start' });
+			}, glyph);
+			const description = node('span', 'event-description');
+			description.append(node('span', '', heading));
+			if (detail) { description.append(node('small', '', detail)); }
+			item.append(description, node('small', status, '#' + (index + 1)));
+			list.append(item);
+		}
+		for (let i = turns.length - 1; i >= 0; i--) {
+			const turn = turns[i];
+			const section = sections[i];
+			if (view === 'activity') {
+				const live = state.busy && state.running === state.id && i === turns.length - 1;
+				const step = turn.steps.at(-1) || turn.answer || '';
+				entry(i, section, turn.prompt, (live ? label('working') + ' ' : '') + step.slice(0, 180), live ? 'model' : 'restore', live ? 'busy' : '');
+			} else if (view === 'plans' && turn.mode === 'plan') {
+				entry(i, section, turn.prompt, turn.answer?.trim().slice(0, 240), 'model');
+			} else if (view === 'checks' && turn.check) {
+				const passed = turn.check.exitCode === 0;
+				entry(i, section.querySelector('.check-output'), turn.check.command, label(passed ? 'passed' : 'failed'), 'terminal', passed ? 'passed' : 'failed');
+			} else if (view === 'changes') {
+				const rows = section.querySelectorAll('.change');
+				turn.edits.forEach((edit, j) => {
+					const status = edit.state === 'pending' ? label('review') : label(edit.state);
+					entry(i, rows[j], edit.path, status + ' · +' + edit.added + ' −' + edit.removed, 'file', edit.state);
+				});
+			}
+		}
+		list.children[focus]?.focus({ preventScroll: true });
+		list.scrollTop = scroll;
+	}
+
+	function renderFollowUps() {
+		const panel = $('followUps');
+		const items = state.followUps || [];
+		panel.replaceChildren();
+		panel.hidden = !state.trusted || !items.length;
+		if (panel.hidden) { return; }
+		const heading = node('div', 'queue-heading');
+		heading.append(node('strong', '', label(state.queueToken ? 'queued' : 'paused') + ' · ' + items.length));
+		if (!state.busy) {
+			const resume = button(label('resume'), 'resume', () => send('resumeQueue', { id: state.id, key: items[0].key }));
+			resume.textContent = label('resume');
+			resume.disabled = !state.canResume;
+			heading.append(resume);
+		}
+		panel.append(heading);
+		if (!state.busy && !state.canResume) { panel.append(node('small', '', label('blocked'))); }
+		for (const item of items) {
+			const row = node('div', 'follow-up');
+			const text = node('span', '', item.prompt);
+			text.title = item.prompt;
+			row.append(text, button(label('remove') + ' ' + item.prompt, 'remove-queued', () => send('removeQueued', { id: state.id, key: item.key }), 'close'));
+			panel.append(row);
+		}
+	}
+
 	function render(next) {
 		const changed = next.id !== state?.id || next.root !== state?.root;
 		if (changed && state && !submitting) {
@@ -387,7 +488,7 @@
 			address.value = '';
 			updateNav();
 		}
-		if (changed || !next.trusted) { hideAssignments(true); }
+		if (changed || !next.trusted) { hideAssignments(true); view = undefined; }
 		state = next;
 		if (changed && typeof state.cloudDraft === 'string') { prompt.value = state.cloudDraft; }
 		$('threadSync').classList.toggle('enabled', state.cloudRev !== undefined);
@@ -496,10 +597,14 @@
 			$('conversation').append(section);
 		}
 		if (state.busy && state.running === state.id) { $('conversation').append(node('p', 'step busy', label('working'))); }
+		renderTimeline();
+		renderFollowUps();
 		if (atEnd) { messages.scrollTop = messages.scrollHeight; }
 		prompt.placeholder = state.mode === 'agent' ? (active ? label('prompt') : label('ask')) : label(modes[state.mode] + 'Hint');
-		$('submit').firstElementChild.firstElementChild.setAttribute('href', state.busy ? '#stop' : '#send');
-		$('submit').setAttribute('aria-label', state.busy ? label('stop') : label('send'));
+		const elsewhere = state.busy && state.running !== state.id;
+		$('submit').firstElementChild.firstElementChild.setAttribute('href', elsewhere ? '#restore' : state.busy ? '#stop' : '#send');
+		$('submit').title = label(elsewhere ? 'runningThread' : state.busy ? 'stop' : 'send');
+		$('submit').setAttribute('aria-label', $('submit').title);
 		if (submitting && (state.busy || next.turns?.at(-1)?.prompt === prompt.value.trim())) {
 			prompt.value = '';
 			submitting = false;
@@ -511,12 +616,17 @@
 		prompt.style.height = 'auto';
 		prompt.style.height = prompt.scrollHeight + 'px';
 		$('steer').hidden = !state?.steerable || !prompt.value.trim();
+		$('enqueue').hidden = !state?.queueToken || !prompt.value.trim();
+		$('enqueue').disabled = state?.followUps?.length >= 5 || prompt.value.trim().length > 16000 || /^\/(test|isolate)(?:\s|$)/i.test(prompt.value.trim());
 		$('submit').disabled = !state || (!state.busy && !prompt.value.trim());
 	}
 
 	function submit() {
 		if (!state) { return; }
-		if (state.busy) { send('cancel', { id: state.running }); return; }
+		if (state.busy) {
+			send(state.id === state.running ? 'cancel' : 'thread', { id: state.running });
+			return;
+		}
 		if (!state.root) { send('openFolder'); return; }
 		if (!state.trusted) { send('trust'); return; }
 		if (!prompt.value.trim() || submitting) { return; }
@@ -532,7 +642,7 @@
 		}
 		submitting = true;
 		if (state.id) { send('cloudDraft', { id: state.id, prompt: '' }); }
-		send('send', { prompt: prompt.value });
+		send('send', { id: state.id, prompt: prompt.value });
 	}
 
 	function narrow() { return dock || window.innerWidth <= (split ? 905 : 680); }
@@ -836,6 +946,12 @@
 			else if (!state?.busy) { submit(); }
 		}
 	};
+	$('enqueue').onclick = () => {
+		if (!state?.queueToken || !prompt.value.trim()) { return; }
+		closeMenu();
+		send('queue', { id: state.id, key: state.queueToken, prompt: prompt.value });
+		prompt.focus();
+	};
 	$('steer').onclick = () => {
 		if (state?.steerable && prompt.value.trim()) { send('steer', { id: state.id, prompt: prompt.value }); }
 	};
@@ -843,6 +959,9 @@
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
 			if (narrow() && !document.body.classList.contains('collapsed')) { document.body.classList.add('collapsed'); }
+			else if (view) {
+				$('timelineTabs').querySelector('[aria-expanded="true"]').click();
+			}
 			else if (!$('shortcuts').hidden) { $('shortcuts').hidden = true; }
 			else if (!$('filter').hidden) { $('find').click(); }
 			else if (split) { switchPreview(false); }
@@ -882,12 +1001,12 @@
 			prompt.value = event.data.text;
 			resize();
 		}
-		if (event.data?.type === 'steered' && state?.id === event.data.id && prompt.value === event.data.text) {
+		if ((event.data?.type === 'steered' || event.data?.type === 'queued') && state?.id === event.data.id && prompt.value === event.data.text) {
 			prompt.value = '';
 			resize();
 		}
-		if (event.data?.type === 'draft' && state?.id === event.data.id && state.busy) {
-			const section = $('conversation').lastElementChild;
+		if (event.data?.type === 'draft' && state?.id === event.data.id && state.running === state.id && state.busy) {
+			const section = $('conversation').querySelector('.turn:last-of-type');
 			if (section) {
 				const draft = section.querySelector('.draft') || node('pre', 'draft');
 				const scroll = $('messages');

@@ -10,6 +10,8 @@
 </head>
 <body class="{{surface}}">
 	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
+		data-running-thread="[[Go to running task]]"
+		data-queued="[[Queued]]" data-paused="[[Paused]]" data-resume="[[Resume queue]]" data-blocked="[[Review edits and clear attachments before resuming in Agent mode.]]"
 		data-working="[[Working…]]" data-delete="[[Delete Thread]]" data-no-matches="[[No matching threads]]" data-open="[[Open Folder]]"
 		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-git="[[Git Changes]]" data-docs="[[Project Docs]]" data-problems="[[Problems]]" data-folder="[[Folder]]" data-thread="[[Thread]]" data-image="[[Image]]"
 		data-health="[[Index]]" data-file-count="[[files]]" data-symbols="[[symbols]]" data-skipped="[[skipped]]" data-limited="[[limited]]" data-updated="[[refreshed]]" data-sources="[[Sources]]" data-budget="[[Extra context]]" data-dense="[[Ollama embeddings]]" data-offline="[[Local]]"
@@ -101,6 +103,15 @@
 			</div>
 			<button id="project" data-action="choose"><svg><use href="#folder"/></svg><span id="projectName">[[Open Folder]]</span><svg class="tiny"><use href="#down"/></svg></button>
 		</section>
+		<nav id="timeline" aria-label="[[Thread activity]]" hidden>
+			<div id="timelineTabs" role="group" aria-label="[[Thread activity]]">
+				<button data-view="activity" aria-controls="events">[[Activity]]<span></span></button>
+				<button data-view="plans" aria-controls="events">[[Plans]]<span></span></button>
+				<button data-view="checks" aria-controls="events">[[Checks]]<span></span></button>
+				<button data-view="changes" aria-controls="events">[[Changes]]<span></span></button>
+			</div>
+			<div id="events" hidden></div>
+		</nav>
 		<section id="messages" hidden><div id="conversation" aria-live="polite"></div></section>
 		<div id="lower">
 			<div id="toast" role="status" hidden></div>
@@ -126,6 +137,7 @@
 				<button data-task="Find TODOs">[[Find TODOs]]</button>
 				<button data-task='replace "before" with "after"'>[[Replace text in attachments]]</button>
 			</div>
+			<section id="followUps" hidden aria-label="[[Follow-up queue]]"></section>
 			<div id="composer">
 				<div id="choices" role="listbox" hidden></div>
 				<button class="only-dock" id="context" data-action="context" hidden><svg><use href="#plus"/></svg><span></span></button>
@@ -138,6 +150,7 @@
 					<button id="provider" data-action="configure"><span>[[Local Tools]]</span><svg class="tiny"><use href="#down"/></svg></button>
 					<div class="spacer"></div>
 					<button id="checks" aria-haspopup="listbox" aria-expanded="false" aria-controls="choices" title="[[Run Project Check]]" aria-label="[[Run Project Check]]"><svg><use href="#terminal"/></svg></button>
+					<button id="enqueue" hidden title="[[Send after the current reply]]">[[Queue]]</button>
 					<button id="steer" hidden title="[[Redirect the current reply]]">[[Steer]]</button>
 					<button id="submit" aria-label="[[Send]]"><svg><use href="#send"/></svg></button>
 				</div>

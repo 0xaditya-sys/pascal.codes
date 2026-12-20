@@ -56,6 +56,7 @@ export function validRequestLimit(value: number): boolean {
 }
 
 export interface Turn {
+	limitReached?: boolean;
 	comparison?: string[];
 	usage?: RequestUsage;
 	expired?: boolean;

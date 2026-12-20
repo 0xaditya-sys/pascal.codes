@@ -12,6 +12,14 @@ Verify the checksum and extract the entire archive before launching Codenith.exe
 
 In Agent, choose **Review** in the project sidebar to see threads with pending edits that have finished running. **Running** shows active tasks. Search narrows either list by project name, title or last answer. Open a thread to review it. Change filters without changing the active thread, interrupting a worker or discarding the prompt. The counters update as tasks finish and reviews close.
 
+### Follow a task in Agent or Editor
+
+Open **Activity** to jump to an earlier turn or see the latest step. **Plans** lists plan summaries, **Checks** opens local or isolated output, and **Changes** jumps to the file and its review controls. Choose the same tab again or press Escape to close the list. The thread and composer stay open.
+
+While Agent is replying, use **Steer** to redirect a supported model immediately or **Queue** to send a separate instruction after the reply. Queue up to five text messages per thread, each up to 16,000 characters. Each runs as a separate task with its own model allowance and potential provider charges. Use the × beside a message to remove it. Run `/test` and `/isolate` separately with approval.
+
+The queue pauses if you leave the thread, stop the task, hit a limit, encounter a request error or have edits to review. Changes to the model or attachment context also pause automatic sending. Return to the thread, review any pending edits, clear attachments and choose **Resume queue** in Agent mode to continue with the current settings. Queued messages are held in memory and disappear on reload. When another thread is running, the composer button takes you to that thread. Stop is available there.
+
 ## 1.0.0 Preview 2
 
 [Download Preview 2](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.2) for Windows x64. Open a trusted local project in Agent mode.

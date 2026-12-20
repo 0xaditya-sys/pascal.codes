@@ -42,3 +42,54 @@ test('selective undo keeps later disjoint manual changes and refuses overlaps or
 		assert.equal(current.slice(0,change.start)+change.text+current.slice(change.end),'manual '+i+'\n'+edit.before);
 	}
 });
+
+const { FollowUps } = require('../../out/vs/platform/codenith/common/followUps.js');
+
+test('queued Agent messages run in order and stale actions cannot consume another message', () => {
+	const queue = new FollowUps();
+	const session = { id: 'a' };
+	queue.begin(session, 'first', false);
+	assert.equal(queue.add(session, 'first', '  Check auth  ', 'second'), true);
+	assert.equal(queue.add(session, 'first', 'Duplicate from the dock', 'stale'), false);
+	assert.equal(queue.add(session, 'second', 'Remove this', 'third'), true);
+	assert.equal(queue.add(session, 'third', 'Summarize', 'fourth'), true);
+	queue.remove(session, 'second');
+	assert.equal(queue.take(session, 'second'), undefined);
+	assert.equal(queue.finish(session, true), 'Check auth');
+	assert.equal(queue.finish(session, true), undefined);
+	queue.begin(session, 'next', true);
+	assert.equal(queue.finish(session, true), 'Summarize');
+	assert.deepEqual(queue.list(session), []);
+});
+
+test('paused follow-ups survive cancellation or review and require an explicit resume', () => {
+	const queue = new FollowUps();
+	const session = { id: 'a' };
+	const other = { id: 'b' };
+	queue.begin(session, 'token', false);
+	assert.equal(queue.add(other, 'token', 'Wrong thread', 'b'), false);
+	queue.add(session, 'token', 'Inspect', 'next');
+	queue.add(session, 'next', 'Summarize', 'end');
+	assert.equal(queue.finish(session, false), undefined);
+	queue.begin(session, 'unrelated', false);
+	assert.equal(queue.finish(session, true), undefined);
+	assert.equal(queue.take(other, 'token'), undefined);
+	assert.equal(queue.take(session, 'token'), 'Inspect');
+	queue.begin(session, 'resumed', true);
+	queue.pause();
+	assert.equal(queue.finish(session, true), undefined);
+	assert.equal(queue.take(session, 'next'), 'Summarize');
+});
+
+test('Agent queue is bounded, text only and does not queue shell check commands', () => {
+	const queue = new FollowUps();
+	const session = { id: 'a' };
+	queue.begin(session, '0', false);
+	for (const value of ['   ', 'x'.repeat(16001), ' /test node --test', '/isolate', '/TEST\ncommand']) {
+		assert.equal(queue.add(session, '0', value, '1'), false);
+	}
+	for (let i = 0; i < 6; i++) {
+		assert.equal(queue.add(session, String(i), 'message ' + i, String(i + 1)), i < 5);
+	}
+	assert.equal(queue.list(session).length, 5);
+});

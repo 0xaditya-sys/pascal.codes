@@ -42,6 +42,7 @@ import { cloudActions, cloudArgs, installs, validBranch, validRepository, validS
 import { SshProject, SshReview, SshSync, sshArgs, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
 import { runApplyHook } from '../../../../platform/codenith/common/applyHook.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
+import { FollowUps } from '../../../../platform/codenith/common/followUps.js';
 import { loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
@@ -95,6 +96,7 @@ interface LiveTool extends AgentTool {
 	current: () => boolean;
 }
 interface Request {
+	key?: string;
 	researchOnly?: boolean;
 	assignments?: Assignment[];
 	preview?: PreviewAction;
@@ -199,6 +201,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly delegates = new Map<Session, CancellationTokenSource>();
 	private running?: Session;
 	private controller?: CancellationTokenSource;
+	private readonly followUps = new FollowUps();
 	private activeAgentId: string | undefined;
 	private model: Model;
 	private maxCalls = 12;
@@ -275,6 +278,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this._register(toDisposable(() => this.stopSync()));
 		this._register(toDisposable(() => this.stopCloud()));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
+			this.followUps.pause();
 			this.automaticTools = false;
 			this.toolRequest?.cancel();
 			if (this.running && !this.roots.some(folder => folder.uri.fsPath === this.running?.root)) { this.controller?.cancel(); }
@@ -290,6 +294,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(this.trust.onDidChangeTrust(trusted => {
 			if (!trusted) {
+				this.followUps.pause();
 				this.stopSync();
 				this.automaticTools = false;
 				this.skill = undefined;
@@ -485,6 +490,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	private select(thread?: Session): void {
+		if (thread !== this.current) { this.followUps.pause(); }
 		this.toolRequest?.cancel();
 		this.closePreview();
 		this.skill = undefined;
@@ -526,6 +532,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return this.current && this.delegates.has(this.current) ? this.current : this.running;
 	}
 
+	private canContinue(session: Session): boolean {
+		return this.trust.isWorkspaceTrusted() && this.current === session && session.root === this.root && this.mode === 'agent' &&
+			!this.applying && !this.toolRequest && !this.selection && !this.files.size && !this.extra.size && !this.skill &&
+			!session.turns.some(turn => turn.edits.some(edit => edit.state === 'pending'));
+	}
+
 	private publish(): void {
 		if (this.cloudLink && (this.current !== this.cloudLink.session || this.root !== this.cloudLink.session.root || !this.trust.isWorkspaceTrusted())) { this.stopCloud(); }
 		if (this.sync && this.sync.root !== this.root) { this.stopSync(); }
@@ -560,6 +572,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const state = {
 			type: 'state', folders, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: this.current && this.cloudDrafts.get(this.current.id), sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
+			followUps: this.current && this.trust.isWorkspaceTrusted() ? this.followUps.list(this.current) : [],
+			queueToken: this.current && this.current === this.running && this.canContinue(this.current) ? this.followUps.token(this.current) : undefined,
+			canResume: this.current && !this.activeTask && this.canContinue(this.current),
 			slots: 3 - this.delegates.size,
 			offline: this.model.provider === 'local',
 			toolRunning: !!this.toolRequest, automaticTools: this.automaticTools, skill: this.skill?.name,
@@ -651,7 +666,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 			case 'cancel': {
 				const active = this.activeTask;
-				if (!active || request.id !== active.id) { return; }
+				if (!active || active !== this.current || request.id !== active.id) { return; }
 				(this.delegates.get(active) ?? this.controller)?.cancel();
 				return;
 			}
@@ -779,12 +794,39 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				this.publish();
 				break;
 			}
+			case 'queue': {
+				const session = this.current;
+				if (!session || session !== this.running || session.id !== request.id || !this.canContinue(session) ||
+					typeof request.prompt !== 'string' || typeof request.key !== 'string' ||
+					!this.followUps.add(session, request.key, request.prompt, generateUuid())) {
+					this.warn(t("Could not queue this message. Check the active task and try again."));
+					return;
+				}
+				if (this.cloudDrafts.get(session.id) === request.prompt) { this.cloudDrafts.set(session.id, ''); }
+				this.surfaces.forEach(surface => void surface.postMessage({ type: 'queued', id: session.id, text: request.prompt }));
+				this.publish();
+				return;
+			}
+			case 'removeQueued':
+			case 'resumeQueue': {
+				const session = this.current;
+				if (!session || request.id !== session.id || typeof request.key !== 'string') { return; }
+				if (request.type === 'removeQueued') {
+					this.followUps.remove(session, request.key);
+					this.publish();
+				} else if (!this.activeTask && this.canContinue(session)) {
+					const next = this.followUps.take(session, request.key);
+					if (next) { await this.send(next, undefined, undefined, false, true); }
+				}
+				return;
+			}
 			case 'steer': {
 				const session = this.current;
 				const requestId = this.activeAgentId;
 				if (!requestId || !session || this.running !== session || request.id !== session.id || typeof request.prompt !== 'string') { return; }
 				const accepted = await this.channel.call<boolean>('steer', { root: session.root, steerId: requestId, note: request.prompt });
 				if (accepted) {
+					if (this.cloudDrafts.get(session.id) === request.prompt) { this.cloudDrafts.set(session.id, ''); }
 					this.surfaces.forEach(surface => void surface.postMessage({ type: 'steered', id: session.id, text: request.prompt }));
 				} else {
 					this.warn(t("Redirect an active model reply with up to 4,000 characters, at most four times per turn."));
@@ -830,6 +872,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				this.publish();
 				break;
 			case 'send':
+				if (request.id !== this.current?.id) { this.warn(t("The active thread changed. Check your message before sending.")); return; }
 				if (typeof request.prompt === 'string' && request.prompt.trim()) {
 					await this.send(request.prompt.trim().slice(0, 16000));
 				}
@@ -1994,7 +2037,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return resolve(this.model);
 	}
 
-	private async send(prompt: string, check?: CheckResult, editOffset?: number, editFiles = false): Promise<void> {
+	private async send(prompt: string, check?: CheckResult, editOffset?: number, editFiles = false, resuming = false): Promise<void> {
 		this.checkWorkspace();
 		const mode = this.mode;
 		if (this.activeTask) { this.warn(t("Wait for the current request or stop it first.")); return; }
@@ -2025,6 +2068,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.files.clear();
 		this.extra.clear();
 		this.activeAgentId = mode === 'agent' && this.model.provider !== 'local' && !editFiles && editOffset === undefined ? requestId : undefined;
+		const provider = this.model;
+		const routes = this.autoRoutes;
+		const automaticTools = this.automaticTools;
+		const limit = this.maxCalls;
+		if (mode === 'agent' && !check && !editFiles && editOffset === undefined) {
+			this.followUps.begin(session, generateUuid(), resuming);
+		}
+		let completed = false;
 		const controller = this.begin(session, turn);
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
@@ -2043,14 +2094,20 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}
 			const payload: AgentRequest = { maxCalls: this.maxCalls, tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, editFiles, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
-			if (!controller.token.isCancellationRequested) { Object.assign(turn, result); }
-			else { turn.answer = t("Stopped. No edits applied."); }
+			if (!controller.token.isCancellationRequested) {
+				Object.assign(turn, result);
+				completed = !!turn.answer && !turn.limitReached;
+			} else { turn.answer = t("Stopped. No edits applied."); }
 		} catch (error) {
 			turn.answer = controller.token.isCancellationRequested ? t("Stopped. No edits applied.") : t("Request failed. {0}", error.message);
 		} finally {
 			turn.draft = undefined;
 			progress.dispose();
+			const next = this.followUps.finish(session, completed && !controller.token.isCancellationRequested &&
+				this.canContinue(session) && provider === this.model && routes === this.autoRoutes &&
+				automaticTools === this.automaticTools && limit === this.maxCalls);
 			this.finish(controller);
+			if (next) { await this.send(next, undefined, undefined, false, true); }
 		}
 	}
 

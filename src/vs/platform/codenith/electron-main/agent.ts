@@ -358,6 +358,7 @@ export async function runTask(task: Task): Promise<void> {
 		for (let i = 0; i < 12; i++) {
 			signal.throwIfAborted();
 			if (turn.usage && turn.usage.used >= turn.usage.limit) {
+				turn.limitReached = true;
 				step(t("Model request limit reached."));
 				turn.answer = t("Model request limit reached. Send a new prompt to continue.");
 				break;
@@ -440,7 +441,10 @@ export async function runTask(task: Task): Promise<void> {
 		}
 		// A provider cannot know whether proposals were approved, written or tested.
 		if (staged.size) { turn.answer = t("Review the proposed changes below."); }
-		else { turn.answer ||= t("The model reached its step limit. Try a more specific request."); }
+		else if (!turn.answer) {
+			turn.limitReached = true;
+			turn.answer = t("The model reached its step limit. Try a more specific request.");
+		}
 	}
 	signal.throwIfAborted();
 	turn.edits = Array.from(staged.values());
