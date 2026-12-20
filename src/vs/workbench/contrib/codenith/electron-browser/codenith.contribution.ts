@@ -11,6 +11,9 @@ import { IClipboardService } from '../../../../platform/clipboard/common/clipboa
 import { webHandoff } from '../../../../platform/codenith/common/webHandoff.js';
 import { ITerminalService } from '../../terminal/browser/terminal.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
+import { parse, ParseError } from '../../../../base/common/json.js';
+import { Appearance, editorPreferences, normalizeAppearance } from '../../../../platform/codenith/common/preferences.js';
+import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { decodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
@@ -77,7 +80,25 @@ import { IWebviewElement, IWebviewService } from '../../webview/browser/webview.
 
 // Codenith supplies the desktop AI surface. Users can still opt into upstream chat in settings.
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerDefaultConfigurations([{
-	overrides: { 'chat.disableAIFeatures': true, 'chat.commandCenter.enabled': false, 'workbench.startupEditor': 'none' }
+	overrides: { 'chat.disableAIFeatures': true, 'chat.commandCenter.enabled': false, 'workbench.startupEditor': 'none',
+		'editor.fontSize': 14, 'editor.lineHeight': 1.55, 'editor.minimap.enabled': false,
+		'workbench.tree.indent': 14, 'workbench.editor.tabSizing': 'shrink',
+		'workbench.colorCustomizations': {
+			'[Default Dark Modern]': {
+				'editor.background': '#15171a', 'sideBar.background': '#101215', 'activityBar.background': '#101215',
+				'titleBar.activeBackground': '#101215', 'editorGroupHeader.tabsBackground': '#101215',
+				'tab.activeBackground': '#15171a', 'tab.activeBorderTop': '#91ddcf',
+				'focusBorder': '#91ddcf', 'list.activeSelectionBackground': '#243d3c',
+				'statusBar.background': '#101215', 'panel.background': '#15171a'
+			},
+			'[Default Light Modern]': {
+				'editor.background': '#fafaf8', 'sideBar.background': '#f0f2ee', 'activityBar.background': '#f0f2ee',
+				'titleBar.activeBackground': '#f0f2ee', 'editorGroupHeader.tabsBackground': '#f0f2ee',
+				'tab.activeBackground': '#fafaf8', 'tab.activeBorderTop': '#006456',
+				'focusBorder': '#006456', 'list.activeSelectionBackground': '#cce7e1',
+				'statusBar.background': '#f0f2ee', 'panel.background': '#fafaf8'
+			}
+		} }
 }]);
 
 const assistantId = 'workbench.view.codenith';
@@ -96,21 +117,6 @@ interface LiveTool extends AgentTool {
 	current: () => boolean;
 }
 const appearanceKey = 'codenith.appearance.v1';
-interface Appearance {
-	theme: 'graphite' | 'midnight' | 'paper' | 'contrast';
-	size: number;
-	compact: boolean;
-	reducedMotion: boolean;
-}
-function normalizeAppearance(input?: Partial<Appearance>): Appearance {
-	const theme = input?.theme;
-	return {
-		theme: theme === 'midnight' || theme === 'paper' || theme === 'contrast' ? theme : 'graphite',
-		size: input?.size === 13 || input?.size === 16 || input?.size === 18 ? input.size : 14,
-		compact: input?.compact === true,
-		reducedMotion: input?.reducedMotion === true
-	};
-}
 interface Request {
 	appearance?: Appearance;
 	png?: string;
@@ -265,6 +271,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@IDialogService private readonly dialogs: IDialogService,
 		@IMarkerService private readonly markers: IMarkerService,
 		@INotificationService private readonly notifications: INotificationService,
+		@IConfigurationService private readonly configuration: IConfigurationService,
 		@ICommandService private readonly commands: ICommandService,
 		@IMcpService private readonly mcp: IMcpService,
 		@ILanguageFeaturesService languages: ILanguageFeaturesService
@@ -396,6 +403,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	start(): void {
 		const title = this.layout.getContainer(mainWindow, Parts.TITLEBAR_PART)?.querySelector('.titlebar-right');
 		title?.prepend(this.switcher);
+		this.switcher.setAttribute('role', 'group');
+		this.switcher.setAttribute('aria-label', t("Workspace mode"));
 		for (const name of ['agent', 'editor']) {
 			const button = dom.append(this.switcher, dom.$('button', { type: 'button' }, name === 'agent' ? t("Agent") : t("Editor")));
 			button.dataset.mode = name;
@@ -615,8 +624,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				};
 			})
 		})) : [];
+		const appearance = normalizeAppearance(this.storage.getObject<Appearance>(appearanceKey, StorageScope.PROFILE));
+		this.layout.mainContainer.dataset.codenithTheme = appearance.theme;
+		this.layout.mainContainer.style.setProperty('--codenith-chrome', appearance.colors?.background ?? '');
+		this.layout.mainContainer.style.setProperty('--codenith-text', appearance.colors?.foreground ?? '');
 		const state = {
-			type: 'state', appearance: normalizeAppearance(this.storage.getObject<Appearance>(appearanceKey, StorageScope.PROFILE)), folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			type: 'state', appearance, folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			followUps: this.current && this.trust.isWorkspaceTrusted() ? this.followUps.list(this.current) : [],
 			queueToken: this.current && this.current === this.running && this.canContinue(this.current) ? this.followUps.token(this.current) : undefined,
@@ -649,6 +662,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 
 	private async handle(request: Request, sender?: IWebviewElement): Promise<void> {
 		switch (request?.type) {
+			case 'preference':
+				if (sender && this.surfaces.has(sender)) { await this.preference(request.key); }
+				return;
+			case 'importSettings':
+				if (sender && this.surfaces.has(sender)) { await this.importPreferences(request.prompt); }
+				return;
 			case 'appearance':
 				if (sender && this.surfaces.has(sender) && request.appearance) {
 					this.storage.store(appearanceKey, normalizeAppearance(request.appearance), StorageScope.PROFILE, StorageTarget.MACHINE);
@@ -1692,7 +1711,46 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
-	private async configure(): Promise<void> {
+	private async importPreferences(text?: string): Promise<void> {
+		if (typeof text !== 'string' || text.length > 1048576) { return; }
+		const errors: ParseError[] = [];
+		const settings = editorPreferences(parse(text.replace(/^\uFEFF/, ''), errors, { allowTrailingComma: true }));
+		if (errors.length || !settings.length) { this.warn(t("Choose a valid settings.json with supported editor or display preferences.")); return; }
+		const choices = settings.map(item => ({ ...item, description: JSON.stringify(item.value) }));
+		const picked = await this.quick.pick(choices, { canPickMany: true, title: t("Select settings to apply to your user profile") });
+		if (!picked?.length) { return; }
+		const detail = picked.map(item => item.label + ' = ' + item.description).join('\n');
+		if (!(await this.dialogs.confirm({ message: t("Apply {0} user settings?", picked.length), detail })).confirmed) { return; }
+		const applied: string[] = [];
+		try {
+			for (const item of picked) {
+				await this.configuration.updateValue(item.label, item.value, ConfigurationTarget.USER);
+				applied.push(item.label);
+			}
+		} finally {
+			this.notifications.info(t("Applied {0} of {1} user settings.", applied.length, picked.length));
+		}
+	}
+
+	private async preference(key?: string): Promise<void> {
+		switch (key) {
+			case 'provider': return this.configure();
+			case 'auto': case 'tab': case 'budget': case 'limit': case 'forget': return this.configure(key);
+			case 'folder': await this.commands.executeCommand('workbench.action.files.openFolder'); return;
+			case 'trust': this.switchMode(false); await this.commands.executeCommand('workbench.trust.manage'); return;
+		}
+		const command = new Map([
+			['keys', 'workbench.action.openGlobalKeybindings'], ['editor', 'workbench.action.openSettings'],
+			['theme', 'workbench.action.selectTheme'], ['layout', 'workbench.action.customizeLayout'],
+			['extensions', 'workbench.extensions.action.installVSIX']
+		]).get(key ?? '');
+		if (command) {
+			this.switchMode(false);
+			await this.commands.executeCommand(command);
+		}
+	}
+
+	private async configure(section?: 'auto' | 'tab' | 'budget' | 'limit' | 'forget'): Promise<void> {
 		if (this.running || this.delegates.size) { this.warn(t("Wait for the current request or stop it first.")); return; }
 		const choices = [
 			{ label: t("Local Tools"), description: t("Offline commands, no AI"), id: 'local' },
@@ -1707,7 +1765,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			{ label: t("Model Request Limit"), description: t("{0} per task", this.maxCalls), id: 'limit' },
 			{ label: t("Remove Provider Key"), description: '', id: 'forget' }
 		];
-		const picked = await this.quick.pick(choices, { title: t("Codenith Provider") });
+		const picked = section ? choices.find(choice => choice.id === section) : await this.quick.pick(choices, { title: t("Codenith Provider") });
 		if (!picked || this.running || this.delegates.size) { return; }
 		if (picked.id === 'auto') {
 			if (this.model.provider === 'local' || this.model.provider === 'ollama') { this.warn(t("Connect a cloud provider first.")); return; }

@@ -10,7 +10,9 @@
 </head>
 <body class="{{surface}}">
 	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
-		data-running-thread="[[Go to running task]]"
+		data-invalid-palette="[[Use six-digit hex colors with at least 4.5 to 1 contrast for text and accent against the background.]]"
+		data-invalid-import="[[Choose a valid JSON theme up to 1 MB with background, foreground and accent colors.]]"
+		data-invalid-size="[[Choose a settings file smaller than 1 MB.]]" data-running-thread="[[Go to running task]]"
 		data-queued="[[Queued]]" data-paused="[[Paused]]" data-resume="[[Resume queue]]" data-blocked="[[Review edits and clear attachments before resuming in Agent mode.]]"
 		data-beside="[[Open beside]]" data-unpin="[[Close side conversation]]" data-activate="[[Continue here]]" data-side-draft="[[Draft a follow-up]]" data-older="[[Earlier turns]]"
 		data-monitor="[[Agents]]" data-running="[[Running]]" data-completed="[[Completed]]" data-stopped="[[Stopped]]" data-steps="[[steps]]" data-calls="[[requests]]"
@@ -35,6 +37,8 @@
 		data-debug="[[Debug]]" data-debug-hint="[[Investigate failures and run approved checks without proposing edits]]" data-mode-title="[[Choose Mode]]" data-mention-hint="[[Type @ for files, folders, Git, problems, images or threads]]" data-check-hint="[[Switch to Agent or Debug to run checks.]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
 		data-ask="[[Ask anything]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
 	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+		<symbol id="prism" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M16 1 30 9v5L16 6 7 11v10l9 5 14-8v5L16 31 2 23V9z"/><path d="m16 11 8 5-8 5-4-2.5v-5z" stroke-width="2.4"/></symbol>
+		<symbol id="guideIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 16 2-6 6-2-2 6z"/></symbol>
 		<symbol id="new" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l1-4 8-8 3 3-8 8z"/></symbol>
 		<symbol id="parallelIcon" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M5 9v1a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9M12 13v2"/></symbol>
 		<symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
@@ -58,8 +62,8 @@
 		<symbol id="local" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M9 21h6m-3-4v4"/></symbol>
 		<symbol id="settingsIcon" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
 	</svg>
-	<aside id="sidebar">
-		<div class="wordmark"><svg><use href="#model"/></svg>Codenith<span>[[Agent]]</span></div>
+	<aside id="sidebar" aria-label="[[Threads]]">
+		<div class="wordmark"><svg><use href="#prism"/></svg>Codenith<span>[[Agent]]</span></div>
 		<nav>
 			<button data-action="new"><svg><use href="#new"/></svg>[[New thread]]</button>
 			<button id="find"><svg><use href="#search"/></svg>[[Search threads]]</button>
@@ -86,12 +90,14 @@
 		<div id="threads"></div>
 		<button id="open" data-action="openFolder"><svg><use href="#folder"/></svg>[[Open Folder]]</button>
 		<div class="spacer"></div>
-		<button id="appearance" aria-haspopup="dialog" aria-controls="appearancePanel"><svg><use href="#settingsIcon"/></svg>[[Appearance]]</button>
-		<button id="settings" data-action="configure"><svg><use href="#settingsIcon"/></svg>[[Model Settings]]</button>
+		<button id="preferences" aria-haspopup="dialog" aria-controls="settingsHub"><svg><use href="#settingsIcon"/></svg>[[Settings]]<kbd>Ctrl ,</kbd></button>
+		<button id="appearance" aria-haspopup="dialog" aria-controls="appearancePanel"><svg><use href="#skillsIcon"/></svg>[[Appearance]]</button>
+		<button id="settings" data-action="configure"><svg><use href="#model"/></svg>[[Model Settings]]</button>
 	</aside>
 	<main>
 		<header>
-			<button id="collapse" title="[[Toggle Threads]]" aria-label="[[Toggle Threads]]"><svg class="reverse"><use href="#panel"/></svg></button>
+			<button id="collapse" aria-controls="sidebar" title="[[Toggle Threads]]" aria-label="[[Toggle Threads]]"><svg class="reverse"><use href="#panel"/></svg></button>
+			<button id="quickSettings" aria-label="[[Settings]]" title="[[Settings]]" aria-haspopup="dialog" aria-controls="settingsHub"><svg><use href="#settingsIcon"/></svg></button>
 			<button id="parent" hidden title="[[Back to parent thread]]" aria-label="[[Back to parent thread]]"><svg><use href="#arrow"/></svg></button>
 			<strong id="title">[[New thread]]</strong>
 			<button class="only-dock" data-action="new" title="[[New Thread]]"><svg><use href="#plus"/></svg></button>
@@ -113,20 +119,21 @@
 			<div id="workers" aria-live="polite"></div>
 		</section>
 		<section id="empty">
-			<svg class="emblem" viewBox="0 0 48 48"><path d="M11 37c-4-4-5-8-5-14C6 13 14 6 24 6s18 7 18 17-8 18-18 18c-3 0-6-1-8-2l-8 2z"/><path d="m16 18 5 5-5 5m9 0h7"/></svg>
-			<h1>[[Let’s build]]</h1>
+			<svg class="emblem" aria-hidden="true"><use href="#prism"/></svg>
+			<h1>[[What are we building?]]</h1>
 			<div class="welcome">
-				<button data-task="Explore project"><svg><use href="#folder"/></svg>[[Explore project]]</button>
-				<button data-task="Find TODOs"><svg><use href="#search"/></svg>[[Find TODOs]]</button>
-				<button id="startParallel"><svg><use href="#parallelIcon"/></svg>[[Parallel Agents]]</button>
+				<button data-task="Explore project"><svg><use href="#folder"/></svg><strong>[[Explore project]]</strong><small>[[Map files and folders]]</small></button>
+				<button data-task="Find TODOs"><svg><use href="#search"/></svg><strong>[[Find TODOs]]</strong><small>[[Locate unfinished work]]</small></button>
+				<button id="startParallel"><svg><use href="#parallelIcon"/></svg><strong>[[Parallel Agents]]</strong><small>[[Split a task across agents]]</small></button>
 			</div>
 			<div class="only-dock" id="tools">
-				<h2>[[Code with Codenith]]</h2>
+				<h2><svg><use href="#prism"/></svg>[[Code with Codenith]]</h2>
 				<button id="useFile" data-action="context"><svg><use href="#file"/></svg>[[Add Current File]]<kbd>Ctrl L</kbd></button>
 				<button id="editFile" data-action="edit"><svg><use href="#new"/></svg>[[Edit Selection]]<kbd>Ctrl Alt K</kbd></button>
 				<button data-action="openFile"><svg><use href="#folder"/></svg>[[Open File…]]</button>
 			</div>
 			<button id="project" data-action="choose"><svg><use href="#folder"/></svg><span id="projectName">[[Open Folder]]</span><svg class="tiny"><use href="#down"/></svg></button>
+			<button id="firstSteps" aria-haspopup="dialog"><svg><use href="#guideIcon"/></svg>[[Getting started]]</button>
 		</section>
 		<nav id="timeline" aria-label="[[Thread activity]]" hidden>
 			<div id="timelineTabs" role="group" aria-label="[[Thread activity]]">
@@ -315,6 +322,57 @@
 		<div id="blank"><svg><use href="#local"/></svg><h2>[[Local preview]]</h2><p>[[Start your development server in the editor. Enter its localhost URL above and press Enter.]]</p></div>
 		<div id="stage"><iframe title="[[Local Development Preview]]" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" hidden></iframe></div>
 	</section>
+	<dialog id="settingsHub" class="sheet" aria-labelledby="hubTitle">
+		<div class="sheet-head"><h2 id="hubTitle">[[Settings]]</h2><button data-close aria-label="[[Close]]"><svg><use href="#close"/></svg></button></div>
+		<input type="search" id="searchSettings" aria-label="[[Search settings]]" placeholder="[[Search settings…]]" autocomplete="off" autofocus>
+		<div class="sheet-body">
+			<p id="noSettings" role="status" hidden>[[No matching settings. Try a different search.]]</p>
+			<section>
+				<h3>[[Workspace]]</h3>
+				<button id="openLook">[[Appearance]]<small>[[Themes, import colors, fonts, spacing, motion, layout and send shortcut]]</small></button>
+				<button id="openGuide">[[Getting started]]<small>[[Set up a folder, trust and model]]</small></button>
+			</section>
+			<section>
+				<h3>[[AI and Agent]]</h3>
+				<button data-setting="provider">[[Model Settings]]<small id="currentModel"></small></button>
+				<button data-setting="auto">[[Auto Routing]]<small>[[Connect models and manage fallback]]</small></button>
+				<button data-setting="tab">[[Fast Tab Model]]<small>[[Inline code completion]]</small></button>
+				<button data-setting="limit">[[Model Request Limit]]<small>[[Maximum requests per task]]</small></button>
+				<button data-setting="budget">[[Cloud Budget]]<small>[[Spending and model rates]]</small></button>
+				<button data-setting="forget">[[Remove Provider Key]]</button>
+				<button data-setting="trust">[[Manage Trust]]<small>[[Workspace permissions]]</small></button>
+			</section>
+			<section>
+				<h3>[[Editor]]</h3>
+				<button data-setting="editor">[[Editor settings]]<small>[[Fonts, formatting and accessibility]]</small></button>
+				<button data-setting="theme">[[Editor color theme]]</button>
+				<button data-setting="keys">[[Keyboard shortcuts]]<small>[[Search and reassign key bindings]]</small></button>
+				<button data-setting="layout">[[Customize layout]]<small>[[Side bars, panel and activity bar]]</small></button>
+			</section>
+			<section>
+				<h3>[[Import from VS Code]]</h3>
+				<button id="importSettings">[[Import settings.json]]<small>[[Choose editor and display settings to apply to your user profile.]]</small></button>
+				<input type="file" id="settingsFile" accept=".json,.jsonc" hidden>
+				<div id="settingsError" role="alert"></div>
+				<button data-setting="extensions">[[Install extensions from VSIX]]<small>[[Choose local VS Code packages from publishers you trust.]]</small></button>
+			</section>
+		</div>
+	</dialog>
+	<dialog id="guide" class="sheet" aria-labelledby="guideTitle">
+		<div class="sheet-head"><h2 id="guideTitle">[[Getting started]]</h2><button data-close aria-label="[[Close]]"><svg><use href="#close"/></svg></button></div>
+		<div class="sheet-body">
+			<h3>[[1 · Open a project]]</h3>
+			<button data-setting="folder"><span id="guideFolder"></span><small>[[Open a folder you know. Review trust before enabling tools.]]</small></button>
+			<button id="guideTrust" data-setting="trust">[[Manage Trust]]</button>
+			<h3>[[2 · Choose how to work]]</h3>
+			<button data-setting="provider"><span id="guideModel"></span><small>[[Local Tools works offline. A connected provider can receive your prompt and project context.]]</small></button>
+			<h3>[[3 · Start a conversation]]</h3>
+			<p>[[Ask is read-only. Plan outlines a change. Agent proposes edits for review. Debug investigates failures. Use @ to add context.]]</p>
+			<button id="guideExplore">[[Draft an exploration]]<small>[[Requires a trusted folder and an empty draft. Review before sending.]]</small></button>
+			<button id="guideSettings">[[Personalize or import from VS Code]]</button>
+		</div>
+	</dialog>
+
 	<dialog id="appearancePanel" aria-labelledby="appearanceTitle">
 		<div class="appearance-row">
 			<h2 id="appearanceTitle">[[Appearance]]</h2>
@@ -327,11 +385,27 @@
 			<label><input type="radio" name="palette" value="midnight"><span class="swatch midnight"></span>[[Midnight]]</label>
 			<label><input type="radio" name="palette" value="paper"><span class="swatch paper"></span>[[Paper]]</label>
 			<label><input type="radio" name="palette" value="contrast"><span class="swatch contrast"></span>[[High contrast]]</label>
+			<label><input type="radio" name="palette" value="custom"><span class="swatch custom"></span>[[Custom]]</label>
 		</fieldset>
+		<div class="appearance-row">
+			<button id="importTheme">[[Import theme JSON]]</button>
+			<input id="themeFile" type="file" accept=".json,application/json" hidden>
+		</div>
+		<div id="customColors" hidden>
+			<label>[[Background]]<input id="background" maxlength="7" spellcheck="false"></label>
+			<label>[[Text]]<input id="foreground" maxlength="7" spellcheck="false"></label>
+			<label>[[Accent]]<input id="accent" maxlength="7" spellcheck="false"></label>
+		</div>
+		<div id="paletteWarning" role="alert"></div>
+		<label class="appearance-row">[[Font family]]
+			<select id="lookFont"><option value="system">[[System]]</option><option value="editor">[[Editor font]]</option><option value="humanist">[[Humanist]]</option><option value="mono">[[Monospace]]</option></select>
+		</label>
 		<label class="appearance-row">[[Text size]]
 			<select id="lookSize"><option value="13">13 px</option><option value="14">14 px</option><option value="16">16 px</option><option value="18">18 px</option></select>
 		</label>
+		<label class="appearance-row">[[Wide conversation]]<input id="lookWide" type="checkbox"></label>
 		<label class="appearance-row">[[Compact spacing]]<input id="lookCompact" type="checkbox"></label>
+		<label class="appearance-row">[[Send with Ctrl or ⌘ + Enter only]]<input id="lookChord" type="checkbox"></label>
 		<label class="appearance-row">[[Reduce motion]]<input id="lookMotion" type="checkbox"></label>
 		<div class="appearance-row">
 			<button id="resetLook">[[Reset defaults]]</button>

@@ -148,3 +148,23 @@ test('visual style validation admits only bounded numbers and literal colors', (
 	assert.equal(visualStyle('background', '#123abc'), undefined);
 	assert.equal(previewPng('data:image/png;base64,iVBORw0KGgo' + 'a'.repeat(2800000)), false);
 });
+
+const {normalizeAppearance, editorPreferences} = require('../../out/vs/platform/codenith/common/preferences.js');
+test('profile migration bounds custom colors, typography, layout and interaction flags', () => {
+	const colors = {background:'#fafafa',foreground:'#222222',accent:'#004400'};
+	const look = {theme:'custom',colors,wide:true,chord:true,font:'editor',size:16,compact:true,reducedMotion:true};
+	assert.deepEqual(normalizeAppearance({...look,debug:true,colors:{...colors,url:'file:'}}),look);
+	for (const accent of ['#bbbbbb','#222','url(file:)',null,['#123456'],'var(--x)']) {
+		assert.deepEqual(normalizeAppearance({theme:'custom',colors:{...colors,accent},size:80,font:'url()',wide:1}),normalizeAppearance());
+	}
+	assert.equal(normalizeAppearance({theme:'paper'}).theme,'paper');
+});
+
+test('VS Code settings migration ignores executable, private and malformed preferences', () => {
+	const settings = {'editor.fontFamily':"'Fira Code', Consolas",'editor.tabSize':2,'editor.minimap.enabled':false,'editor.wordWrap':'bounded'};
+	const forbidden = {'editor.fontSize':800,'editor.fontFamily':'url(example)','window.zoomLevel':-999,'editor.wordWrap':true,
+		'editor.tabSize':1.5,'workbench.colorCustomizations':{},'security.workspace.trust.enabled':false,'editor.insertSpaces':'true',
+		'git.path':'path','terminal.integrated.env.windows':{},'provider.secret':'token','tasks':[]};
+	for (const value of [null, [], 1, 'bad', forbidden]) { assert.deepEqual(editorPreferences(value),[]); }
+	assert.deepEqual(editorPreferences({...settings,'git.path':'path'}),Object.entries(settings).map(([label,value])=>({label,value})));
+});

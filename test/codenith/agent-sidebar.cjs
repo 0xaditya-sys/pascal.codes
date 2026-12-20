@@ -6,8 +6,8 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require('playwright-core');
 
-async function openAgent(ctx, surface = 'full', width = 1250) {
-	const asset = ext => readFileSync(join(__dirname, '../../src/vs/workbench/contrib/codenith/electron-browser/media/agent.' + ext), 'utf8');
+async function openAgent(ctx, surface = 'full', width = 1250, root = '../..') {
+	const asset = ext => readFileSync(join(__dirname, root, 'src/vs/workbench/contrib/codenith/electron-browser/media/agent.' + ext), 'utf8');
 	const api = 'window.sent = []; window.acquireVsCodeApi = () => ({postMessage: data => window.sent.push(data)});\n';
 	const html = asset('html').replace(/\[\[([^\]]+)\]\]/g, '$1')
 		.replace('{{style}}', () => asset('css'))
@@ -422,3 +422,114 @@ test('appearance previews cancel, save bounded preferences, survive state refres
 	assert.deepEqual(await dock.page.evaluate(()=>window.sent.at(-1).appearance),{theme:'graphite',size:14,compact:false,reducedMotion:false});
 	assert.deepEqual([...errors,...dock.errors],[]);
 });
+
+const sampleState = {type:'state',trusted:true,mode:'agent',folders:[{name:'Atlas',selected:true,threads:[
+	{id:'one', title:'Fix keyboard navigation',pending:true,when:Date.now()-720000},
+	{id:'two', title:'Add a search filter',when:Date.now()-3600000}
+]}],root:'Atlas',files:[],slots:3,workers:[],turns:[],model:'Local Tools',offline:true,checks:[]};
+const publishState = (page,data=sampleState)=>page.evaluate(data=>window.dispatchEvent(new MessageEvent('message',{data,origin:window.origin})),data);
+const fixture = data=>({name:'import.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+
+test('search, setup and keyboard controls leave drafts and permissions intact',async ctx=>{
+	const {page,errors}=await openAgent(ctx);
+	await publishState(page);
+	await page.click('#firstSteps');
+	await page.click('#guideExplore');
+	assert.equal(await page.inputValue('#prompt'),'Explore project');
+	await page.keyboard.press('Control+,');
+	assert.equal(await page.evaluate(()=>document.activeElement.id),'searchSettings');
+	await page.fill('#searchSettings','missing setting');
+	assert.ok(await page.isVisible('#noSettings'));
+	await page.fill('#searchSettings','cloud budget');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'preference',key:'budget'});
+	await page.click('#preferences');
+	await page.fill('#searchSettings','import');
+	assert.ok(await page.isVisible('[data-setting="extensions"]'));
+	await page.setInputFiles('#settingsFile',fixture({'editor.tabSize':2}));
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'importSettings',prompt:'{"editor.tabSize":2}'});
+	await page.click('#firstSteps');
+	assert.ok(await page.isDisabled('#guideExplore'));
+	await page.keyboard.press('Escape');
+	assert.equal(await page.inputValue('#prompt'),'Explore project');
+	assert.equal(await page.evaluate(()=>window.sent.some(m=>m.type==='send'||m.type==='trust')),false);
+	assert.deepEqual(errors,[]);
+});
+
+test('custom themes reject weak contrast and CSS input, respect the send chord and reset across profiles',async ctx=>{
+	const {page,errors}=await openAgent(ctx);
+	await publishState(page);
+	await page.click('#appearance');
+	await page.check('[value=custom]');
+	await page.fill('#accent','#131313');
+	assert.ok(await page.isDisabled('#saveLook'));
+	await page.setInputFiles('#themeFile',fixture({background:'url(x)',foreground:'#ffffff',accent:'#ffffff'}));
+	await page.waitForFunction(()=>document.getElementById('paletteWarning').textContent.includes('JSON'));
+	assert.ok(await page.isDisabled('#saveLook'));
+	await page.setInputFiles('#themeFile',fixture({colors:{'editor.background':'#fafafa','editor.foreground':'#161616','textLink.foreground':'#272774'}}));
+	await page.waitForFunction(()=>!document.getElementById('saveLook').disabled);
+	await page.check('#lookWide');
+	await page.check('#lookChord');
+	await page.selectOption('#lookFont','mono');
+	await page.click('#saveLook');
+	const appearance=await page.evaluate(()=>window.sent.at(-1).appearance);
+	assert.deepEqual(appearance.colors,{background:'#fafafa',foreground:'#161616',accent:'#272774'});
+	assert.ok(appearance.chord && appearance.wide && appearance.font==='mono');
+	await publishState(page,{...sampleState,appearance});
+	await page.fill('#prompt','Example');
+	await page.press('#prompt','Enter');
+	assert.equal(await page.inputValue('#prompt'),'Example\n');
+	await page.press('#prompt','Control+Enter');
+	assert.ok(await page.evaluate(()=>window.sent.some(m=>m.type==='send')));
+	await publishState(page);
+	assert.equal(await page.locator('body').getAttribute('data-theme'),'graphite');
+	assert.deepEqual(errors,[]);
+});
+
+test('narrow Editor and short Agent windows keep settings, focus and the toolbar reachable',async ctx=>{
+	for(const [surface,width] of [['dock',320],['full',680]]) {
+		const {page,errors}=await openAgent(ctx,surface,width);
+		await page.setViewportSize({width,height:510});
+		await publishState(page,{...sampleState,appearance:{theme:'contrast',size:18,reducedMotion:true}});
+		await page.click('#quickSettings');
+		assert.ok(await page.locator('#settingsHub').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+		await page.click('#openLook');
+		assert.ok(await page.locator('#appearancePanel').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+		await page.keyboard.press('Escape');
+		await page.click('#collapse');
+		assert.equal(await page.getAttribute('#collapse','aria-expanded'),'true');
+		await page.keyboard.press('Escape');
+		assert.ok(await page.isVisible('#prompt'));
+		assert.deepEqual(errors,[]);
+	}
+});
+
+if(process.env.DESIGN_REFERENCE) {
+	test('compare the same synthetic workspace before and after at desktop and Editor widths',async ctx=>{
+		const {mkdirSync,writeFileSync}=require('node:fs');
+		mkdirSync('design-check',{recursive:true});
+		for(const [surface,width] of [['full',1240],['dock',360]]) {
+			for(const [name,root] of [['before',process.env.DESIGN_REFERENCE],['after','../..']]){
+				const {page,errors}=await openAgent(ctx,surface,width,root);
+				await publishState(page);
+				const capture=async label=>{
+					const file=surface+'-'+label;
+					await page.screenshot({path:'design-check/'+file+'.png',animations:'disabled'});
+					const jpeg=await page.screenshot({type:'jpeg',quality:55,animations:'disabled'});
+					for(const chunk of jpeg.toString('base64').match(/.{1,4500}/g)) { console.log('AUDIT-JPEG '+file+' '+chunk); }
+				};
+				await capture(name);
+				if(name==='after') {
+					await publishState(page,{...sampleState,appearance:{theme:'paper',size:14}});
+					await page.click(surface==='full'?'#preferences':'#quickSettings');
+					await capture('settings');
+					await page.click('#openLook');
+					await capture('themes');
+				}
+				assert.deepEqual(errors,[]);
+			}
+			writeFileSync('design-check/'+surface+'.html','<!doctype html><title>Codenith</title><style>body{display:flex;margin:0}img{width:50%;height:auto}</style><img alt="Before" src="'+surface+'-before.png"><img alt="After" src="'+surface+'-after.png">');
+		}
+	});
+}

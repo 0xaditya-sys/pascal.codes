@@ -20,10 +20,22 @@ jobs:
           sparse-checkout: |
             test/codenith
             src/vs/workbench/contrib/codenith/electron-browser/media
+      - uses: actions/checkout@v4
+        with:
+          ref: f0ec43e6d6c4d13731c3a186e4b1f956d295c76d
+          path: reference
+          persist-credentials: false
+          sparse-checkout: src/vs/workbench/contrib/codenith/electron-browser/media
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - name: Test Agent project filters, review queues and the composer in Chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node --test test/codenith/agent-sidebar.cjs
+          DESIGN_REFERENCE=../../reference NODE_PATH="$RUNNER_TEMP/browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node --test test/codenith/agent-sidebar.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Codenith-design-comparison
+          path: design-check
+          retention-days: 14

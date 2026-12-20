@@ -8,11 +8,23 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 6 in development
+## 1.0.0 Preview 6
 
-### Appearance settings
+### Workspace and settings
 
-Open the thread sidebar and choose **Appearance**. Preview Graphite, Midnight, Paper or High contrast, choose 13, 14, 16 or 18 px text and adjust compact spacing or reduced motion. **Save appearance** stores these choices in the local desktop profile and updates both Agent and the Editor assistant. The source editor keeps its own theme. **Esc** cancels a preview. **Reset defaults** previews the original settings until you save.
+Switch between **Agent** and **Editor** in the title bar. **Getting started** helps you choose a folder, review trust and pick Local Tools or a model. Draft an exploration fills an empty composer without submitting. Use **@** to attach context. Use **Esc** to dismiss a dialog.
+
+Choose **Settings** in the sidebar, the sliders button in the collapsed view or **Ctrl+,** while the assistant has focus. Search by name or category, then press the down arrow to reach the first match. Manage providers, routing, Tab completion, budget, request limits and workspace trust. The Editor section opens the native keyboard shortcuts, color themes, layout or settings editor.
+
+**Appearance** previews Graphite, Midnight, Paper, High contrast or Custom. Choose 13–18 px text, system, humanist, monospace or editor fonts, compact spacing, a wider reading column, reduced motion and an optional Ctrl/Command+Enter send shortcut. Save applies the choices to both assistants in the local desktop profile. Reset previews the defaults. The source editor has separate settings and new defaults for the Modern dark and light themes.
+
+**Import theme JSON** accepts a file up to 1 MiB like `{"background":"#141922","foreground":"#f3f6ff","accent":"#ffbf80"}`. A VS Code theme JSON can instead specify editor.background, editor.foreground and textLink.foreground or focusBorder inside colors. Use literal six-digit hex values with at least 4.5 to 1 contrast against the background. Includes, scripts and token rules are ignored.
+
+### Moving from VS Code
+
+Choose **Settings → Import from VS Code → Import settings.json**. Select a local JSON or JSONC settings file up to 1 MiB. Review supported fonts, indentation, wrapping, cursor, whitespace, accessibility, minimap, zoom and workbench display settings. Check the values you want and confirm. Changes apply to the current user profile. Unsupported keys, credentials, executable paths and workspace trust settings are excluded.
+
+For extensions, choose **Install extensions from VSIX** and select compatible local packages from trusted publishers. This build does not bundle a marketplace or copy extension state. Extensions can run code on your computer.
 
 ## 1.0.0 Preview 5
 
