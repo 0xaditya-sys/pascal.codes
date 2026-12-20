@@ -14,7 +14,37 @@ The dashboard can create threads, save prompts and plans, download a checkpoint,
 
 ## Trigger inbox
 
-Apply migration 0017 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
+Apply migration 0018 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
+
+### External events and daily schedules
+
+Apply migrations through 0018 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
+
+1. From codenith-cloud, copy wrangler.automation.example.toml to wrangler.automation.toml. Fill in your database name and ID. Keep deployment settings private. Use a database with foreign keys enabled.
+2. Deploy with `npx wrangler deploy --config wrangler.automation.toml`. Confirm the entry is **worker/automation.js** and the one-minute cron is enabled. This public entry point only accepts signed POSTs under /hooks/. Give it the database binding only. Protect access to D1 and its backups because they contain webhook signing secrets.
+3. In **Background agent → Event subscriptions and schedules**, choose one of the options below. Pick **Find unfinished work** or **Trim trailing whitespace**. Up to eight rules per workspace can act on the latest saved revision. No automatic model requests, shell commands, file writes or PRs. Cleanup produces a proposal. Review before applying.
+4. Check **Recent jobs** for results. **Pause triggers** blocks new jobs across the workspace. Resume skips paused schedule times. **Remove** revokes the endpoint. Remove and recreate a subscription to rotate the secret. Also remove the corresponding webhook at its source.
+
+**Daily schedules** use a 24-hour time and an IANA zone such as Asia/Kolkata. A local date runs once even when clocks repeat. A missing local time is skipped. The timer checks up to 80 eligible rules per minute per deployment, oldest first. Missed ticks can catch up for 15 minutes. A stopped timer cannot run new jobs. Jobs interrupted after acceptance use the normal explicit Retry control, with at most two retries on the original revision.
+
+**GitHub** requires a repository name such as owner/project. In the repository's webhook settings, add your HTTPS automation URL and the displayed path, choose application/json, enter the one-time secret and select Issues or Workflow runs as appropriate. Use a separate webhook for each rule. Only newly opened issues or failed, completed workflow runs match. Successful runs and unrelated events return 204. Deduplication uses the signed issue ID or workflow run ID and attempt. This triggers a check of saved workspace files. It does not fetch a checkout, execute issue text or post a reply.
+
+**Custom webhook** send UTF-8 JSON with a unique id (1–80 letters, numbers, periods, underscores, hyphens or colons) and timestamp (Unix milliseconds, within five minutes). Set X-Hub-Signature-256 to sha256= followed by a lowercase hexadecimal HMAC-SHA256 over the exact request bytes. Use the one-time secret as the UTF-8 key. For example, set HOOK_URL and HOOK_SECRET on the sender and run this Node 24 module.
+
+```js
+import {createHmac, randomUUID} from 'node:crypto';
+const body = JSON.stringify({id: randomUUID(), timestamp: Date.now()});
+const signature = createHmac('sha256', process.env.HOOK_SECRET).update(body).digest('hex');
+const response = await fetch(process.env.HOOK_URL, {
+  method: 'POST', redirect: 'error', body,
+  headers: {'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + signature}
+});
+console.log(response.status);
+```
+
+The payload limit is 256 KiB. Expect 202 for acceptance and 200 for a duplicate. Redeliver with the same event ID after a temporary 409 (paused, revision race or capacity) or 503. Refresh the timestamp and signature for a delayed custom retry. Receipts last seven days and count one accepted offline job each. GitHub payloads have no signed request timestamp, so an old signed delivery may be accepted after its receipt expires. Keep signatures private. Removing a workspace or account deletes its rules and receipts.
+
+### Signed-in manual API
 
 A trusted signed-in client may POST JSON to /api using the current workspace ID and revision. This example simulates an event. It does not register a public webhook.
 
@@ -24,7 +54,7 @@ A trusted signed-in client may POST JSON to /api using the current workspace ID 
 
 Use the same event ID when retrying a delivery. Use a different ID for each new task. Each owner, workspace and source has its own ID namespace. IDs must be 1–128 letters, digits, periods, hyphens, underscores or colons. Never include a secret. A new delivery returns HTTP 202. A duplicate for the same revision and task kind returns HTTP 200 and the original job ID, even if the result has aged out of the 50-job history. A stale revision or conflicting kind returns HTTP 409. Receipts expire after seven days and are cleaned up on the next eligible delivery. Deleting a workspace also deletes its receipts.
 
-Manual triggers can run audit and tidy or request a model review after confirmation. The schedule, issue, webhook and ci sources support only audit and tidy. These labels are supplied by the authenticated client. They do not establish who sent an external event. No external listener or timer runs in this build.
+Manual triggers can run audit and tidy or request a model review after confirmation. The schedule, issue, webhook and ci sources support only audit and tidy. These labels are supplied by the authenticated client. They do not establish who sent an external event. Only the automation worker verifies external signatures and runs the timer.
 
 ## Desktop threads
 
@@ -104,7 +134,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0017 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0018 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

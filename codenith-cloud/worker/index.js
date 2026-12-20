@@ -135,6 +135,7 @@ async function linked(db, user, key) {
 const sections = new Map([
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
+	['subscriptions', ['id,space,source,kind,repository,clock,zone,created', 80]],
 	['deliveries', ['space,source,event,job,rev,kind,created', 100]],
 	['environments', ['id,repo,branch,machine,created', 30]],
 	['tasks', ['id,space,prompt,created,archived', 50]],
@@ -529,6 +530,47 @@ async function health(db,user) {
 	}
 }
 
+async function subscribe(db,user,current,input) {
+	const {source,kind}=input;
+	requireValue(['issue','ci','webhook','schedule'].includes(source) && ['audit','tidy'].includes(kind),'Choose an event and audit or cleanup.');
+	const scheduled=source==='schedule';
+	const repository=source==='issue' || source==='ci' ? input.repository : '';
+	if (source==='issue' || source==='ci') {
+		requireValue(typeof repository==='string' && repositoryPattern.test(repository),'Enter a GitHub owner/repository.');
+	}
+	const clock=scheduled ? input.clock : '';
+	let zone='';
+	if (scheduled) {
+		requireValue(typeof clock==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock),'Use a 24-hour HH:MM time.');
+		requireValue(typeof input.zone==='string' && /^[A-Za-z_+-][A-Za-z0-9_+/-]{0,63}$/.test(input.zone),'Enter a time zone.');
+		try { zone=new Intl.DateTimeFormat('en',{timeZone:input.zone}).resolvedOptions().timeZone; }
+		catch { throw json({error:'Use a valid time zone such as Asia/Kolkata.'},400); }
+	}
+	const secret=scheduled ? '' : random();
+	const id=crypto.randomUUID(), now=Date.now();
+	const saved=await query(db,`INSERT OR IGNORE INTO subscriptions(id,owner,space,source,kind,repository,clock,zone,secret,created,checked)
+		SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND rev=?)
+		AND (SELECT COUNT(*) FROM subscriptions WHERE owner=? AND space=?)<8`,
+		id,user,current.id,source,kind,repository.toLowerCase(),clock,zone,secret,now,now,user,current.id,current.rev,user,current.id).run();
+	requireValue(saved.meta.changes,'Check for a duplicate, a changed workspace or the eight-subscription limit.',409);
+	return json(scheduled ? {id} : {id,path:'/hooks/'+id,secret},201);
+}
+
+// Only a verified subscription from the separate ingress Worker may use this namespace.
+// Reuse the same atomic receipt, revision, pause, quota and account guards as manual jobs.
+export async function deliver(env,ctx,subscription,key) {
+	const {owner:user,space,source,kind,id}=subscription;
+	const rawDB=env.DB;
+	const state=await query(rawDB,'SELECT epoch,closed FROM account_epochs WHERE owner=?',user).first();
+	requireValue(!state?.closed,'Unavailable.',410);
+	const epoch=state?.epoch ?? '';
+	const db=scopedDatabase(rawDB,user,epoch);
+	const current=await ownSpace(db,user,space);
+	requireValue(current,'Unavailable.',410);
+	requireValue(kind==='audit' || kind==='tidy','Invalid automatic task.');
+	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event:id+'/'+key,trigger:true,subscription:id,checked:source==='schedule'?subscription.checked:null});
+}
+
 async function route(request, env, ctx) {
 	const url = new URL(request.url);
 	const user = request.headers.get('oai-authenticated-user-id');
@@ -581,7 +623,8 @@ async function route(request, env, ctx) {
 		const tasks = (await query(db,'SELECT id,space,prompt,created,archived FROM tasks WHERE owner=? ORDER BY created DESC',user).all()).results;
 		const reviews = (await query(db,"SELECT space,kind,status,created FROM jobs WHERE owner=? AND (kind='gemini' OR changes!='{}') ORDER BY created DESC LIMIT 100",user).all()).results;
 		const costs = (await query(db, 'SELECT model,attempts,micros,unpriced FROM model_cost WHERE owner=? AND day=?',user,utcDay()).all()).results;
-		return json({ models:catalog(env),costs,quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
+		const subscriptions=space ? (await query(db,'SELECT id,source,kind,repository,clock,zone FROM subscriptions WHERE owner=? AND space=? ORDER BY created',user,space.id).all()).results : [];
+		return json({ subscriptions, models:catalog(env),costs,quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
 	requireValue(request.headers.get('origin') === url.origin && request.headers.get('content-type')?.split(';')[0] === 'application/json', 'Invalid origin or request type.', 403);
@@ -698,9 +741,20 @@ async function route(request, env, ctx) {
 		return json({ ok: true });
 	}
 	requireValue(rev === current.rev, 'This workspace changed. Copy any unsaved work and reload.', 409);
+	if (action === 'subscribe') { return subscribe(db,user,current,input); }
+	if (action === 'unsubscribe') {
+		const removed=await query(db,'DELETE FROM subscriptions WHERE owner=? AND space=? AND id=?',user,space,String(input.id)).run();
+		requireValue(removed.meta.changes,'Subscription not found.',404);
+		return json({ok:true});
+	}
 	if (action === 'pauseTriggers') {
 		requireValue(typeof input.paused === 'boolean', 'Choose pause or resume.');
-		const result = await query(db, 'UPDATE spaces SET paused=? WHERE owner=? AND id=? AND rev=?', Number(input.paused), user, space, rev).run();
+		const [, ,result]=await rawDB.batch([
+			guardEpoch(rawDB,user,epoch),
+			query(rawDB,`UPDATE subscriptions SET checked=? WHERE owner=? AND space=? AND source='schedule'
+				AND EXISTS(SELECT 1 FROM spaces WHERE id=? AND owner=? AND rev=? AND paused=1)`,Date.now(),user,space,space,user,rev),
+			query(rawDB,'UPDATE spaces SET paused=? WHERE owner=? AND id=? AND rev=?',Number(input.paused),user,space,rev)
+		]);
 		requireValue(result.meta.changes, 'Workspace changed.', 409);
 		return json({ paused:input.paused });
 	}
@@ -733,19 +787,9 @@ async function route(request, env, ctx) {
 	const trigger = action === 'trigger';
 	const { source, event } = input;
 	requireValue((action === 'run' || parent || trigger) && checks.includes(kind), 'Unknown task.');
-	const receipt = async () => {
-		const row = await query(db, 'SELECT job,rev,kind FROM deliveries WHERE owner=? AND space=? AND source=? AND event=? AND created>?',
-			user,space,source,event,Date.now()-7*86400000).first();
-		if (!row) { return; }
-		requireValue(row.rev === rev && row.kind === kind, 'Delivery ID already used for another task.', 409);
-		return json({ id:row.job, replay:true });
-	};
 	if (trigger) {
 		requireValue(['manual','schedule','issue','webhook','ci'].includes(source) &&
 			typeof event === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(event), 'Choose a trigger and a stable delivery ID.');
-		const prior = await receipt();
-		if (prior) { return prior; }
-		requireValue(!current.paused, 'Triggers are paused for this workspace.', 409);
 		requireValue(kind === 'audit' || kind === 'tidy' || (source === 'manual' && kind === 'gemini' && input.confirmModel === true),
 			'Only a confirmed manual trigger can use a model. Other triggers support audit and tidy.');
 	}
@@ -758,6 +802,24 @@ async function route(request, env, ctx) {
 		requireValue(modelEnabled(env), 'The model is not configured.', 409);
 		requireValue(typeof input.task === 'string' && input.task.trim() && input.task.length <= 2000, 'Use a prompt of up to 2,000 characters.');
 		task = input.task;
+	}
+	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task,input});
+}
+
+async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,checked=null}) {
+	const {id:space,rev}=current;
+	const files=JSON.parse(current.files);
+	const receipt = async () => {
+		const row = await query(db, 'SELECT job,rev,kind FROM deliveries WHERE owner=? AND space=? AND source=? AND event=? AND created>?',
+			user,space,source,event,Date.now()-7*86400000).first();
+		if (!row) { return; }
+		requireValue((subscription || row.rev === rev) && row.kind === kind, 'Delivery ID already used for another task.', 409);
+		return json({ id:row.job, replay:true });
+	};
+	if (trigger) {
+		const prior = await receipt();
+		if (prior) { return prior; }
+		requireValue(!current.paused, 'Triggers are paused for this workspace.', 409);
 	}
 	const id = crypto.randomUUID();
 	const routes = kind === 'gemini' ? routePlan(env,input,parent,size(task)+size(current.files)) : [];
@@ -784,8 +846,9 @@ async function route(request, env, ctx) {
 			query(rawDB, 'DELETE FROM deliveries WHERE owner=? AND created<=?',user,created-7*86400000),
 			query(rawDB, enqueue + `
 				AND EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND paused=0)
+				AND (? IS NULL OR EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND owner=? AND space=? AND source=? AND kind=? AND (? IS NULL OR checked=?)))
 				AND NOT EXISTS(SELECT 1 FROM deliveries WHERE owner=? AND space=? AND source=? AND event=?)`,
-				...args,user,space,user,space,source,event),
+				...args,user,space,subscription??null,subscription??null,user,space,source,kind,checked,checked,user,space,source,event),
 			query(rawDB, `INSERT INTO deliveries(owner,space,source,event,job,rev,kind,created)
 				SELECT owner,space,?,?,id,rev,kind,created FROM jobs WHERE id=? AND owner=?`,source,event,id,user)
 		]);
@@ -905,6 +968,11 @@ dialog pre{padding:12px;background:#101213}
 dialog pre.after{background:#183128}
 dialog .row{justify-content:flex-end}
 summary{cursor:pointer}
+#automations{min-width:0}
+#automations input,#automations select,#hookDialog input{display:block;width:100%;margin:4px 0 10px}
+#automations p,#rules .entry{margin:10px 0;overflow-wrap:anywhere}
+#automations label,#automations p{font-size:.86rem}
+#hookDialog{max-width:min(30rem,92vw)}
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 @media(max-width:990px){body{grid-template-columns:190px minmax(0,1fr)}#workspace{display:block;overflow:auto}#code{flex:none;height:44dvh}.jobs{border-top:1px solid var(--line);border-left:0}}
 @media(max-width:690px){body{display:block}main{height:100dvh}aside{display:none;position:fixed;inset:0 auto 0 0;z-index:3;width:250px;box-shadow:20px 0 70px #0009}aside.show{display:flex}#menu{display:flex}.bar{padding:8px}#editor{padding:12px}.row{gap:6px}button,select{padding:8px}#title{font-size:.95rem}}
@@ -1019,6 +1087,19 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <select id="kind"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option><option value="replace">Replace text across files</option></select>
    <div id="params"></div><p id="hint"></p><button id="run" class="primary">Run on saved files</button>
    <div class="row"><button id="pauseTriggers" class="ghost">Pause triggers</button><small id="triggerStatus"></small></div>
+   <details id="automations">
+    <summary>Event subscriptions and schedules</summary>
+    <p>Run on the latest saved files. Cleanup creates a proposal for review. Requires the automation worker.</p>
+    <label>Trigger<select id="eventSource"><option value="schedule">Every day</option><option value="issue">GitHub issue opened</option><option value="ci">GitHub workflow failed</option><option value="webhook">Signed webhook</option></select></label>
+    <div id="scheduleFields">
+     <label>Local time<input id="clock" type="time" value="09:00"></label>
+     <label>Time zone<input id="zone" maxlength="64" placeholder="Asia/Kolkata"></label>
+    </div>
+    <label id="repoField" hidden>GitHub repository<input id="hookRepo" maxlength="140" placeholder="owner/repository"></label>
+    <label>Task template<select id="template"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option></select></label>
+    <button id="subscribe">Add subscription</button>
+    <div id="rules"></div>
+   </details>
    <div class="row"><h2>Recent jobs</h2><button id="refresh" class="ghost">Refresh</button></div>
    <div id="results"></div>
    <p><a style="color:inherit" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-cloud-agent.yml">Review public code on GitHub ↗</a></p>
@@ -1102,6 +1183,13 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <div role="status" id="repoMessage"></div><label for="ref">Branch, tag or commit</label><input list="branches" id="ref" placeholder="Default branch" maxlength="140">
  <div class="row"><button class="primary">Load draft</button><button id="skip" type="button">Cancel</button></div>
 </form></dialog>
+<dialog id="hookDialog">
+ <h2>Connect the sender</h2>
+ <p>Append this path to your automation worker URL. Send JSON with a SHA-256 signature. Save the secret now. It will only appear once.</p>
+ <label>Path<input readonly id="hookPath"></label>
+ <label>Webhook secret<input readonly id="hookKey"></label>
+ <button id="hookDone">Done</button>
+</dialog>
 <dialog id="review"><strong>Review proposed changes</strong><div id="patch"></div><div class="row"><button id="close">Keep unchanged</button><button id="apply" class="primary">Apply changes</button></div></dialog>
 <script>
 'use strict';
@@ -1615,7 +1703,7 @@ function post(action, data = {}) {
   const id = action === 'create' ? result.id : action === 'delete' ? undefined : s.id;
   if (action === 'trigger' || action === 'run' || action === 'retry' || action === 'cancel') {
    const data = await request(null,id);
-   state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
+   state.subscriptions=data.subscriptions; state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
    message(action !== 'cancel' ? 'Job submitted. You can close this tab and return later.' : 'Job cancelled. Any result will be discarded.');
   } else {
    update(await request(null,id),active,action==='delete');
@@ -1623,6 +1711,45 @@ function post(action, data = {}) {
   }
  });
 }
+$('zone').value=Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+$('eventSource').onchange=()=>{
+ const source=$('eventSource').value;
+ $('scheduleFields').hidden=source!=='schedule';
+ $('repoField').hidden=!['issue','ci'].includes(source);
+};
+function renderRules(){
+ $('rules').replaceChildren();
+ for(const rule of state.subscriptions){
+  const entry=el('div','','entry');
+  const names={issue:'Issue opened',ci:'Failed workflow',schedule:'Every day',webhook:'Signed webhook'};
+  entry.append(el('strong',names[rule.source]+' · '+labels[rule.kind]));
+  if(rule.repository){entry.append(el('small',rule.repository));}
+  entry.append(el('small',rule.clock ? rule.clock+' · '+rule.zone : '/hooks/'+rule.id));
+  entry.append(button('Remove',()=>guard(async()=>{
+   if(!confirm('Remove this subscription and stop new deliveries?')){return;}
+   const {id:space,rev}=state.space;
+   await request({action:'unsubscribe',space,rev,id:rule.id});
+   state.subscriptions=state.subscriptions.filter(r=>r.id!==rule.id);
+   renderRules();
+  })));
+  $('rules').append(entry);
+ }
+}
+$('hookDone').onclick=()=>$('hookDialog').close();
+$('hookDialog').onclose=()=>{$('hookKey').value='';$('hookPath').value='';};
+$('subscribe').onclick=()=>guard(async()=>{
+ const {id:space,rev}=state.space;
+ const result=await request({action:'subscribe',space,rev,source:$('eventSource').value,kind:$('template').value,
+  repository:$('hookRepo').value.trim(),zone:$('zone').value.trim(),clock:$('clock').value});
+ if(result.secret){
+  $('hookPath').value=result.path;
+  $('hookKey').value=result.secret;
+  $('hookDialog').showModal();
+ }
+ state.subscriptions=(await request(null,space)).subscriptions;
+ renderRules();
+ message('Subscription saved. Check the automation worker before relying on deliveries.');
+});
 function triggerStatus() {
  $('pauseTriggers').textContent=state.space?.paused?'Resume triggers':'Pause triggers';
  $('triggerStatus').textContent=state.space?.paused?'Paused · direct runs still available':'Triggers enabled';
@@ -1635,6 +1762,7 @@ $('pauseTriggers').onclick=()=>guard(async()=>{
 });
 function jobs() {
  triggerStatus();
+ renderRules();
  const quota=state.quota;
  $('quota').hidden=!quota;
  if(quota){$('quota').textContent='Model requests today · '+quota.used+(quota.limit===null?'':' / '+quota.limit)+' · resets at 00:00 UTC';}
@@ -1680,7 +1808,7 @@ function refresh() {
  const id = state.space.id;
  request(null,id).then(data=>{
   if (state.space?.id !== id || data.space?.id !== id) { return; }
-  state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
+  state.subscriptions=data.subscriptions; state.space.paused=data.space.paused; state.jobs = data.jobs; state.quota=data.quota; state.costs=data.costs; jobs();
   if (data.space.rev !== state.space.rev) { message('Another session saved changes. Copy unsaved work before reopening the workspace.',true); }
  }).catch(e=>message(e.message,true));
 }

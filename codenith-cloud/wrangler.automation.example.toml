@@ -1,0 +1,12 @@
+# Copy to wrangler.automation.toml and configure the same database as the private dashboard.
+name = "codenith-automation"
+main = "worker/automation.js"
+compatibility_date = "2025-09-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "REPLACE_WITH_DATABASE_NAME"
+database_id = "REPLACE_WITH_DATABASE_ID"

@@ -1,3 +1,6 @@
+import automation, {dueDate} from '../worker/automation.js';
+import {createHmac} from 'node:crypto';
+
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { database } from './test-db.mjs';
@@ -684,4 +687,124 @@ test('automatic trigger templates stay offline and invalid events never reserve 
 	assert.equal(data.jobs.length,4);
 	assert.ok(data.jobs.every(job=>job.status==='completed'));
 	assert.equal(data.quota.used,0);
+});
+
+function sender({env,pending},rule) {
+	return async (payload,type='',secret=rule.secret,path=rule.path)=>{
+		const body=JSON.stringify(payload);
+		const signature=createHmac('sha256',secret).update(body).digest('hex');
+		const request=new Request('https://events.test'+path,{method:'POST',body,headers:{
+			'content-type':'application/json','x-hub-signature-256':'sha256='+signature,'x-github-event':type,
+			'oai-authenticated-user-id':'me','x-github-delivery':crypto.randomUUID()
+		}});
+		return (await automation.fetch(request,env,{waitUntil:p=>pending.push(p)})).status;
+	};
+}
+
+test('signed deliveries are scoped, idempotent across concurrent requests and edits, and revocable',async ctx=>{
+	const f=fixture(ctx), space=await f.create();
+	const input={action:'subscribe',space,rev:1,source:'webhook',kind:'tidy'};
+	const rule=await f.call(input);
+	assert.equal(rule.status,201);
+	assert.equal((await f.call(input)).status,409);
+	assert.equal((await f.call({...input,kind:'gemini'})).status,400);
+	assert.equal((await f.call(input,'other')).status,404);
+	const send=sender(f,rule);
+	const data={id:'abc',timestamp:Date.now(),kind:'gemini',task:'untrusted'};
+	assert.equal(await send(data,'','invalid'),401);
+	assert.equal(await send(data,'',rule.secret,'/api'),404);
+	assert.equal(await send({...data,timestamp:Date.now()-360000}),400);
+	assert.equal(await send({...data,id:'x'.repeat(270000)}),413);
+	assert.deepEqual((await Promise.all([send(data),send(data)])).sort(),[200,202]);
+	await Promise.all(f.pending);
+	const result=await f.call();
+	assert.equal(result.jobs.length,1);
+	assert.equal(result.jobs[0].status,'completed');
+	assert.equal(result.jobs[0].source,'webhook');
+	assert.equal(result.jobs[0].kind,'tidy');
+	assert.ok(result.space.files['app.js'].includes('   '));
+	assert.ok(!result.jobs[0].changes['app.js'].includes('   '));
+	assert.ok(!JSON.stringify(result).includes(rule.secret));
+	const archive=await f.call({action:'accountExport',section:'subscriptions'});
+	assert.equal(archive.rows.length,1);
+	assert.ok(!JSON.stringify(archive).includes(rule.secret));
+	await f.call({action:'save',space,rev:1,files:{a:'edited'}});
+	assert.equal(await send(data),200);
+	assert.equal((await f.call({action:'accountExport',section:'deliveries'})).rows.length,1);
+	assert.equal((await f.call({action:'unsubscribe',space,rev:2,id:rule.id})).status,200);
+	assert.equal(await send(data),401);
+});
+
+test('GitHub issue and failed run subscriptions check the repository, event and signed attempt',async ctx=>{
+	const f=fixture(ctx), space=await f.create();
+	const input={action:'subscribe',space,rev:1,repository:'Org/Repo',kind:'audit'};
+	const rule=await f.call({...input,source:'issue'});
+	const issue=sender(f,rule);
+	const repo={repository:{full_name:'org/repo'}};
+	const opened={...repo,action:'opened',issue:{id:42}};
+	assert.equal(await issue(opened,'ping'),204);
+	assert.equal(await issue({...opened,repository:{full_name:'org/other'}},'issues'),403);
+	assert.equal(await issue({...opened,action:'closed'},'issues'),204);
+	assert.equal(await issue(opened,'issues'),202);
+	assert.equal(await issue(opened,'issues'),200);
+	const ci=sender(f,await f.call({...input,source:'ci'}));
+	const run={...repo,action:'completed',workflow_run:{id:12,run_attempt:1,conclusion:'success'}};
+	assert.equal(await ci(run,'workflow_run'),204);
+	run.workflow_run.conclusion='failure';
+	assert.equal(await ci(run,'workflow_run',rule.secret),401);
+	assert.equal(await ci(run,'workflow_run'),202);
+	assert.equal(await ci(run,'workflow_run'),200);
+	run.workflow_run.run_attempt++;
+	await f.call({action:'pauseTriggers',space,rev:1,paused:true});
+	assert.equal(await ci(run,'workflow_run'),409);
+	await f.call({action:'pauseTriggers',space,rev:1,paused:false});
+	assert.equal(await ci(run,'workflow_run'),202);
+	await Promise.all(f.pending);
+	assert.equal((await f.call()).jobs.length,3);
+	await f.call({action:'deleteAccount',confirmation:'DELETE'});
+	assert.equal(await issue(opened,'issues'),401);
+	assert.equal(await ci(run,'workflow_run'),401);
+});
+
+test('daily schedule catches up after a restart, handles concurrent ticks, and skips a pause',async ctx=>{
+	const f=fixture(ctx), space=await f.create();
+	const input={action:'subscribe',space,rev:1,source:'schedule',zone:'Asia/Kolkata',clock:'09:00',kind:'audit'};
+	for (const invalid of [{clock:'24:00'},{clock:'9:00'},{zone:'bad/timezone'}]) {
+		assert.equal((await f.call({...input,...invalid})).status,400);
+	}
+	const rule=await f.call(input);
+	assert.equal(rule.status,201);
+	assert.ok(!rule.secret);
+	const time=Date.parse('2032-10-10T03:30:00Z');
+	const tick=scheduledTime=>automation.scheduled({scheduledTime},f.env,{waitUntil:p=>f.pending.push(p)});
+	await tick(time-60000);
+	assert.equal((await f.call()).jobs.length,0);
+	await Promise.all([tick(time),tick(time)]);
+	await Promise.all(f.pending);
+	await tick(time+60000);
+	assert.equal((await f.call()).jobs.length,1);
+	// Restore the pre-commit cursor as if the worker stopped after committing the receipt.
+	await f.env.DB.prepare('UPDATE subscriptions SET checked=? WHERE id=?').bind(time-60000,rule.id).run();
+	await tick(time+600000);
+	assert.equal((await f.call()).jobs.length,1);
+	await tick(time+86400000+180000);
+	await Promise.all(f.pending);
+	const state=await f.call();
+	assert.equal(state.jobs.length,2);
+	assert.ok(state.jobs.every(j=>j.source==='schedule' && j.status==='completed' && j.calls.length===0));
+	assert.equal((await f.call({action:'accountExport',section:'deliveries'})).rows.length,2);
+	await f.call({action:'pauseTriggers',space,rev:1,paused:true});
+	await tick(time+2*86400000);
+	assert.equal((await f.call()).jobs.length,2);
+	await f.call({action:'delete',space,rev:1});
+	assert.equal((await f.call({action:'accountExport',section:'subscriptions'})).rows.length,0);
+});
+
+test('DST folds share a local receipt, gaps are skipped, and old timers never backfill',()=>{
+	const rule={zone:'America/New_York',clock:'01:30',checked:0};
+	for(const hour of ['05','06']){
+		assert.equal(dueDate(rule,Date.parse('2026-11-01T'+hour+':30:00Z')),'2026-11-01');
+	}
+	assert.equal(dueDate({...rule,clock:'02:30'},Date.parse('2026-03-08T07:30:00Z')),undefined);
+	assert.equal(dueDate(rule,Date.parse('2026-11-01T06:46:00Z')),undefined);
 });

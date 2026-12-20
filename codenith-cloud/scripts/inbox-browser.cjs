@@ -7,7 +7,7 @@ const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 
 async function smoke() {
-	const browser = await chromium.launch({ channel:'chrome' });
+	const browser = await chromium.launch(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'});
 	try {
 		const page = await browser.newPage();
 		const errors = [];
@@ -19,6 +19,18 @@ async function smoke() {
 		await page.press('#name','Enter');
 		await page.click('#run');
 		await page.getByText('Trigger · manual').waitFor();
+		await page.click('#automations summary');
+		await page.fill('#zone','Asia/Kolkata');
+		await page.click('#subscribe');
+		await page.getByText('Every day · Scan').waitFor();
+		await page.selectOption('#eventSource','issue');
+		await page.fill('#hookRepo','org/example');
+		await page.click('#subscribe');
+		await page.locator('#hookDialog').waitFor();
+		assert.equal((await page.inputValue('#hookKey')).length,43);
+		await page.click('#hookDone');
+		await page.waitForFunction(()=>document.querySelector('#hookKey').value==='');
+		await page.getByText('Issue opened · Scan').waitFor();
 		await page.click('#pauseTriggers');
 		await page.getByText('Resume triggers').waitFor();
 		await page.reload();
@@ -27,10 +39,16 @@ async function smoke() {
 		await page.click('#pauseTriggers');
 		await page.getByText('Triggers enabled').waitFor();
 		await page.setViewportSize({width:390,height:844});
-		await page.locator('#pauseTriggers').scrollIntoViewIfNeeded();
+		await page.click('#automations summary');
+		await page.getByText('Issue opened · Scan').waitFor();
+		await page.locator('#rules').scrollIntoViewIfNeeded();
+		assert.equal(await page.locator('#rules .entry').count(),2);
+		page.once('dialog',dialog=>dialog.accept());
+		await page.locator('#rules button').last().click();
+		await page.getByText('Issue opened · Scan').waitFor({state:'detached'});
 		assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
 		assert.deepEqual(errors,[]);
-		console.log('PASS manual trigger, inbox, pause across reload, resume and mobile width');
+		console.log('PASS subscriptions, one-time secret, removal, manual trigger, inbox, pause across reload, resume and mobile width');
 	} finally {
 		await browser.close();
 	}
