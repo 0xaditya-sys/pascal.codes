@@ -36,7 +36,7 @@ import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, A
 import { EditReview, mergeProposal, nextPending, replacementRange, reviewRanges, reviewStops, undoCandidate } from '../../../../platform/codenith/common/review.js';
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
-import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
+import { PreviewAction, PreviewCapture, previewSizes } from '../../../../platform/codenith/common/preview.js';
 import { CloudPoint, ReviewVote, SharedThread, restoredTurns, syncDirection, threadSnapshot, validateShared } from '../../../../platform/codenith/common/threadSync.js';
 import { cloudActions, cloudArgs, installs, validBranch, validRepository, validSecret } from '../../../../platform/codenith/common/cloudEnvironment.js';
 import { SshProject, SshReview, SshSync, sshArgs, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
@@ -595,7 +595,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			})
 		})) : [];
 		const state = {
-			type: 'state', folders, panels, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			type: 'state', folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			followUps: this.current && this.trust.isWorkspaceTrusted() ? this.followUps.list(this.current) : [],
 			queueToken: this.current && this.current === this.running && this.canContinue(this.current) ? this.followUps.token(this.current) : undefined,

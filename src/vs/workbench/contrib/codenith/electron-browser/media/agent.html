@@ -201,6 +201,16 @@
 			<button id="expandPreview" aria-pressed="false" title="[[Expand browser]]" aria-label="[[Expand browser]]"><svg><use href="#panel"/></svg></button>
 			<button id="closePreview" title="[[Close Preview]]" aria-label="[[Close Preview]]"><svg><use href="#panel"/></svg></button>
 		</div>
+		<div id="devices">
+			<div id="sizes" role="group" aria-label="[[Preview size]]">
+				<button data-size="fit" aria-pressed="true">[[Fit]]</button>
+				<button data-size="phone" aria-pressed="false">[[Phone]]</button>
+				<button data-size="tablet" aria-pressed="false">[[Tablet]]</button>
+				<button data-size="desktop" aria-pressed="false">[[Desktop]]</button>
+			</div>
+			<button id="rotate" aria-pressed="false" aria-label="[[Rotate viewport]]" title="[[Rotate viewport]]" disabled><svg><use href="#reload"/></svg></button>
+			<output id="dimensions"></output>
+		</div>
 		<section id="inspector" hidden>
 			<div class="inspect-controls">
 				<button id="pick" aria-pressed="true">[[Select]]</button>
@@ -220,10 +230,14 @@
 				</div>
 			</div>
 			<pre id="console" hidden></pre>
-			<p>[[Separate local session · 1024 × 720. Only the note and selected element details are copied to the composer.]]</p>
+			<details id="network" hidden>
+				<summary>[[Network]] <span></span></summary>
+				<pre></pre>
+			</details>
+			<p>[[Inspect uses a separate local session. Resizing restarts it. Console and network logs stay out of the composer.]]</p>
 		</section>
 		<div id="blank"><svg><use href="#local"/></svg><h2>[[Local preview]]</h2><p>[[Start your development server in the editor. Enter its localhost URL above and press Enter.]]</p></div>
-		<iframe title="[[Local Development Preview]]" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" hidden></iframe>
+		<div id="stage"><iframe title="[[Local Development Preview]]" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" hidden></iframe></div>
 	</section>
 	<script nonce="{{nonce}}" >{{script}}</script>
 </body>

@@ -1,0 +1,42 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith responsive browser
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codenith-responsive.yml'
+      - 'src/vs/platform/codenith/common/preview.ts'
+      - 'src/vs/platform/codenith/electron-main/previewBrowser.ts'
+      - 'test/codenith/responsive-browser.cjs'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            src/vs/platform/codenith
+            test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Exercise real Electron layouts, element picking and network metadata
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'responsive'
+          New-Item -ItemType Directory $tools | Out-Null
+          $electron = (Get-Content package.json -Raw | ConvertFrom-Json).devDependencies.electron
+          if (!$electron) { throw "Missing Electron version" }
+          Copy-Item test/codenith/responsive-browser.cjs $tools
+          $entry = (Resolve-Path src/vs/platform/codenith/electron-main/previewBrowser.ts).Path
+          Set-Location $tools
+          npm install --no-fund --no-audit "electron@$electron" esbuild@0.27.2
+          if ($LASTEXITCODE) { throw "Could not install the Electron test runtime" }
+          & .\node_modules\.bin\esbuild.cmd $entry --bundle --platform=node --external:electron --outfile=preview-browser.cjs
+          if ($LASTEXITCODE) { throw "Could not bundle the inspector" }
+          & .\node_modules\.bin\electron.cmd responsive-browser.cjs
+          if ($LASTEXITCODE) { throw "Electron integration failed" }

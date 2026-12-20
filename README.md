@@ -8,6 +8,14 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 4 in development
+
+### Responsive browser previews
+
+In Agent, open **Toggle Preview** and enter a local development URL on localhost or 127.0.0.1. Choose **Fit** to follow the pane, **Phone** for 390 × 844, **Tablet** for 768 × 1024 or **Desktop** for 1024 × 720. Use **Rotate viewport** to swap dimensions. The page lays out at the chosen CSS pixel size and scales down to fit. This checks breakpoints with the desktop browser engine. Device hardware, touch events and mobile user agents are outside this preview.
+
+**Inspect** opens an isolated local session at the selected size. Fit uses 1024 × 720 for inspection. Changing size or rotation starts a fresh inspection session, clearing unsaved page state and the selected element. Capture again to refresh the screenshot, console and **Network** list. The list keeps up to 30 events with method, resource type and status or error. It excludes URLs, headers and bodies. Logs stay out of **Add to Prompt**. The inspector only permits requests to the opened local origin.
+
 ## 1.0.0 Preview 3
 
 [Preview 3 downloads and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.3) · [Preview 2](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.2)

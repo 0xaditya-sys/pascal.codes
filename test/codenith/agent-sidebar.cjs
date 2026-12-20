@@ -223,3 +223,41 @@ test('Agent workspace shows live conversations, checkpoints, worker actions and 
 	assert.equal(await page.locator('.worker').count(), 0);
 	assert.deepEqual(errors, []);
 });
+
+test('Responsive previews use real layout sizes, reopen the inspector and keep request logs out of notes', async ctx => {
+	const { page, errors } = await openAgent(ctx);
+	const receive = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })), data);
+	await receive({ type: 'state', trusted: true, mode: 'agent', folders: [], root: 'Example', files: [], slots: 3,
+		workers: [], turns: [], model: 'Local Tools', checks: [], previewSizes: {
+			phone: { width: 390, height: 844 }, tablet: { width: 768, height: 1024 }, desktop: { width: 1024, height: 720 }
+		} });
+	await page.locator('#previewToggle').click();
+	await page.locator('#address').fill('http://localhost:3123/');
+	await page.locator('#address').press('Enter');
+	await page.locator('[data-size=phone]').click();
+	const size = () => page.locator('iframe').evaluate(frame => [frame.clientWidth, frame.clientHeight]);
+	assert.deepEqual(await size(), [390, 844]);
+	await page.locator('#rotate').click();
+	assert.deepEqual(await size(), [844, 390]);
+	await page.locator('#inspect').click();
+	const request = () => page.evaluate(() => window.sent.at(-1).preview);
+	assert.deepEqual(await request(), { action: 'open', url: 'http://localhost:3123/', size: 'phone', rotated: true });
+	await receive({ type: 'captureDone' });
+	await page.locator('[data-size=tablet]').click();
+	assert.deepEqual(await request(), { action: 'open', url: 'http://localhost:3123/', size: 'tablet', rotated: false });
+	await receive({ type: 'capture', width: 768, height: 1024, image: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=',
+		logs: ['warning text'], network: ['GET · xhr · 200'],
+		element: { selector: '#banner', text: 'Ready', color: '#ffffff', x: 0, y: 0, width: 1, height: 1 } });
+	await receive({ type: 'captureDone' });
+	await page.locator('#network summary').click();
+	assert.equal(await page.locator('#network pre').innerText(), 'GET · xhr · 200');
+	await page.locator('#annotate').click();
+	const text = await page.locator('#prompt').inputValue();
+	assert.match(text, /#banner/);
+	assert.doesNotMatch(text, /warning text|GET|xhr/);
+	await page.locator('#inspect').click();
+	await page.locator('[data-size=fit]').click();
+	assert.equal(await page.locator('#rotate').isDisabled(), true);
+	assert.equal(await page.locator('#network pre').textContent(), '');
+	assert.deepEqual(errors, []);
+});

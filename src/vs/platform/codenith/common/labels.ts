@@ -592,6 +592,14 @@ const labels = new Map<string, string>([
 	["Expand browser", localize('codenith.583', "Expand browser")],
 	["Close a side conversation to open another.", localize('codenith.584', "Close a side conversation to open another.")],
 	["Stop all running agents in this thread?", localize('codenith.585', "Stop all running agents in this thread?")],
+	["Preview size", localize('codenith.586', "Preview size")],
+	["Fit", localize('codenith.587', "Fit")],
+	["Phone", localize('codenith.588', "Phone")],
+	["Tablet", localize('codenith.589', "Tablet")],
+	["Desktop", localize('codenith.590', "Desktop")],
+	["Rotate viewport", localize('codenith.591', "Rotate viewport")],
+	["Network", localize('codenith.592', "Network")],
+	["Inspect uses a separate local session. Resizing restarts it. Console and network logs stay out of the composer.", localize('codenith.593', "Inspect uses a separate local session. Resizing restarts it. Console and network logs stay out of the composer.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

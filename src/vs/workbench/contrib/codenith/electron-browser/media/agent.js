@@ -843,7 +843,7 @@
 		document.body.classList.toggle('split', show);
 		document.body.classList.toggle('collapsed', narrow());
 		renderThreads();
-		if (show) { address.focus(); address.select(); }
+		if (show) { fitPreview(); address.focus(); address.select(); }
 		else { stopInspecting(); prompt.focus(); }
 	}
 
@@ -876,6 +876,35 @@
 		$('refresh').disabled = pointer < 0;
 		$('inspect').disabled = pointer < 0;
 	}
+	let size = 'fit';
+	let rotated = false;
+	const stage = $('stage');
+	const sizes = $('sizes').querySelectorAll('button');
+	function fitPreview() {
+		const preset = state?.previewSizes?.[size === 'fit' && inspecting ? 'desktop' : size];
+		const width = preset ? (rotated ? preset.height : preset.width) : stage.clientWidth;
+		const height = preset ? (rotated ? preset.width : preset.height) : stage.clientHeight;
+		const scale = preset && !inspecting ? Math.min(1, stage.clientWidth / width, stage.clientHeight / height) : 1;
+		iframe.style.width = preset ? width + 'px' : '100%';
+		iframe.style.height = preset ? height + 'px' : '100%';
+		iframe.style.transform = 'translate(-50%, -50%) scale(' + scale + ')';
+		$('dimensions').textContent = width && height ? width + ' × ' + height + (scale < 1 ? ' · ' + Math.round(scale * 100) + '%' : '') : '';
+		for (const control of sizes) { control.setAttribute('aria-pressed', String(control.dataset.size === size)); }
+		$('rotate').disabled = size === 'fit';
+		$('rotate').setAttribute('aria-pressed', String(rotated));
+	}
+	function changeSize(next, orientation) {
+		if (size === next && rotated === orientation) { return; }
+		const restart = inspecting;
+		stopInspecting();
+		size = next;
+		rotated = orientation;
+		fitPreview();
+		if (restart) { $('inspect').click(); }
+	}
+	for (const control of sizes) { control.onclick = () => changeSize(control.dataset.size, false); }
+	$('rotate').onclick = () => changeSize(size, !rotated);
+	new ResizeObserver(fitPreview).observe(stage);
 	let inspecting = false;
 	let capturing = false;
 	let target;
@@ -885,6 +914,11 @@
 	function stopInspecting() {
 		if (!inspecting) { return; }
 		inspecting = false;
+		target = point = paint = undefined;
+		$('network').hidden = true;
+		$('network').querySelector('pre').textContent = '';
+		$('console').textContent = '';
+		$('inspector').setAttribute('aria-busy', 'false');
 		capturing = false;
 		$('inspect').setAttribute('aria-pressed', 'false');
 		$('inspector').hidden = true;
@@ -892,13 +926,14 @@
 		$('shot').removeAttribute('src');
 		$('note').value = '';
 		iframe.hidden = pointer < 0;
+		fitPreview();
 		if (state?.trusted) { send('preview', { preview: { action: 'close' } }); }
 	}
 	function capture(action, details = {}) {
 		if (!inspecting || capturing || !state?.trusted || !history[pointer]) { return; }
 		capturing = true;
 		$('inspector').setAttribute('aria-busy', 'true');
-		send('preview', { preview: { action, url: history[pointer], ...details } });
+		send('preview', { preview: { action, url: history[pointer], size: size === 'fit' ? 'desktop' : size, rotated, ...details } });
 	}
 	$('inspect').onclick = () => {
 		if (inspecting) { stopInspecting(); return; }
@@ -906,6 +941,7 @@
 		inspecting = true;
 		iframe.hidden = true;
 		$('inspector').hidden = false;
+		fitPreview();
 		$('inspect').setAttribute('aria-pressed', 'true');
 		$('pick').click();
 		capture('open');
@@ -945,6 +981,10 @@
 	function showCapture(data) {
 		if (!inspecting) { return; }
 		$('shot').src = data.image;
+		$('snapshot').style.maxWidth = data.width + 'px';
+		$('network').hidden = !data.network?.length;
+		$('network').querySelector('span').textContent = String(data.network?.length || 0);
+		$('network').querySelector('pre').textContent = (data.network || []).join('\n');
 		$('console').textContent = data.logs.join('\n');
 		$('console').hidden = !data.logs.length;
 		target = data.element;

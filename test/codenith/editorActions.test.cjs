@@ -128,3 +128,13 @@ test('checkpoint names survive a reload and branch without replaying actions or 
 	assert.equal(restored.turns[0].edits[0].state, 'applied');
 	assert.equal(loadSessions(raw, ['/other'], new WeakMap()).current, undefined);
 });
+
+test('inspector accepts only bounded device presets and explicit rotation', () => {
+	const { previewDimensions } = require('../../out/vs/platform/codenith/common/preview.js');
+	assert.deepEqual(previewDimensions('phone', false), { width: 390, height: 844 });
+	assert.deepEqual(previewDimensions('tablet', true), { width: 1024, height: 768 });
+	assert.deepEqual(previewDimensions('desktop', true), { width: 720, height: 1024 });
+	for (const size of ['constructor', '__proto__', undefined, [], { width: 50000 }]) {
+		assert.deepEqual(previewDimensions(size, 'true'), { width: 1024, height: 720 });
+	}
+});

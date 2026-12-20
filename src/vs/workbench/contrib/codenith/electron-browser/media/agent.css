@@ -462,3 +462,17 @@ body.split.wide-browser aside,body.split.wide-browser main { display: none; }
 	#diffPanel { grid-column: 1; }
 	#expandPreview { display: none; }
 }
+
+/* The iframe retains its CSS viewport even when scaled down to fit the panel. */
+#devices,#sizes { display: flex; align-items: center; gap: 3px; }
+#devices { flex-wrap: wrap; padding: 6px 9px; border-bottom: 1px solid var(--edge); color: var(--soft); }
+#devices button { font-size: .82rem; padding: 6px; }
+#devices [aria-pressed=true] { background: var(--tint); color: var(--accent); }
+#dimensions { margin-left: auto; font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--muted); }
+#stage { flex: 1; position: relative; overflow: hidden; min-height: 0; background: var(--canvas); }
+#stage:has(iframe[hidden]) { display: none; }
+#stage iframe { position: absolute; top: 50%; left: 50%; border: 0; transform-origin: center; }
+#snapshot { margin-inline: auto; }
+#network { border-block: 1px solid var(--edge); color: var(--soft); padding: 8px 0; font-size: .9rem; }
+#network summary { cursor: pointer; }
+#network pre { max-height: 18vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
