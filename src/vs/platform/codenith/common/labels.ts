@@ -533,6 +533,19 @@ const labels = new Map<string, string>([
 	["Sync this thread", localize('codenith.524', "Sync this thread")],
 	["Resume a cloud thread", localize('codenith.525', "Resume a cloud thread")],
 	["Edit shared plan", localize('codenith.526', "Edit shared plan")],
+	["Review Previous Pending Edit", localize('codenith.527', "Review Previous Pending Edit")],
+	["Next Proposed Change", localize('codenith.528', "Next Proposed Change")],
+	["Previous Proposed Change", localize('codenith.529', "Previous Proposed Change")],
+	["Edit Selected Files", localize('codenith.530', "Edit Selected Files")],
+	["Undo Reviewed Edit", localize('codenith.531', "Undo Reviewed Edit")],
+	["Edit a Diagnostic", localize('codenith.532', "Edit a Diagnostic")],
+	["No errors or warnings in this file.", localize('codenith.533', "No errors or warnings in this file.")],
+	["Fix this diagnostic", localize('codenith.534', "Fix this diagnostic")],
+	["No applied edits in this thread.", localize('codenith.535', "No applied edits in this thread.")],
+	["Undo the reviewed change and keep separate saved edits. Overlaps will block undo.", localize('codenith.536', "Undo the reviewed change and keep separate saved edits. Overlaps will block undo.")],
+	["Select fewer files. AI edits accept up to 48,000 characters.", localize('codenith.537', "Select fewer files. AI edits accept up to 48,000 characters.")],
+	["The proposed edits do not match the selected files. Try a smaller change.", localize('codenith.538', "The proposed edits do not match the selected files. Try a smaller change.")],
+	["Use replace \"before\" with \"after\" or select a model.", localize('codenith.539', "Use replace \"before\" with \"after\" or select a model.")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

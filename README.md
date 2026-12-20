@@ -8,11 +8,32 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 1 in development
+## 1.0.0 Preview 1
 
-Editor mode cancels a pending Tab suggestion if you move the cursor or select text. Multiline predictions preserve the surrounding line endings and omit echoed trailing lines. Fast Tab rejects replacements of existing code. Standard inline edits still require the exact text at the cursor.
+[Download Preview 1](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.1) to try the Editor changes. The [0.9.0 stable build](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v0.9.0) remains available for regular use.
 
-The first 100 synthetic cases measure text processing only. Full interactive replay, model latency, next-edit navigation and editor undo checks remain part of Preview 1. Use the stable download below for regular work.
+### Editing and reviewing
+
+Open an eligible saved file in a trusted workspace. Use the Command Palette to find the following Codenith commands. On macOS use Cmd for Ctrl and Option for Alt.
+
+| Action | Shortcut or command |
+| --- | --- |
+| Request a multiline prediction from the selected model | Alt+Backslash |
+| Accept the visible suggestion | Tab |
+| Accept just the next word or line | Alt+Shift+Right or Alt+Shift+Down |
+| Give an instruction for a selection or the current file | Ctrl+Alt+K |
+| Pick an error or warning and edit its proposed instruction | Edit a Diagnostic |
+| Propose changes across up to eight saved files | Edit Selected Files |
+| Jump to the previous or next pending file | Ctrl+Alt+[ or Ctrl+Alt+] |
+| Move between changed regions across pending files | Ctrl+Alt+Shift+[ or Ctrl+Alt+Shift+] |
+| Undo the last editor operation | Ctrl+Z |
+| Choose an applied edit from this thread | Undo Reviewed Edit |
+
+Select an AI provider for Tab predictions. Moving the cursor, selecting text or editing cancels an outstanding prediction. Fast Tab only inserts. Standard replacements must match the current suffix. Review the proposed diff before applying instructions. Adjacent rewrites with equal line counts can be selected line by line in a single block of up to 60 lines. Existing multi-block reviews keep their original groups. Apply each file separately.
+
+**Edit Selected Files** accepts a local literal instruction such as `replace "oldApi" with "newApi"`. For other prompts a connected model receives the selected files (up to 48,000 serialized characters) and your instruction. Ambiguous matches, overlaps and edits outside the selection are rejected. The diagnostic command pre-fills an editable instruction and selects the affected lines. Check the message for private material before sending.
+
+In Agent mode, **Undo Reviewed Edit** can reverse a change while keeping separate saved changes. It refuses overlapping or unsaved manual work. Removing a newly created file still requires an exact checkpoint match and confirmation. The Windows replay uses deterministic model responses to check editing behavior. Timing from this fixture measures editor response overhead and excludes real provider inference.
 
 ## 0.9.0 stable
 

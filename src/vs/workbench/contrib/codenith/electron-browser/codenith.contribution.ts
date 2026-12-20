@@ -14,6 +14,7 @@ import { IPathService } from '../../../services/path/common/pathService.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
+import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../../base/common/network.js';
@@ -32,7 +33,7 @@ import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize2 } from '../../../../nls.js';
 import { MenuId, MenuRegistry } from '../../../../platform/actions/common/actions.js';
 import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, Assignment, canRestore, canRunChecks, CheckResult, checks, codenithChannel, ContextItem, Edit, lineStats, Model, Session, Turn, validRequestLimit } from '../../../../platform/codenith/common/codenith.js';
-import { EditReview, mergeProposal, nextPending, replacementRange } from '../../../../platform/codenith/common/review.js';
+import { EditReview, mergeProposal, nextPending, replacementRange, reviewStops, undoCandidate } from '../../../../platform/codenith/common/review.js';
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
 import { PreviewAction, PreviewCapture } from '../../../../platform/codenith/common/preview.js';
@@ -111,6 +112,16 @@ interface Request {
 }
 
 /** A movable workbench view with its own dimensions and the same thread as Agent. */
+for (const [id, key] of [
+	['editor.action.inlineSuggest.acceptNextLine', KeyCode.DownArrow],
+	['editor.action.inlineSuggest.acceptNextWord', KeyCode.RightArrow]
+] as const) {
+	KeybindingsRegistry.registerKeybindingRule({
+		id, primary: KeyMod.Alt | KeyMod.Shift | key, weight: KeybindingWeight.WorkbenchContrib + 20,
+		when: ContextKeyExpr.and(EditorContextKeys.editorTextFocus, ContextKeyExpr.has('inlineSuggestionVisible'))
+	});
+}
+
 class AssistantPane extends ViewPane {
 	protected override renderBody(parent: HTMLElement): void {
 		super.renderBody(parent);
@@ -143,6 +154,12 @@ for (const [name, label, keybinding, editor] of [
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
 	['nextEdit', t("Review Next Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketRight, false],
+	['previousEdit', t("Review Previous Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketLeft, false],
+	['nextChange', t("Next Proposed Change"), KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.BracketRight, false],
+	['previousChange', t("Previous Proposed Change"), KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.BracketLeft, false],
+	['editDiagnostic', t("Edit a Diagnostic"), 0, true],
+	['editFiles', t("Edit Selected Files"), 0, true],
+	['undoEdit', t("Undo Reviewed Edit"), 0, false],
 	['configure', t("Configure AI Provider"), 0, false],
 	['complete', t("Request Inline Completion"), KeyMod.Alt | KeyCode.Backslash, true]
 ] as const) {
@@ -170,6 +187,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly proposals = new WeakMap<Edit, EditReview>();
 	private readonly recovered = new WeakMap<Edit, 'checking' | 'changed' | 'unavailable' | 'ready'>();
 	private lastReviewed: Edit | undefined;
+	private reviewIndex = 0;
 	private readonly reviews = new Map<string, string>();
 	private readonly overlay = dom.$('.codenith-agent-workspace');
 	private readonly switcher = dom.$('.codenith-modes');
@@ -440,6 +458,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				case 'toggle': this.switchMode(this.overlay.hidden); break;
 				case 'newThread': this.select(); this.switchMode(true); break;
 				case 'nextEdit': await this.nextEdit(); break;
+				case 'previousEdit': await this.nextEdit(-1); break;
+				case 'nextChange': await this.jumpChange(1); break;
+				case 'previousChange': await this.jumpChange(-1); break;
+				case 'editDiagnostic': await this.askSelection(true, true); break;
+				case 'editFiles': await this.editProjectFiles(); break;
+				case 'undoEdit': await this.undoReviewedEdit(); break;
 				case 'configure': await this.configure(); break;
 				case 'ask': await this.askSelection(false); break;
 				case 'edit': await this.askSelection(true); break;
@@ -569,6 +593,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				}
 				return;
 			case 'nextEdit': await this.nextEdit(); return;
+			case 'previousEdit': await this.nextEdit(-1); return;
 			case 'ready': this.publish(); return;
 			case 'editor': this.switchMode(false); return;
 			case 'agent': this.switchMode(true); return;
@@ -1940,7 +1965,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return resolve(this.model);
 	}
 
-	private async send(prompt: string, check?: CheckResult, editOffset?: number): Promise<void> {
+	private async send(prompt: string, check?: CheckResult, editOffset?: number, editFiles = false): Promise<void> {
 		this.checkWorkspace();
 		const mode = this.mode;
 		if (this.activeTask) { this.warn(t("Wait for the current request or stop it first.")); return; }
@@ -1953,9 +1978,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const snapshot = this.selection;
 		const selection = snapshot?.text ?? '';
 		const attachments = snapshot ? [snapshot.path, ...[...this.files].filter(path => path !== snapshot.path)] : [...this.files];
-		const skill = editOffset === undefined && !check ? this.skill : undefined;
+		const skill = !editFiles && editOffset === undefined && !check ? this.skill : undefined;
 		if (skill) { this.skill = undefined; }
-		const catalog = this.automaticTools && mode === 'agent' && this.model.provider !== 'local' && !check && editOffset === undefined ? this.liveTools(skill) : [];
+		const catalog = this.automaticTools && mode === 'agent' && this.model.provider !== 'local' && !check && !editFiles && editOffset === undefined ? this.liveTools(skill) : [];
 		const tools = catalog.length ? catalog.map(({ server, name, description, schema }) => ({ server, name, description, schema })) : undefined;
 		const context = [...this.extra.values()];
 		const problems = context.find(item => item.kind === 'problems');
@@ -1970,7 +1995,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.selection = undefined;
 		this.files.clear();
 		this.extra.clear();
-		this.activeAgentId = mode === 'agent' && this.model.provider !== 'local' && editOffset === undefined ? requestId : undefined;
+		this.activeAgentId = mode === 'agent' && this.model.provider !== 'local' && !editFiles && editOffset === undefined ? requestId : undefined;
 		const controller = this.begin(session, turn);
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
@@ -1987,7 +2012,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (snapshot && (snapshot.document.isDisposed() || snapshot.document.getVersionId() !== snapshot.version)) {
 				throw Error(t("The selected code changed. Select it again before sending."));
 			}
-			const payload: AgentRequest = { maxCalls: this.maxCalls, tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
+			const payload: AgentRequest = { maxCalls: this.maxCalls, tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, editFiles, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
 			if (!controller.token.isCancellationRequested) { Object.assign(turn, result); }
 			else { turn.answer = t("Stopped. No edits applied."); }
@@ -2020,38 +2045,107 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return { editor, doc, path, root: folder.uri.fsPath };
 	}
 
-	private async askSelection(edit: boolean): Promise<void> {
+	private async editProjectFiles(): Promise<void> {
+		if (this.activeTask || this.applying) { return; }
+		if (!this.trust.isWorkspaceTrusted()) { return; }
+		const root = this.activeFile()?.root ?? this.root;
+		const folder = this.roots.find(f => f.uri.fsPath === root);
+		if (!folder) { return; }
+		const paths = await this.channel.call<string[]>('list', { root });
+		const picked = await this.quick.pick(paths.map(label => ({ label })), {
+			canPickMany: true, title: t("Edit Selected Files"), placeHolder: t("Choose up to eight files")
+		});
+		if (!picked?.length) { return; }
+		if (picked.length > 8) { throw Error(t("Choose up to eight files")); }
+		const prompt = await this.quick.input({ title: t("Edit Selected Files"), placeHolder: t("Describe the change to make…") });
+		if (!prompt?.trim() || this.activeTask || this.applying || !this.trust.isWorkspaceTrusted() || !this.roots.some(f => f.uri.fsPath === root)) { return; }
+		if (picked.some(({ label }) => this.textFiles.isDirty(URI.joinPath(folder.uri, label)))) {
+			throw Error(t("Save your project files before editing a selection."));
+		}
+		this.root = root;
+		this.select();
+		this.mode = 'agent';
+		this.switchMode(false);
+		for (const item of picked) { this.files.add(item.label); }
+		const task = this.send(prompt.trim().slice(0, 16000), undefined, undefined, true);
+		const started = this.current;
+		await task;
+		if (started && this.current === started && started.turns.at(-1)?.edits.length) { await this.nextEdit(); }
+	}
+
+	private async undoReviewedEdit(): Promise<void> {
+		const session = this.current;
+		if (!session || this.activeTask || this.applying || this.mode !== 'agent') { return; }
+		const options = session.turns.slice().reverse().flatMap(turn => turn.edits.filter(edit => edit.state === 'applied')
+			.map(edit => ({ label: edit.path, description: turn.prompt.slice(0, 80), edit })));
+		if (!options.length) { this.notifications.info(t("No applied edits in this thread.")); return; }
+		const selected = await this.quick.pick(options, { title: t("Undo Reviewed Edit") });
+		if (!selected || session !== this.current || this.activeTask || this.applying || !this.trust.isWorkspaceTrusted()) { return; }
+		this.applying = true;
+		try { await this.restore(selected.edit, true); }
+		finally { this.applying = false; this.publish(); }
+	}
+
+	private async jumpChange(direction: 1 | -1): Promise<void> {
+		const edit = this.lastReviewed;
+		if (!edit || edit.state !== 'pending') { return this.nextEdit(direction); }
+		const stops = reviewStops(edit.before, this.proposal(edit).candidate());
+		const index = this.reviewIndex + direction;
+		if (index < 0 || index >= stops.length) { return this.nextEdit(direction); }
+		await this.review(edit, index);
+	}
+
+	private async askSelection(edit: boolean, diagnostic = false): Promise<void> {
+		if (this.activeTask || this.applying) { return; }
 		const active = this.activeFile();
 		if (!active || !this.trust.isWorkspaceTrusted()) { this.warn(t("Open a source file in a trusted folder first.")); return; }
-		const selection = active.editor.getSelection();
-		if (edit && selection && !selection.isEmpty()) {
-			if (this.textFiles.isDirty(active.doc.uri)) { this.warn(t("Save your project files before editing a selection.")); return; }
-			if (active.doc.getValueLengthInRange(selection) > 8000) { this.warn(t("Select up to 8,000 characters to edit.")); return; }
-		}
 		const version = active.doc.getVersionId();
+		const editorSelection = active.editor.getSelection();
+		let selection: Range | null = editorSelection;
+		let instruction: string | undefined;
+		if (diagnostic) {
+			const markers = this.markers.read({ resource: active.doc.uri, severities: MarkerSeverity.Error | MarkerSeverity.Warning });
+			if (!markers.length) { this.notifications.info(t("No errors or warnings in this file.")); return; }
+			const choice = await this.quick.pick(markers.map(marker => ({
+				label: marker.message.slice(0, 240), description: active.path + ':' + marker.startLineNumber, marker
+			})), { title: t("Edit a Diagnostic") });
+			if (!choice || active.doc.isDisposed() || version !== active.doc.getVersionId()) { return; }
+			const marker = choice.marker;
+			const first = Math.max(1, marker.startLineNumber);
+			const last = Math.min(active.doc.getLineCount(), Math.max(first, marker.endLineNumber));
+			if (first > last) { return; }
+			selection = new Range(first, 1, last, active.doc.getLineMaxColumn(last));
+			if (selection.isEmpty()) { return; }
+			instruction = t("Fix this diagnostic") + ' — ' + marker.message.slice(0, 500);
+		}
+		const selected = selection && !selection.isEmpty() ? selection : undefined;
+		if (edit && this.textFiles.isDirty(active.doc.uri)) { this.warn(t("Save your project files before editing a selection.")); return; }
+		if (edit && selected && active.doc.getValueLengthInRange(selected) > 8000) { this.warn(t("Select up to 8,000 characters to edit.")); return; }
+		await this.channel.call('check', { root: active.root, path: active.path });
+		const current = () => this.trust.isWorkspaceTrusted() && !this.activeTask && !this.applying && !active.doc.isDisposed()
+			&& active.doc.getVersionId() === version && this.activeFile()?.doc === active.doc
+			&& this.roots.some(folder => folder.uri.fsPath === active.root);
+		if (!current()) { return; }
+		const prompt = edit ? await this.quick.input({ title: t("Edit {0}", active.path), value: instruction, placeHolder: t("Describe the change to make…") }) : undefined;
+		if (edit && (!prompt?.trim() || !current() || this.textFiles.isDirty(active.doc.uri))) { return; }
 		if (active.root !== this.root || edit) {
 			this.root = active.root;
 			this.select();
 		}
-		await this.channel.call('check', { root: active.root, path: active.path });
-		if (active.root !== this.root || active.doc.isDisposed() || version !== active.doc.getVersionId() || !this.trust.isWorkspaceTrusted()) { return; }
 		if (!this.files.has(active.path) && this.files.size >= 8) { this.warn(t("Choose up to eight files")); return; }
 		this.files.add(active.path);
-		this.selection = selection && !selection.isEmpty() ? {
-			path: active.path, text: active.doc.getValueInRange(selection).slice(0, 8000), document: active.doc, version
+		this.selection = selected ? {
+			path: active.path, text: active.doc.getValueInRange(selected).slice(0, 8000), document: active.doc, version
 		} : undefined;
 		this.switchMode(false);
-		if (edit) {
-			const prompt = await this.quick.input({ title: t("Edit {0}", active.path), placeHolder: t("Describe the change to make…") });
-			if (prompt?.trim() && this.root === active.root && !active.doc.isDisposed() && version === active.doc.getVersionId()) {
-				this.mode = 'agent';
-				const offset = selection && !selection.isEmpty() ? active.doc.getOffsetAt(selection.getStartPosition()) : undefined;
-				const task = this.send(prompt.trim(), undefined, offset);
-				const started = this.current;
-				await task;
-				const first = started === this.current && this.current?.turns.at(-1)?.edits[0];
-				if (first) { await this.review(first); }
-			}
+		if (edit && prompt) {
+			this.mode = 'agent';
+			const offset = selected ? active.doc.getOffsetAt(selected.getStartPosition()) : undefined;
+			const task = this.send(prompt.trim().slice(0, 16000), undefined, offset, offset === undefined);
+			const started = this.current;
+			await task;
+			const first = started === this.current && this.current?.turns.at(-1)?.edits[0];
+			if (first) { await this.review(first); }
 		} else {
 			this.sidebar?.focus();
 			void this.sidebar?.postMessage({ type: 'focus' });
@@ -2067,13 +2161,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return review;
 	}
 
-	private async nextEdit(): Promise<void> {
-		const next = nextPending(this.current?.turns.flatMap(turn => turn.edits) ?? [], this.lastReviewed);
-		if (next) { await this.review(next); }
+	private async nextEdit(direction: 1 | -1 = 1): Promise<void> {
+		const next = nextPending(this.current?.turns.flatMap(turn => turn.edits) ?? [], this.lastReviewed, direction);
+		if (next) { await this.review(next, direction === -1 ? -1 : 0); }
 		else { this.notifications.info(t("No pending edits in this thread.")); }
 	}
 
-	private async review(edit: Edit): Promise<void> {
+	private async review(edit: Edit, index = 0): Promise<void> {
 		this.checkWorkspace();
 		if (this.recovered.has(edit)) {
 			const session = this.current;
@@ -2082,6 +2176,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		this.lastReviewed = edit;
 		const after = edit.state === 'pending' ? this.proposal(edit).candidate() : edit.after;
+		const stops = reviewStops(edit.before, after);
+		this.reviewIndex = index < 0 ? stops.length - 1 : Math.min(index, stops.length - 1);
+		const line = stops[this.reviewIndex];
 		const uri = (text: string) => {
 			const ref = URI.from({ scheme, path: '/' + generateUuid() + '/' + basename(URI.file(edit.path)) });
 			this.reviews.set(ref.toString(), text);
@@ -2090,7 +2187,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.switchMode(false);
 		await this.editors.openEditor({
 			original: { resource: uri(edit.before ?? '') }, modified: { resource: uri(after) },
-			label: t("Review · {0}", edit.path), options: { pinned: false }
+			label: t("Review · {0}", edit.path), options: { pinned: false, selection: { startLineNumber: line, startColumn: 1 } }
 		});
 	}
 
@@ -2208,12 +2305,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	/** Check the latest disk and buffer contents after confirmation. Never undo later user work. */
-	private async restore(edit: Edit): Promise<void> {
+	private async restore(edit: Edit, selective = false): Promise<void> {
 		const root = this.root;
 		const session = this.current;
 		const approved = await this.dialogs.confirm({
 			message: edit.before === null ? t("Remove the new file {0}?", edit.path) : t("Restore {0} to its checkpoint?", edit.path),
-			detail: t("Only this file will be restored. Later changes will block the restore."),
+			detail: selective && edit.before !== null ? t("Undo the reviewed change and keep separate saved edits. Overlaps will block undo.") : t("Only this file will be restored. Later changes will block the restore."),
 			primaryButton: t("Restore")
 		});
 		if (!approved.confirmed) { return; }
@@ -2222,12 +2319,21 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const ref = edit.before === null ? undefined : await this.textModels.createModelReference(uri);
 		try {
 			const doc = ref?.object.textEditorModel ?? this.models.getModel(uri);
+			const dirty = this.textFiles.isDirty(uri);
+			const exact = canRestore(edit, text, doc?.getValue(), dirty);
+			const restored = exact ? edit.before : selective && text !== null && !dirty && doc?.getValue() === text.replace(/^\uFEFF/, '') ? undoCandidate(edit, text) : undefined;
 			if (session !== this.current || this.mode !== 'agent' || root !== this.root || !this.trust.isWorkspaceTrusted() ||
-				!canRestore(edit, text, doc?.getValue(), this.textFiles.isDirty(uri))) {
+				restored === undefined || edit.state !== 'applied') {
 				throw Error(t("The file has changed since this checkpoint. Your changes were kept."));
 			}
-			const change = edit.before === null ? new ResourceFileEdit(uri, undefined, { recursive: false }) :
-				new ResourceTextEdit(uri, { range: doc!.getFullModelRange(), text: edit.before.replace(/^\uFEFF/, '') }, doc!.getVersionId());
+			let change: ResourceFileEdit | ResourceTextEdit;
+			if (restored === null) {
+				change = new ResourceFileEdit(uri, undefined, { recursive: false });
+			} else {
+				const patch = replacementRange(doc!.getValue(), restored.replace(/^\uFEFF/, ''));
+				const range = Range.fromPositions(doc!.getPositionAt(patch.start), doc!.getPositionAt(patch.end));
+				change = new ResourceTextEdit(uri, { range, text: patch.text }, doc!.getVersionId());
+			}
 			if (!(await this.bulkEdits.apply([change], { label: t("Restore {0}", edit.path) })).isApplied) {
 				throw Error(t("The edit could not be applied."));
 			}

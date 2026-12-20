@@ -108,3 +108,47 @@ test('steering aborts only the matching model reply and keeps the new instructio
 	assert.deepEqual(JSON.parse(bodies[1].messages.at(-1).content), { followUp: 'Plan only' });
 	assert.equal(await steer('window', 'abc', 'too late'), false);
 });
+
+test('scoped Editor instructions produce only exact, non-overlapping proposals on selected files', async ctx => {
+	const {root,channel}=await fixture(ctx);
+	await writeFile(join(root,'consumer.ts'),'state();\r\nstate();\r\n');
+	await writeFile(join(root,'unselected.ts'),'private sentinel');
+	const ask=(extra={})=>channel.call('window','task',{
+		root,requestId:'scoped',prompt:'Rename state',history:[],plan:false,editFiles:true,
+		attachments:['app.ts','consumer.ts'],selection:'',model:{provider:'ollama',name:'test'},...extra
+	});
+	const local=await ask({model:{provider:'local',name:'Local Tools'},prompt:'replace "state" with "result"'});
+	assert.deepEqual(local.edits.map(e=>e.after),['const result = "draft";','result();\r\nresult();\r\n']);
+	const first={path:'app.ts',find:'state',replace:'result'};
+	let edits=[first,{path:'app.ts',find:'draft',replace:'ready'},{path:'consumer.ts',find:'state();\nstate();',replace:'result();\nresult();'}];
+	ctx.mock.method(globalThis,'fetch',async(_url,options)=>{
+		const messages=JSON.parse(options.body).messages;
+		assert.doesNotMatch(JSON.stringify(messages),/unselected|private sentinel/);
+		assert.deepEqual(JSON.parse(messages[1].content).files.map(f=>f.path),['app.ts','consumer.ts']);
+		return Response.json({choices:[{message:{content:JSON.stringify({edits})}}]});
+	});
+	assert.deepEqual((await ask()).edits.map(e=>e.after),['const result = "ready";','result();\r\nresult();\r\n']);
+	for (const invalid of [first,{...first,path:'unselected.ts'},{...first,path:'consumer.ts'},{...first,find:'missing'},{...first,find:'const state'}]) {
+		edits=[first,invalid];
+		await assert.rejects(ask(),/do not match/);
+	}
+	await assert.rejects(ask({plan:true}),/not allowed/);
+	await assert.rejects(ask({attachments:['app.ts','app.ts']}),/not allowed/);
+	assert.equal(await readFile(join(root,'app.ts'),'utf8'),'const state = "draft";');
+});
+
+test('inline selection instructions preserve adjacent text and refuse a stale selection', async ctx => {
+	const {root,channel}=await fixture(ctx);
+	const ask=selection=>channel.call('window','task',{
+		root,requestId:'range',prompt:'Make ready',history:[],plan:false,attachments:['app.ts'],
+		selection,editOffset:14,model:{provider:'ollama',name:'test'}
+	});
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>{
+		calls++;
+		return Response.json({choices:[{message:{content:JSON.stringify({replacement:'"ready";'})}}]});
+	});
+	assert.equal((await ask('"draft"')).edits[0].after,'const state = "ready";');
+	await assert.rejects(ask('"unrelated"'),/selected code changed/);
+	assert.equal(calls,1);
+});

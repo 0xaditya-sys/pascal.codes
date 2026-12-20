@@ -95,6 +95,7 @@ export interface AgentRequest {
 	attachments: string[];
 	selection: string;
 	editOffset?: number;
+	editFiles?: boolean;
 	plan: boolean;
 	ask?: boolean;
 	debug?: boolean;

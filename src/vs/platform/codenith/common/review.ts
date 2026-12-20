@@ -98,6 +98,23 @@ export class EditReview {
 	constructor(private readonly edit: Edit, version = 0) {
 		this.revision = version;
 		this.hunks = changes(edit.before, edit.after);
+		// Existing multi-hunk reviews retain their persisted hunk indices.
+		// For a single adjacent rewrite, allow choosing corresponding lines.
+		if (!this.hunks.length && edit.before && edit.after) {
+			const [hunk] = changes(edit.before, edit.after, true);
+			if (hunk) {
+				const removed = lines(hunk.removed), added = lines(hunk.added);
+				if (removed.length > 1 && removed.length <= 60 && removed.length === added.length) {
+					let start = hunk.start;
+					this.hunks = removed.map((text, i) => {
+						const end = start + text.length;
+						const part = { start, end, removed: text, added: added[i], line: hunk.line + i };
+						start = end;
+						return part;
+					});
+				}
+			}
+		}
 	}
 
 	get version(): number { return this.revision; }
@@ -129,10 +146,11 @@ export class EditReview {
 	}
 }
 
-export function nextPending(edits: Edit[], previous: Edit | undefined): Edit | undefined {
-	const index = previous ? edits.indexOf(previous) : -1;
+export function nextPending(edits: Edit[], previous: Edit | undefined, direction: 1 | -1 = 1): Edit | undefined {
+	const last = previous ? edits.indexOf(previous) : -1;
+	const index = last < 0 && direction === -1 ? 0 : last;
 	for (let n = 1; n <= edits.length; n++) {
-		const edit = edits[(index + n) % edits.length];
+		const edit = edits[(index + direction * n + edits.length) % edits.length];
 		if (edit.state === 'pending') { return edit; }
 	}
 	return undefined;
@@ -149,4 +167,27 @@ export function replacementRange(before: string, after: string): { start: number
 	while (end > start && tail > start && before[end - 1] === after[tail - 1]) { end--; tail--; }
 	if (end < before.length && splitPair(end)) { end++; tail++; }
 	return { start, end, text: after.slice(start, tail) };
+}
+
+/** Positions are in the modified document, including line shifts from earlier changes. */
+export function reviewStops(before: string | null, after: string): number[] {
+	const hunks = changes(before, after, true);
+	if (!hunks.length) { return [1]; }
+	const count = 1 + (after.match(/\n/g)?.length ?? 0);
+	let shift = 0;
+	return hunks.map(hunk => {
+		const line = Math.min(count, hunk.line + shift);
+		shift += lines(hunk.added).length - lines(hunk.removed).length;
+		return line;
+	});
+}
+
+/** Reverse only disjoint, saved changes. Never guess how to undo overlapping edits. */
+export function undoCandidate(edit: Edit, current: string): string | undefined {
+	if (edit.state !== 'applied' || edit.before === null || !edit.after || current === edit.before) { return; }
+	if (current === edit.after) { return edit.before; }
+	const parts = mergeProposal(edit.after, current, edit.before);
+	if (parts.some(part => typeof part !== 'string')) { return; }
+	const result = parts.join('');
+	return result === current ? undefined : result;
 }

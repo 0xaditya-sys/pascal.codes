@@ -180,7 +180,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 							attempt.abort();
 							return true;
 						};
-						if (!plan && !data.ask && !data.debug && data.editOffset === undefined) { this.steering.set(requestId, steer); }
+						if (!plan && !data.ask && !data.debug && !data.editFiles && data.editOffset === undefined) { this.steering.set(requestId, steer); }
 						try {
 							const response = await connect(model, active, t, draft => {
 								if (!active.aborted) { this.progress.fire({ requestId, step: '', draft }); }
@@ -215,7 +215,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 					signal.addEventListener('abort', cancel, { once: true });
 					this.progress.fire({ requestId, step: '', call: { id, index, input } });
 				});
-				await runTask({ index: this.index, tools: data.tools, skill: data.skill, requestTool, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
+				await runTask({ index: this.index, tools: data.tools, skill: data.skill, requestTool, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, editFiles: data.editFiles, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
 				return turn as T;
 			}
 			throw new Error('Unknown Codenith request');

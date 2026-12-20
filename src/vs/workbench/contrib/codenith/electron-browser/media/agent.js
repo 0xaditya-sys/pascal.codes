@@ -423,6 +423,7 @@
 		const messages = $('messages');
 		const atEnd = changed || messages.scrollTop + messages.clientHeight > messages.scrollHeight - 50;
 		$('nextEdit').hidden = (state.turns || []).flatMap(turn => turn.edits).filter(edit => edit.state === 'pending').length < 2;
+		$('previousEdit').hidden = $('nextEdit').hidden;
 		$('conversation').replaceChildren();
 		if (state.cloudPlan) { $('conversation').append(node('div', 'question', 'Shared plan\n' + state.cloudPlan)); }
 		for (const [index, turn] of (state.turns || []).entries()) {
