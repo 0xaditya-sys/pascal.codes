@@ -139,7 +139,8 @@ const sections = new Map([
 	['teams',['id,name,created',10]],
 	['team_members',['id,team,label,role,expires',40]],
 	['team_tasks',['id,team,title,assignee,created,project,reviewer,version,status',100]],
-	['team_projects',['id,team,name,files,rev,created',8]],
+	['team_projects',['id,team,name,files,rev,created,memory,memory_rev',8]],
+	['project_history',['project,version,body,replaced',20]],
 	['team_comments',['id,team,task,author,body,created',60]],
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
@@ -488,7 +489,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.9.0-preview.4';
+const release = '0.9.0-preview.5';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth

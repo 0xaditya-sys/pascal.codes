@@ -36,9 +36,37 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 		return json({id},201);
 	}
 	if (action==='teamProject') {
-		const row=await sql(db,'SELECT id,name,rev,files FROM team_projects WHERE team=? AND id=? AND '+active,team,project,...proof).first();
+		const row=await sql(db,'SELECT id,name,rev,files,memory,memory_rev FROM team_projects WHERE team=? AND id=? AND '+active,team,project,...proof).first();
 		check(row,'Shared project unavailable.',404);
 		return json({...row,files:JSON.parse(row.files)});
+	}
+	if (action==='teamMemory' || action==='teamHistory') {
+		check(owner,'Only the team owner can manage project memory.',403);
+		const item=await sql(db,'SELECT memory,memory_rev FROM team_projects WHERE id=? AND team=? AND '+active,project,team,...proof).first();
+		check(item,'Shared project unavailable.',404);
+		if (action==='teamHistory') {
+			const history=await sql(db,'SELECT version,body,replaced FROM project_history WHERE project=? AND owner=? ORDER BY version DESC',project,user).all();
+			await current();
+			return json({...item,history:history.results});
+		}
+		check(input.version===item.memory_rev,'Project memory changed. Reopen it before saving.',409);
+		let body=input.body;
+		if (input.operation==='delete') {
+			check(input.confirm===true,'Confirm removal of project memory and its history.');
+			body='';
+		} else if (input.operation==='restore') {
+			check(Number.isSafeInteger(input.restore),'Choose a saved version.');
+			const old=await sql(db,'SELECT body FROM project_history WHERE project=? AND owner=? AND version=?',project,user,input.restore).first();
+			check(old,'Version unavailable.',404);
+			body=old.body;
+		} else {
+			check(input.operation==='save' && typeof body==='string' && body.trim() && !body.includes('\0') && body.length<=4000,
+				'Write up to 4,000 characters or use Delete.');
+			body=body.trim();
+		}
+		check(body!==item.memory,'No changes to save.');
+		return changed(await sql(db,`UPDATE team_projects SET memory=?,memory_rev=memory_rev+1
+			WHERE team=? AND id=? AND memory_rev=? AND ${active}`,body,team,project,input.version,...proof).run());
 	}
 	if (action==='teamUnshare') {
 		check(owner && input.confirm===true,'Owner confirmation required.',403);
@@ -47,7 +75,7 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 	}
 	if (action==='teamDetail' && member.role!=='viewer') { await advanceTeam(db,agent,task,team); }
 	const row=await sql(db,`SELECT t.id,t.title,t.assignee,t.reviewer,t.version,t.status,t.project,t.base_rev,t.mode,t.focus,t.cursor,
-		t.author_id,t.proposal,t.report,p.files,p.rev,p.name FROM team_tasks t LEFT JOIN team_projects p ON p.id=t.project AND p.team=t.team
+		t.author_id,t.proposal,t.report,p.files,p.rev,p.name,p.memory,p.memory_rev FROM team_tasks t LEFT JOIN team_projects p ON p.id=t.project AND p.team=t.team
 		WHERE t.id=? AND t.team=? AND ${active}`,task,team,...proof).first();
 	check(row,'Task unavailable.',404);
 	const files=row.files ? JSON.parse(row.files) : {};

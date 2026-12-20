@@ -1177,3 +1177,45 @@ test('review requests, conflicting proposals and revocation preserve the approve
 	assert.equal(stopped.reviewer,'owner');
 	assert.equal(stopped.assignee,null);
 });
+
+test('project memory is current task context with owner-only history, rollback and permanent removal',async ctx=>{
+	const {send,act,project,a}=await projectTeam(ctx);
+	const change=(version,body,user)=>send('teamMemory',{project,version,operation:'save',body},user);
+	assert.equal((await change(0,'Review only shared files.','Pat')).status,403);
+	assert.equal((await change(0,'Review only shared files.','Alex')).status,403);
+	assert.equal((await change(0,' ')).status,400);
+	assert.equal((await change(0,'Review only shared files.')).status,200);
+	assert.equal((await act('teamDetail',{},'Pat')).memory,'Review only shared files.');
+	const competing=await Promise.all([change(1,'First update'),change(1,'Second update')]);
+	assert.deepEqual(competing.map(r=>r.status).sort(),[200,409]);
+	assert.equal((await send('teamHistory',{project},'Alex')).status,403);
+	assert.equal((await send('teamHistory',{project})).history.length,1);
+	assert.equal((await send('teamMemory',{project,version:2,operation:'restore',restore:1})).status,200);
+	const task=await act('teamDetail',{},'Alex');
+	assert.equal(task.memory,'Review only shared files.');
+	assert.equal(task.memory_rev,3);
+	assert.equal(task.rev,1);
+	assert.equal(task.version,2);
+	assert.equal((await send('teamMemory',{project,version:3,operation:'delete'})).status,400);
+	assert.equal((await send('teamMemory',{project,version:3,operation:'delete',confirm:true})).status,200);
+	assert.equal((await send('teamProject',{project},'Alex')).memory,'');
+	assert.equal((await act('teamDetail',{},'Pat')).memory,'');
+	assert.deepEqual((await send('teamHistory',{project})).history,[]);
+	assert.equal((await send('teamMemory',{project,version:4,operation:'restore',restore:1})).status,404);
+	await send('teamRemove',{member:a});
+	assert.equal((await act('teamDetail',{},'Alex')).status,404);
+});
+
+test('memory history is bounded, isolated between projects and cleared on unshare',async ctx=>{
+	const {send,call,project,team}=await projectTeam(ctx);
+	for(let version=0;version<14;version++){
+		assert.equal((await send('teamMemory',{project,version,operation:'save',body:'note '+version})).status,200);
+	}
+	const {history}=await send('teamHistory',{project});
+	assert.equal(history.length,10);
+	assert.equal(history.at(-1).version,4);
+	const other=(await call({action:'teamCreate',name:'Other'})).id;
+	assert.equal((await call({action:'teamHistory',team:other,project})).status,404);
+	assert.equal((await call({action:'teamUnshare',team,project,confirm:true,rev:1})).status,200);
+	assert.deepEqual((await call({action:'accountExport',section:'project_history'})).rows,[]);
+});

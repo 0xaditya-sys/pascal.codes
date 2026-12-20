@@ -4,6 +4,12 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Project memory in Preview 5
+
+Development builds require migrations through 0023. In **Teams**, the owner can open **Project memory** beside a shared project and save up to 4,000 characters of guidance. Everyone on the team sees the latest version when opening that project or an attached task. Treat it as shared text. Do not include credentials. The notes are for teammates and are never executed or sent to model providers.
+
+Up to ten earlier versions are kept for the owner. Restoring a version creates another revision. If another tab saved first, reopen memory and reconcile your draft. **Delete memory** removes the current note and its history from the project. Already downloaded copies and backups are outside this action. A memory change leaves file revisions, pending work and review decisions alone.
+
 ## Team workspaces in Preview 4
 
 After applying migrations through 0022 and upgrading both workers, open **Teams** in the private dashboard. The deployment must admit each participant under their own trusted gateway identity. Owner-only deployments remain single-user until configured for team members. Do not share gateway credentials.

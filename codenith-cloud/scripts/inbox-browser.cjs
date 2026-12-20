@@ -35,9 +35,24 @@ async function teamSmoke(browser) {
 		await page.waitForFunction(()=>!document.querySelector('#teamArea').inert);
 	};
 	try {
+		const origin='https://team.example.test';
+		const seeded=await app.fetch(new Request(origin+'/api',{
+			method:'POST',headers:{origin,'content-type':'application/json','oai-authenticated-user-id':'owner'},
+			body:JSON.stringify({action:'create',name:'Demo',files:{'app.js':'// TODO review   ','omit.txt':'not shared'}})
+		}),{DB},{});
+		assert.equal(seeded.status,201);
 		const owner=await open('owner');
 		const editor=await open('editor');
 		await prompt(owner,'#addTeam','Design');
+		const ownerButton=name=>owner.getByRole('button',{name,exact:true});
+		await ownerButton('Share saved files').click();
+		await owner.getByLabel('app.js',{exact:true}).check();
+		owner.once('dialog',dialog=>dialog.accept());
+		await ownerButton('Share selected files').click();
+		await ownerButton('Project memory').click();
+		await owner.locator('#workBody textarea').fill('Keep the welcome screen accessible.');
+		await ownerButton('Save memory').click();
+		await owner.locator('#workPanel').waitFor({state:'hidden'});
 		await owner.selectOption('#memberRole','editor');
 		await prompt(owner,'#inviteUser','Alex');
 		const code=await owner.inputValue('#inviteCode');
@@ -56,7 +71,18 @@ async function teamSmoke(browser) {
 		await editor.locator('#workBody p').filter({hasText:'Ready to review'}).waitFor();
 		await owner.locator('#sharedTasks button').click();
 		await owner.locator('#workBody p').filter({hasText:'Ready to review'}).waitFor();
+		await owner.locator('#workBody select[aria-label="Shared project"]').selectOption({label:'Demo'});
+		await ownerButton('Save assignment').click();
+		await owner.locator('#workBody pre').filter({hasText:'Keep the welcome screen accessible.'}).waitFor();
+		await editor.locator('#workBody pre').filter({hasText:'Keep the welcome screen accessible.'}).waitFor();
+		assert.equal(await editor.locator('#workBody option').filter({hasText:'omit.txt'}).count(),0);
+		await editor.locator('#workBody select[aria-label="Operation"]').selectOption('tidy');
+		await editor.getByRole('button',{name:'Start run',exact:true}).click();
+		await ownerButton('Approve review').waitFor({timeout:15000});
+		await ownerButton('Approve review').click();
+		await owner.locator('#workBody p').filter({hasText:'approved · Demo'}).waitFor();
 		await owner.click('#closeWork');
+		await ownerButton('Demo · r2').waitFor();
 		await owner.waitForFunction(()=>!document.querySelector('#teamArea').inert);
 		owner.once('dialog',dialog=>dialog.accept());
 		await owner.locator('#members button').click();
@@ -68,7 +94,7 @@ async function teamSmoke(browser) {
 		assert.deepEqual(errors,[]);
 		await owner.close();
 		await editor.close();
-		console.log('PASS team invite, assignment, member removal and stale access checks');
+		console.log('PASS team invite, selected files, project memory, comments, assignment, live cleanup, independent approval and revocation');
 	} finally {
 		DB.close();
 	}

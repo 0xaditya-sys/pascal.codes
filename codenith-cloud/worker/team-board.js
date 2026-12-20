@@ -31,6 +31,42 @@ function workRow(...items){
  row.append(...items);
  return row;
 }
+async function manageMemory(team,project){
+ const alive=beginWork('Project memory · '+project.name);
+ try{
+  const base={team,project:project.id};
+  const data=await request({...base,action:'teamHistory'});
+  if(!alive()){return;}
+  const edit=el('textarea','');
+  edit.setAttribute('aria-label','Project memory');
+  edit.maxLength=4000;
+  edit.value=data.memory;
+  const save=async (operation,fields)=>{
+   bodyWork.inert=true;
+   try{
+    await request({...base,action:'teamMemory',version:data.memory_rev,operation,...fields});
+    if(alive()){work.close();}
+   }catch(error){if(alive()){$('workNote').textContent=error.message;}}
+   finally{bodyWork.inert=false;}
+  };
+  const actions=workRow(button('Save memory',()=>save('save',{body:edit.value})));
+  if(data.memory){
+   actions.append(button('Delete memory',()=>{
+    if(confirm('Delete this project memory and all its previous versions?')){save('delete',{confirm:true});}
+   }));
+  }
+  bodyWork.append(el('p','Visible to everyone on this project. Keep secrets out. Version '+data.memory_rev+'.'),edit,actions);
+  if(data.history.length){bodyWork.append(el('h2','Previous versions'));}
+  for(const item of data.history){
+   const entry=el('details','');
+   entry.append(el('summary','Version '+item.version+' · replaced '+new Date(item.replaced).toLocaleString()),
+    el('pre',item.body),button('Restore version '+item.version,()=>{
+     if(confirm('Replace the current memory with version '+item.version+'?')){save('restore',{restore:item.version});}
+    }));
+   bodyWork.append(entry);
+  }
+ }catch(error){if(alive()){$('workNote').textContent=error.message;}}
+}
 function teamProjects(current,projects){
  const area=$('teamProjects'), team=current.id;
  area.replaceChildren();
@@ -72,9 +108,10 @@ function teamProjects(current,projects){
     try{
      const data=await request({action:'teamProject',team,project:project.id});
      if(!alive()){return;}
-     if(bodyWork.dataset.rev!==String(data.rev)||!bodyWork.children.length){
-      bodyWork.dataset.rev=data.rev;
+     if(bodyWork.dataset.rev!==data.rev+'/'+data.memory_rev||!bodyWork.children.length){
+      bodyWork.dataset.rev=data.rev+'/'+data.memory_rev;
       bodyWork.replaceChildren(el('p','Shared revision '+data.rev));
+      if(data.memory){bodyWork.append(el('strong','Project memory'),el('pre',data.memory));}
       for(const [path,text] of Object.entries(data.files)){bodyWork.append(el('strong',path),el('pre',text));}
      }
      pollWork=setTimeout(read,4000);
@@ -83,6 +120,7 @@ function teamProjects(current,projects){
    read();
   }));
   if(current.role==='owner'){
+   row.append(button('Project memory',()=>manageMemory(team,project)));
    row.append(button('Stop sharing',()=>{
     if(confirm('Delete this shared copy, its tasks, reviews and comments?')){
      teamRequest('teamUnshare',{project:project.id,rev:project.rev,confirm:true});
@@ -123,9 +161,9 @@ function openWork(current,task,members,projects){
    if(!alive()){return;}
    if(submit){submit.disabled=false;}
    comments.replaceChildren(...data.comments.map(c=>el('p',c.author+' · '+new Date(c.created).toLocaleString()+'\n'+c.body,'entry')));
-   if(last!==data.version+'/'+data.rev){
+   if(last!==data.version+'/'+data.rev+'/'+data.memory_rev){
     render(data);
-    last=data.version+'/'+data.rev;
+    last=data.version+'/'+data.rev+'/'+data.memory_rev;
    }
   }catch(error){
    if(!alive()){return;}
@@ -160,6 +198,7 @@ function openWork(current,task,members,projects){
    })));
   }
   if(!project){return;}
+  if(d.memory){info.append(el('strong','Project memory · v'+d.memory_rev),el('pre',d.memory));}
   if(d.mode){info.append(el('p',d.mode+' · '+(d.focus||'All files')+' · '+d.cursor+' of '+(d.focus?1:paths.length)+' checked'));}
   if(stale){info.append(el('p','Shared files changed. Start again on revision '+rev+'.'));}
   if(canRun&&(status!=='review'||stale)){
