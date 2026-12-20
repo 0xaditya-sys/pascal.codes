@@ -206,3 +206,81 @@ test('Preview 2 symbol and documentation lookups update monorepo citations witho
 	assert.deepEqual((await symbol()).sources,[]);
 	assert.equal(calls,0);
 });
+
+test('retrieval reaches a late package beyond both the old path cap and the reusable chunk cache', async ctx => {
+	const { root, write, task } = await fixture(ctx);
+	const filler = 'const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;';
+	for (let i = 0; i < 6020; i += 20) {
+		await Promise.all(Array.from({ length: 20 }, (_, j) => write('a' + (i + j) + '.ts', filler)));
+	}
+	await mkdir(join(root, 'z/core'), { recursive: true });
+	await write('z/core/result.ts', '// payment\nexport function reconcileLedger() { return 204; }');
+	let body;
+	ctx.mock.method(globalThis, 'fetch', async (_, options) => {
+		body = JSON.parse(JSON.parse(options.body).messages[1].content);
+		return Response.json({ choices: [{ message: { content: '{"action":"finish","message":"ok"}' } }] });
+	});
+	const result = await task('Locate reconcileLedger', { model });
+	assert.equal(result.index.files, 6021);
+	assert.equal(result.index.symbols, 24081);
+	assert.equal(result.index.limited, false);
+	assert.deepEqual(result.sources[0], { path: 'z/core/result.ts', line: 2 });
+	assert.equal(body.files[0], 'z/core/result.ts');
+	assert.ok(body.files.length <= 900 && JSON.stringify(body.files).length <= 16001);
+	assert.match(body.relevantCode[0].text, /return 204/);
+});
+
+test('symbol mentions rebind a moved declaration and omit newly ignored code and cited history', async ctx => {
+	const { root, channel, write, task } = await fixture(ctx);
+	await mkdir(join(root, 'lib'));
+	const path = 'lib/auth.ts';
+	await write(path, 'export function authorize() { return 3; }');
+	const lookup = () => channel.call('main', 'symbols', { root, symbolQuery: 'auth' });
+	const picks = await lookup();
+	assert.deepEqual(picks, [{ path, line: 1, symbol: 'authorize' }]);
+	const context = [{ kind: 'symbol', name: 'authorize', ...picks[0] }];
+	await write(path, '// moved\nexport function authorize() { return 49; }\nexport const unrelated = 8;');
+	let calls = 0, payload;
+	ctx.mock.method(globalThis, 'fetch', async (_, options) => {
+		calls++;
+		payload = JSON.parse(JSON.parse(options.body).messages[1].content);
+		return Response.json({ choices: [{ message: { content: '{"action":"finish","message":"ok"}' } }] });
+	});
+	const result = await task('explain', { model, context });
+	assert.deepEqual(result.sources, [{ path, line: 2 }]);
+	assert.equal(payload.context[0].name, path + ':2');
+	assert.match(payload.context[0].text, /return 49/);
+	assert.doesNotMatch(payload.context[0].text, /unrelated/);
+	await write('lib/.codenithignore', 'auth.ts');
+	assert.deepEqual(await lookup(), []);
+	await assert.rejects(task('explain', { model, context }), /excluded/);
+	await assert.rejects(task('explain', { model, context: [{ kind: 'thread', name: 'old', text: 'private', sources: result.sources }] }), /excluded/);
+	assert.equal(calls, 1);
+	const history = [{ prompt: 'previous', answer: 'PRIVATE_CANARY', sources: result.sources }, { prompt: 'safe', answer: 'public' }];
+	await task('authorize', { model, history });
+	assert.doesNotMatch(JSON.stringify(payload), /auth\.ts|PRIVATE_CANARY|return 49/);
+	assert.deepEqual(payload.history, [['safe','public']]);
+});
+
+test('docs context ranks headings outside the first twelve documents and image links recheck rules', async ctx => {
+	const { root, channel, write, task } = await fixture(ctx);
+	for (let i = 0; i < 16; i++) { await write('doc' + i + '.md', '# Other\nNo match'); }
+	await write('z.markdown', '# Guide\n## Rotation\nRenew your key');
+	const path = 'icon.png';
+	await write(path, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+	const open = () => channel.call('main', 'imageSource', { root, path });
+	assert.equal(await open(), join(root, path));
+	const context = [{ kind: 'docs', name: 'Docs' }, { kind: 'image', path, name: path }];
+	let payload;
+	ctx.mock.method(globalThis, 'fetch', async (_, options) => {
+		payload = JSON.parse(options.body);
+		return Response.json({ choices: [{ message: { content: '{"action":"finish","message":"ok"}' } }] });
+	});
+	const result = await task('Rotation', { model, context });
+	assert.deepEqual(result.sources, [{ path: 'z.markdown', line: 2 }, { path, line: 1, image: true }]);
+	assert.match(payload.messages[1].content[0].text, /Renew your key/);
+	assert.match(payload.messages[1].content[1].image_url.url, /^data:image\/png/);
+	await write('.gitignore', 'icon.png');
+	await assert.rejects(open(), /excluded/);
+	assert.ok(!(await channel.call('main','mentions',{root})).includes(path));
+});

@@ -13,6 +13,9 @@ on:
       - 'test/codenith/context.test.cjs'
       - 'src/vs/platform/codenith/electron-main/agent.ts'
       - 'src/vs/platform/codenith/electron-main/semanticIndex.ts'
+      - 'src/vs/platform/codenith/electron-main/workspaceFiles.ts'
+      - 'src/vs/platform/codenith/electron-main/context.ts'
+      - 'src/vs/workbench/contrib/codenith/electron-browser/media/agent.js'
 permissions:
   contents: read
 jobs:

@@ -6,12 +6,13 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ContextItem, Translate, Turn } from '../common/codenith.js';
+import { declarationAt, documentation, SemanticIndex } from './semanticIndex.js';
 import { readImage, source } from './workspaceFiles.js';
 
 const git = promisify(execFile);
-export function cite(turn: Turn, path: string, line = 1): void {
+export function cite(turn: Turn, path: string, line = 1, image = false): void {
 	const refs = turn.sources ??= [];
-	if (refs.length < 80 && !refs.some(ref => ref.path === path && ref.line === line)) { refs.push({ path, line }); }
+	if (refs.length < 80 && !refs.some(ref => ref.path === path && ref.line === line)) { refs.push(image ? { path, line, image } : { path, line }); }
 }
 
 /** Collect explicit context only. Resolve paths again on submission, even after a picker or index has approved them. */
@@ -30,11 +31,24 @@ export async function collectContext(root: string, paths: string[], items: Conte
 	turn.context = items.map(item => item.name);
 	for (const item of items) {
 		signal.throwIfAborted();
+		if (item.kind === 'thread' && item.sources?.some(ref => !permitted.has(ref.path))) {
+			throw Error(t("An earlier source is missing or excluded. Remove the thread mention."));
+		}
+		if (item.kind === 'symbol') {
+			if (!item.path || !item.symbol || !item.line || !permitted.has(item.path)) { throw Error(t("Invalid or excluded project path.")); }
+			const content = await source(root, item.path, t);
+			const hit = content && declarationAt(item.path, content, item.symbol, item.line);
+			if (!hit) { throw Error(t("The declaration changed. Choose the symbol again.")); }
+			if (!remaining) { throw Error(t("Remove some context before adding this symbol.")); }
+			add(hit.path + ':' + hit.line, hit.text);
+			cite(turn, hit.path, hit.line);
+		}
 		if (item.kind === 'thread' || item.kind === 'mcp' || item.kind === 'plugin') { add(item.name, item.text ?? ''); }
 		if (item.kind === 'image' && item.path) {
 			if (images.length >= 2) { throw Error(t("Choose at most two images.")); }
 			images.push(await readImage(root, item.path, t));
 			add(item.name, item.path);
+			cite(turn, item.path, 1, true);
 		}
 		if (item.kind === 'problems') {
 			for (const issue of item.problems ?? []) {
@@ -45,7 +59,16 @@ export async function collectContext(root: string, paths: string[], items: Conte
 			}
 		}
 		if (item.kind === 'folder' || item.kind === 'docs') {
-			const candidates = paths.filter(path => item.kind === 'docs' ? /\.(mdx?|txt|rst|adoc)$/i.test(path) : path.startsWith(item.path + '/'));
+			const candidates = paths.filter(path => item.kind === 'docs' ? documentation.test(path) : path.startsWith(item.path + '/'));
+			if (remaining && item.kind === 'docs' && candidates.length) {
+				const docs = await new SemanticIndex().search(root, candidates, turn.prompt, signal, t, false, 'docs');
+				for (const hit of docs.hits) {
+					if (!remaining) { break; }
+					add(hit.path + ':' + hit.line, hit.text);
+					cite(turn, hit.path, hit.line);
+				}
+				if (docs.hits.length) { continue; }
+			}
 			for (const path of candidates.slice(0, 12)) {
 				signal.throwIfAborted();
 				if (!remaining) { break; }

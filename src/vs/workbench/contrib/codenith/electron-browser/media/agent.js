@@ -444,10 +444,11 @@
 			}
 			if (turn.sources?.length) {
 				const refs = node('details', 'sources');
+				refs.open = /^\s*\/(symbol|docs)\s/i.test(turn.prompt);
 				refs.append(node('summary', '', label('sources') + ' · ' + turn.sources.length));
 				for (const [hunk, ref] of turn.sources.entries()) {
 					const link = button(ref.path, 'source', () => send('source', { index, hunk, id: state.id }), 'file');
-					link.append(node('span', '', ref.path + ':' + ref.line));
+					link.append(node('span', '', ref.image ? label('image') + ' · ' + ref.path : ref.path + ':' + ref.line));
 					refs.append(link);
 				}
 				section.append(refs);
@@ -676,9 +677,13 @@
 	let menuKind;
 	let highlighted = 0;
 	let mentionRequest = 0;
+	let symbolTimer;
+	let symbolTerm;
 	let paths;
 	const modes = { agent: 'agent', plan: 'plan', ask: 'read', debug: 'debug' };
 	function closeMenu() {
+		clearTimeout(symbolTimer);
+		symbolTerm = undefined;
 		menuKind = undefined;
 		menu.hidden = true;
 		menu.replaceChildren();
@@ -722,6 +727,15 @@
 		const pos = prompt.selectionStart;
 		const mention = prompt.value.slice(0, pos).match(/(?:^|\s)@([^\s@]*)$/);
 		if (!mention || !state.trusted || !state.root) { closeMenu(); return; }
+		if (mention[1].startsWith('#')) {
+			const term = mention[1].slice(1);
+			const id = String(++mentionRequest);
+			choices('files', label(term ? 'loading' : 'symbols'), []);
+			symbolTerm = term;
+			if (term) { symbolTimer = setTimeout(() => send('symbols', { id, prompt: term }), 220); }
+			return;
+		}
+		if (symbolTerm !== undefined) { closeMenu(); }
 		if (!paths) {
 			if (menuKind !== 'files') {
 				choices('files', label('loading'), []);
@@ -744,7 +758,10 @@
 		}
 		for (const path of folders) { entries.push({ name: label('folder') + ' · ' + path + '/', kind: 'folder', path }); }
 		const term = mention[1].toLowerCase();
-		const matches = entries.filter(entry => entry.name.toLowerCase().includes(term) || entry.kind.startsWith(term)).slice(0, 60);
+		const filter = /^(file|folder|image):(.*)$/.exec(term);
+		const matches = entries.filter(entry => filter
+			? entry.kind === filter[1] && entry.path.toLowerCase().includes(filter[2])
+			: entry.name.toLowerCase().includes(term) || entry.kind.startsWith(term)).slice(0, 60);
 		choices('files', label(matches.length ? 'files' : 'noFiles'), matches.map(({ name, kind, id, path }) => ({
 			name, icon: kind === 'folder' ? 'folder' : 'file', choose: () => {
 				send(kind === 'file' ? 'mention' : 'extra', { path, kind, id });
@@ -816,6 +833,21 @@
 	});
 	window.addEventListener('message', event => {
 		if (event.origin !== window.origin || event.source === iframe.contentWindow) { return; }
+		if (event.data?.type === 'symbols' && menuKind === 'files' && symbolTerm && event.data.id === String(mentionRequest)) {
+			const term = symbolTerm;
+			const pos = prompt.selectionStart;
+			if (!prompt.value.slice(0, pos).endsWith('@#' + term)) { return; }
+			const hits = event.data.hits;
+			choices('files', label(hits.length ? 'symbols' : 'noFiles'), hits.map(({ path, symbol, line }) => ({
+				name: symbol + ' · ' + path + ':' + line, icon: 'file', choose: () => {
+					if (!prompt.value.slice(0, pos).endsWith('@#' + term)) { return; }
+					send('extra', { kind: 'symbol', path, symbol, line });
+					prompt.setRangeText('', pos - term.length - 2, pos, 'end');
+					resize();
+				}
+			})));
+			symbolTerm = term;
+		}
 		if (event.data?.type === 'mentions' && menuKind === 'files' && event.data.id === String(mentionRequest)) {
 			paths = event.data.choices;
 			showFiles();

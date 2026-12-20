@@ -31,9 +31,12 @@ export interface CheckResult {
 	output: string;
 }
 
-export interface Reference { path: string; line: number }
+export interface Reference { path: string; line: number; image?: boolean }
 export interface ContextItem {
-	kind: 'folder' | 'docs' | 'git' | 'problems' | 'image' | 'thread' | 'mcp' | 'plugin';
+	symbol?: string;
+	line?: number;
+	sources?: Reference[];
+	kind: 'symbol' | 'folder' | 'docs' | 'git' | 'problems' | 'image' | 'thread' | 'mcp' | 'plugin';
 	name: string;
 	path?: string;
 	text?: string;
@@ -91,7 +94,7 @@ export interface AgentRequest {
 	root: string;
 	requestId: string;
 	prompt: string;
-	history: Pick<Turn, 'prompt' | 'answer'>[];
+	history: Pick<Turn, 'prompt' | 'answer' | 'sources'>[];
 	attachments: string[];
 	selection: string;
 	editOffset?: number;

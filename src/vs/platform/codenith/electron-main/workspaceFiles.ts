@@ -49,22 +49,29 @@ export async function source(root: string, path: string, t: Translate, rules?: P
 	}
 }
 
+export const scanLimit = 24000;
+const directoryLimit = 8000;
+
 /** Bound traversal even in workspaces with very large generated trees. */
-export async function listFiles(root: string, signal: AbortSignal, images = false): Promise<string[]> {
+export async function listFiles(root: string, signal: AbortSignal, images = false, scan?: { limited: boolean }): Promise<string[]> {
 	const result: string[] = [];
 	const rules = new ProjectRules(root);
 	const queue = [''];
 	let visited = 0;
-	while (queue.length && result.length < 6000 && visited++ < 1800) {
+	while (queue.length && result.length < scanLimit && visited++ < directoryLimit) {
 		signal.throwIfAborted();
 		const prefix = queue.shift()!;
 		const files = await readdir(join(root, prefix), { withFileTypes: true }).catch(() => []);
 		for (const entry of files) {
+			if (result.length % 256 === 0) { signal.throwIfAborted(); }
 			const path = prefix + entry.name;
 			if ((!allowed(path) && !(images && entry.isFile() && allowedImage(path))) || entry.isSymbolicLink() || await rules.excludes(path, entry.isDirectory())) { continue; }
-			if (entry.isDirectory() && queue.length < 1800) { queue.push(path + '/'); }
+			if (entry.isDirectory()) {
+				if (queue.length + visited < directoryLimit) { queue.push(path + '/'); }
+				else if (scan) { scan.limited = true; }
+			}
 			if (entry.isFile()) { result.push(path); }
-			if (result.length >= 6000) { break; }
+			if (result.length >= scanLimit) { break; }
 		}
 	}
 	return result.sort();

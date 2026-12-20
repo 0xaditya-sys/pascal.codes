@@ -105,6 +105,8 @@ interface Request {
 	command?: string;
 	path?: string;
 	kind?: ContextItem['kind'];
+	symbol?: string;
+	line?: number;
 	index?: number;
 	hunk?: number;
 	chosen?: boolean;
@@ -203,6 +205,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private root: string;
 	private selection?: { path: string; text: string; document: ITextModel; version: number };
 	private mode: AgentMode = 'agent';
+	private symbolLookup?: CancellationTokenSource;
 	private completion?: CancellationTokenSource;
 	private applying = false;
 	private sync?: { root: string; controller: CancellationTokenSource; additions: boolean; status: string; conflicts: string[] };
@@ -674,7 +677,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (!parent || this.running || this.delegates.has(parent)) { return; }
 				const name = t("Thread · {0}", child.title);
 				this.select(parent);
-				this.extra.set(name, { kind: 'thread', name, text: child.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) });
+				this.extra.set(name, { kind: 'thread', name, sources: child.turns.flatMap(turn => turn.sources ?? []), text: child.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) });
 				this.publish();
 				return;
 			}
@@ -696,6 +699,23 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'recheck':
 				if (this.current && request.id === this.current.id) { await this.validateRecovery(); }
 				return;
+			case 'symbols': {
+				this.symbolLookup?.cancel();
+				const root = this.root;
+				const lookup = this.symbolLookup = new CancellationTokenSource();
+				try {
+					const hits = await this.channel.call('symbols', { root, symbolQuery: request.prompt }, lookup.token);
+					if (!lookup.token.isCancellationRequested && root === this.root && this.trust.isWorkspaceTrusted()) {
+						this.surfaces.forEach(view => void view.postMessage({ type: 'symbols', hits, id: request.id }));
+					}
+				} catch (error) {
+					if (!lookup.token.isCancellationRequested) { throw error; }
+				} finally {
+					if (lookup === this.symbolLookup) { this.symbolLookup = undefined; }
+					lookup.dispose();
+				}
+				return;
+			}
 			case 'mentions': {
 				const root = this.root;
 				const choices = await this.channel.call<string[]>('mentions', { root });
@@ -707,7 +727,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'source': {
 				const session = this.current;
 				const ref = session?.turns[request.index ?? -1]?.sources?.[request.hunk ?? -1];
-				if (!ref || session?.id !== request.id) { return; }
+				if (!ref || !session || session.id !== request.id || session.root !== this.root) { return; }
+				if (ref.image) {
+					const path = await this.channel.call<string>('imageSource', { root: this.root, path: ref.path });
+					if (session !== this.current || session.root !== this.root || !this.trust.isWorkspaceTrusted()) { return; }
+					this.switchMode(false);
+					await this.editors.openEditor({ resource: URI.file(path) });
+					return;
+				}
 				const { path, text } = await this.channel.call<{ path: string; text: string | null }>('check', { root: this.root, path: ref.path });
 				if (text === null || session !== this.current || !this.trust.isWorkspaceTrusted()) { return; }
 				this.switchMode(false);
@@ -722,7 +749,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				if (kind === 'thread') {
 					const thread = this.threads.find(thread => thread.id === request.id && thread.root === this.root);
 					if (thread) {
-						item = { kind, name: t("Thread · {0}", thread.title), text: thread.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) };
+						item = { kind, name: t("Thread · {0}", thread.title), sources: thread.turns.flatMap(turn => turn.sources ?? []), text: thread.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) };
 					}
 				} else if (kind === 'problems') {
 					item = { kind, name: t("Problems") };
@@ -730,6 +757,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					item = { kind, name: t("Git Changes") };
 				} else if (kind === 'docs') {
 					item = { kind, name: t("Project Docs") };
+				} else if (kind === 'symbol' && path && allowed(path) && request.symbol && request.line) {
+					item = { kind, name: request.symbol + ' · ' + path + ':' + request.line, path, symbol: request.symbol, line: request.line };
 				} else if (kind === 'image' && path) {
 					item = { kind, name: path, path };
 				} else if (kind === 'folder' && path && allowed(path)) {
@@ -1973,7 +2002,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.warn(t("Review the pending edits before continuing.")); return;
 		}
 		const session: Session = this.current ?? { id: generateUuid(), title: prompt.split('\n')[0].slice(0, 72), when: Date.now(), root: this.root, turns: [] };
-		const history = session.turns.slice(-4).map(({ prompt, answer }) => ({ prompt, answer }));
+		const history = session.turns.slice(-4).map(({ prompt, answer, sources }) => ({ prompt, answer, sources }));
 		const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode };
 		const snapshot = this.selection;
 		const selection = snapshot?.text ?? '';

@@ -8,9 +8,28 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 2 in development
+## 1.0.0 Preview 2
 
-Use `/symbol authenticate` in the desktop composer for local declaration lookup. Exact names appear before prefix matches. Use `/docs recovery` to search documentation with file and line references. Both commands reuse the local index and refresh changed, renamed, removed and ignored files on the next search. Declaration matching is heuristic. The existing scan and result limits apply.
+[Download Preview 2](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.2) for Windows x64. Open a trusted local project in Agent mode.
+
+### Search and attach context
+
+| In the composer | What happens |
+| --- | --- |
+| `/symbol authenticate` | Find declarations by name or prefix, preferring exact matches. Click a source to jump to its file and line. |
+| `/docs recovery` | Search documentation sections, including Markdown headings. |
+| `/search where does login happen?` | Find relevant local code by terms and related concepts. |
+| `@#authenticate` | Pick a declaration with the keyboard or mouse. Add a question. The declaration is read again when you send. |
+| `@file:auth`, `@folder:lib`, `@image:screen` | Filter the mention picker by type. Plain `@` also lists project docs, Git changes, diagnostics and earlier threads. |
+| `/embed session expiry` | Explicitly request local Ollama embeddings using nomic-embed-text. |
+
+Symbol, documentation and ordinary text search run offline. Declaration detection uses syntax patterns and can miss language-specific constructs. A source link identifies retrieved context. It does not verify the model's answer. Sources for search results include the start line of a matching section. Run the query again if files move.
+
+Choose up to two PNG, JPEG or WebP files of at most 2 MiB each with a vision-capable provider. Sending includes the selected images in the model request. Image citations reopen eligible files on disk. Image bytes stay out of the text index. Explicit context notes share a 16,000-character budget. File lists prioritize attachments and search hits within 900 paths and approximately 16,000 characters.
+
+The local scan covers up to 24,000 eligible files and 8,000 directories, with a 256 KiB text-file limit. Ranking continues beyond the 16 MiB or 24,000-chunk parse cache, stopping at a 64 MiB batch boundary. The index checks file identity and timestamps on each search. Files outside the in-memory cache are parsed again. Each file contributes up to 512 sections of 1,500 characters each. Search returns up to six excerpts. Watch the index status for limited coverage.
+
+Nested `.gitignore`, `.cursorignore` and `.codenithignore` files apply alongside built-in exclusions. The next request drops missing and newly excluded sources from retrieval and omits recent turns citing those paths. This cannot retract earlier transmissions or scrub manually pasted content. Check attached threads, selections and images before sending.
 
 ## 1.0.0 Preview 1
 

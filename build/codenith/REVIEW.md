@@ -1,4 +1,4 @@
-# Codenith PR review · 1.0.0 Preview 1
+# Codenith PR review · 1.0.0 Preview 2
 
 Use the reviewer in GitHub Actions without installing the desktop app.
 

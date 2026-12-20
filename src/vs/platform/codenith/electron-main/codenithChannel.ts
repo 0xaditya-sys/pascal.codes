@@ -20,7 +20,7 @@ import { PluginRequest, runPlugin } from './pluginHost.js';
 import { BudgetLedger } from './budgetLedger.js';
 import { planAssignments } from './delegation.js';
 import { inAgentWorktree } from './agentWorktree.js';
-import { namedImport } from './workspaceFiles.js';
+import { namedImport, readImage } from './workspaceFiles.js';
 import { SemanticIndex } from './semanticIndex.js';
 import type { PreviewBrowser } from './previewBrowser.js';
 import { PreviewAction } from '../common/preview.js';
@@ -70,7 +70,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: SyncRequest | SshRequest | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: SyncRequest | SshRequest | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string } | { root: string; symbolQuery: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
@@ -107,6 +107,16 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				return await verify(data.root, data.command, signal, undefined, requestId ? draft => {
 					this.progress.fire({ requestId, step: '', draft });
 				} : undefined, data.trial) as T;
+			}
+			if (command === 'symbols' && 'symbolQuery' in data) {
+				if (!/^[\w$]{1,120}$/.test(data.symbolQuery)) { return [] as T; }
+				const paths = await listFiles(data.root, signal);
+				const result = await this.index.search(data.root, paths, data.symbolQuery, signal, t, false, 'symbol');
+				return result.hits.map(({ path, line, symbol }) => ({ path, line, symbol })) as T;
+			}
+			if (command === 'imageSource' && 'path' in data) {
+				await readImage(data.root, data.path, t);
+				return await resolveFile(data.root, data.path, t, undefined, true) as T;
 			}
 			if (command === 'mentions') { return await listFiles(data.root, signal, true) as T; }
 			if (command === 'list') {

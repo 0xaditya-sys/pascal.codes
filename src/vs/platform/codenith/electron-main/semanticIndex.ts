@@ -6,7 +6,7 @@
 import { lstat } from 'node:fs/promises';
 import { IndexHealth, Reference, Translate } from '../common/codenith.js';
 import { ProjectRules } from './projectRules.js';
-import { resolveFile, source } from './workspaceFiles.js';
+import { resolveFile, scanLimit, source } from './workspaceFiles.js';
 
 const concepts = [
 	'login signin authenticate authentication auth credentials password session identity',
@@ -60,23 +60,34 @@ interface Chunk extends Reference {
 	embedding?: Float32Array;
 }
 
-const documentation = /(?:^|\/)(?:readme|changelog|contributing|license)$|\.(?:md|mdx|markdown|rst|adoc|txt)$/i;
+export const documentation = /(?:^|\/)(?:readme|changelog|contributing|license)$|\.(?:md|mdx|markdown|rst|adoc|txt)$/i;
 type SearchScope = 'all' | 'symbol' | 'docs';
 
-function split(path: string, content: string): Chunk[] {
+export function declarationAt(path: string, content: string, symbol: string, line: number) {
+	const matches = split(path, content).filter(chunk => chunk.symbol === symbol && symbol.length);
+	return matches.length === 1 ? matches[0] : matches.find(chunk => chunk.line === line);
+}
+
+function split(path: string, content: string, progress?: { limited: boolean }): Chunk[] {
 	const result: Chunk[] = [];
 	const lines = content.split(/\r?\n/);
 	const declaration = /^\s*(?:(?:public|private|protected|static|export|default|async|pub|abstract|final)\s+)*(?:(?:class|function\*?|def|interface|type|enum|struct|fn|func|const|let|var|trait|module|namespace)\s+|(?:[\w<>\[\]]+\s+)?(?=[\w$]+\s*\([^)]*\)\s*[{:]|[\w$]+\s*=\s*(?:async\s*)?\())([\w$]+)/;
 	let start = 0, symbol = '';
 	const flush = (end: number) => {
-		const text = lines.slice(start, end).join('\n').trim().slice(0, 1500);
+		const raw = lines.slice(start, end).join('\n').trim();
+		if (raw.length > 1500 && progress) { progress.limited = true; }
+		const text = raw.slice(0, 1500);
 		if (text) {
 			const terms = vector(path + ' ' + symbol + ' ' + text);
 			for (const word of vector(symbol).keys()) { terms.set(word, 4); }
 			result.push({ path, line: start + 1, text, symbol, terms });
 		}
 	};
-	for (let i = 0; i < lines.length && result.length < 160; i++) {
+	for (let i = 0; i < lines.length; i++) {
+		if (result.length >= 512) {
+			if (progress) { progress.limited = true; }
+			return result;
+		}
 		const heading = documentation.test(path) && /^#{1,6}\s+/.test(lines[i]);
 		const name = documentation.test(path) ? undefined : declaration.exec(lines[i].slice(0, 300))?.[1];
 		if (heading || name || i - start >= 28) {
@@ -107,26 +118,65 @@ async function embed(input: string[], signal: AbortSignal, t: Translate): Promis
 	});
 }
 
-interface Entry { signature: string; chunks: Chunk[] }
+interface Entry { size: number; signature: string; chunks: Chunk[]; limited: boolean }
 
 /** A bounded, in-memory snapshot. Refresh file identities before reusing chunks, evict deleted and newly ignored files. */
 export class SemanticIndex {
 	private files = new Map<string, Entry>();
 	private generation = 0;
 
-	async search(root: string, paths: string[], query: string, signal: AbortSignal, t: Translate, dense = false, scope: SearchScope = 'all') {
+	async search(root: string, paths: string[], query: string, signal: AbortSignal, t: Translate, dense = false, scope: SearchScope = 'all', scanLimited = false) {
 		const generation = ++this.generation;
-		// Visit documentation first so generated code cannot exhaust the chunk limit before the guides.
-		if (scope === 'docs') {
-			paths = [...paths.filter(p => documentation.test(p)), ...paths.filter(p => !documentation.test(p))];
-		}
+		const q = vector(query.slice(0, 2000));
+		if (q.size > 48) { for (const term of [...q.keys()].slice(48)) { q.delete(term); } }
+		const name = query.trim().toLowerCase();
 		const rules = new ProjectRules(root);
 		const next = new Map<string, Entry>();
-		const chunks: Chunk[] = [];
-		let refreshed = 0, bytes = 0, limited = paths.length >= 6000;
-		for (let offset = 0; offset < paths.length; offset += 12) {
+		// Retain a small ranked window independently of the reusable parse cache.
+		// Later packages still compete even after the cache is full.
+		const ranked: { chunk: Chunk; score: number }[] = [];
+		const windowSize = dense ? 512 : 32;
+		const trim = () => {
+			ranked.sort((a, b) => b.score - a.score);
+			if (dense && ranked.length > windowSize) { limited = true; }
+			ranked.length = Math.min(ranked.length, windowSize);
+		};
+		let refreshed = 0, bytes = 0, files = 0, symbols = 0, cachedBytes = 0, cachedChunks = 0;
+		let limited = scanLimited || paths.length >= scanLimit;
+		const candidates = scope === 'docs' ? paths.filter(p => documentation.test(p)) : paths;
+		const consider = (chunk: Chunk) => {
+			if (chunk.symbol) { symbols++; }
+			const symbol = chunk.symbol.toLowerCase();
+			let score = 0;
+			if (scope === 'symbol') {
+				if (!symbol || !symbol.startsWith(name)) { return; }
+				score = chunk.symbol === query.trim() ? 3 : symbol === name ? 2 : 1;
+			} else {
+				for (const [term, weight] of q) {
+					score += weight * (chunk.terms.get(term) ?? 0) * (term.startsWith('#') ? 0.6 : 1);
+				}
+				score /= Math.sqrt(8 + chunk.terms.size);
+				if (symbol && (symbol === name || (symbol.length >= 3 && name.includes(symbol)))) { score += 4; }
+				if (!score && !dense) { return; }
+			}
+			ranked.push({ chunk, score });
+			if (ranked.length >= 2 * windowSize) { trim(); }
+		};
+		// Keep non-doc cache entries between scoped searches. Each reuse still checks
+		// the path, ignore rules and current file identity before reading any chunks.
+		if (scope === 'docs') {
+			for (const path of paths) {
+				const entry = this.files.get(path);
+				if (entry && !documentation.test(path)) {
+					next.set(path, entry);
+					cachedBytes += entry.size;
+					cachedChunks += entry.chunks.length;
+				}
+			}
+		}
+		for (let offset = 0; offset < candidates.length; offset += 12) {
 			signal.throwIfAborted();
-			const results = await Promise.all(paths.slice(offset, offset + 12).map(async path => {
+			const results = await Promise.all(candidates.slice(offset, offset + 12).map(async path => {
 				try {
 					const file = await resolveFile(root, path, t, rules);
 					const stat = await lstat(file, { bigint: true });
@@ -137,47 +187,30 @@ export class SemanticIndex {
 					const text = await source(root, path, t, rules);
 					if (text === null) { return; }
 					refreshed++;
-					return { path, entry: { signature, chunks: split(path, text) }, size: Number(stat.size) };
+					const progress = { limited: false };
+					const chunks = split(path, text, progress);
+					return { path, entry: { signature, chunks, limited: progress.limited, size: Number(stat.size) }, size: Number(stat.size) };
 				} catch { return; }
 			}));
 			for (const item of results) {
 				if (!item) { continue; }
 				bytes += item.size;
-				next.set(item.path, item.entry);
-				chunks.push(...item.entry.chunks);
+				files++;
+				limited ||= item.entry.limited;
+				if (cachedBytes + item.size <= 16 * 1024 * 1024 && cachedChunks + item.entry.chunks.length <= 24000) {
+					next.set(item.path, item.entry);
+					cachedBytes += item.size;
+					cachedChunks += item.entry.chunks.length;
+				}
+				for (const chunk of item.entry.chunks) { consider(chunk); }
 			}
-			if (bytes > 16 * 1024 * 1024 || chunks.length >= 24000) { limited = true; break; }
+			if (bytes >= 64 * 1024 * 1024 && offset + 12 < candidates.length) { limited = true; break; }
 		}
 		signal.throwIfAborted();
 		if (this.generation === generation) { this.files = next; }
-		const q = vector(query.slice(0, 2000));
-		if (q.size > 48) { for (const term of [...q.keys()].slice(48)) { q.delete(term); } }
-		const freq = new Map<string, number>();
-		for (const chunk of chunks) {
-			for (const term of q.keys()) {
-				if (chunk.terms.has(term)) { freq.set(term, (freq.get(term) ?? 0) + 1); }
-			}
-		}
-		const name = query.trim().toLowerCase();
-		const candidates = chunks.filter(chunk => {
-			if (scope === 'symbol') { return !!chunk.symbol && chunk.symbol.toLowerCase().startsWith(name); }
-			return scope === 'all' || documentation.test(chunk.path);
-		});
-		let ranked = candidates.map(chunk => {
-			if (scope === 'symbol') {
-				const score = chunk.symbol === query.trim() ? 3 : chunk.symbol.toLowerCase() === name ? 2 : 1;
-				return { chunk, score };
-			}
-			let score = 0;
-			for (const [term, weight] of q) {
-				score += weight * (chunk.terms.get(term) ?? 0) * Math.log(2 + chunks.length / (1 + (freq.get(term) ?? 0)));
-			}
-			return { chunk, score: score / Math.sqrt(8 + chunk.terms.size) };
-		}).sort((a, b) => b.score - a.score);
+		trim();
 		if (dense && ranked.length) {
 			// This explicit search mode is the only code path that sends chunks to local Ollama.
-			limited ||= ranked.length > 512;
-			ranked = ranked.slice(0, 512);
 			const [needle] = await embed(['search_query: ' + query.slice(0, 2000)], signal, t);
 			const missing = ranked.filter(r => r.chunk.embedding?.length !== needle.length);
 			for (let i = 0; i < missing.length; i += 24) {
@@ -194,8 +227,8 @@ export class SemanticIndex {
 			ranked.sort((a, b) => b.score - a.score);
 		}
 		const health: IndexHealth = {
-			files: next.size, refreshed, symbols: chunks.filter(chunk => chunk.symbol).length,
-			skipped: paths.length - next.size, limited, dense
+			files, refreshed, symbols,
+			skipped: candidates.length - files, limited, dense
 		};
 		const hits = ranked.filter(row => row.score > 0).slice(0, 6).map(({ chunk }) => ({
 			path: chunk.path, line: chunk.line, symbol: chunk.symbol, text: chunk.text.slice(0, 700)
