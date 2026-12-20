@@ -14,14 +14,14 @@ The dashboard can create threads, save prompts and plans, download a checkpoint,
 
 ## Trigger inbox
 
-Apply migration 0019 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
+Apply migration 0020 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
 
 ### External events and daily schedules
 
-Apply migrations through 0019 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
+Apply migrations through 0020 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
 
 1. From codenith-cloud, copy wrangler.automation.example.toml to wrangler.automation.toml. Fill in your database name and ID. Keep deployment settings private. Use a database with foreign keys enabled.
-2. Deploy with `npx wrangler deploy --config wrangler.automation.toml`. Confirm the entry is **worker/automation.js** and the one-minute cron is enabled. This public entry point only accepts signed POSTs under /hooks/. Give it the database binding only. Protect access to D1 and its backups because they contain webhook signing secrets.
+2. Deploy with `npx wrangler deploy --config wrangler.automation.toml`. Confirm the entry is **worker/automation.js** and the one-minute cron is enabled. This public entry point only accepts signed POSTs under /hooks/. Use the database binding and configure provider credentials only for the optional integrations below. Protect access to D1 and its backups because they contain webhook signing secrets.
 3. In **Background agent → Event subscriptions and schedules**, choose one of the options below. Pick **Find unfinished work** or **Trim trailing whitespace**. Up to eight rules per workspace can act on the latest saved revision. No automatic model requests, shell commands, file writes or PRs. Cleanup produces a proposal. Review before applying.
 4. Check **Recent jobs** for results. **Pause triggers** blocks new jobs across the workspace. Resume skips paused schedule times. **Remove** revokes the endpoint. Remove and recreate a subscription to rotate the secret. Also remove the corresponding webhook at its source.
 
@@ -44,13 +44,46 @@ console.log(response.status);
 
 The payload limit is 256 KiB. Expect 202 for acceptance and 200 for a duplicate. Redeliver with the same event ID after a temporary 409 (paused, revision race or capacity) or 503. Refresh the timestamp and signature for a delayed custom retry. Receipts last seven days and count one accepted offline job each. GitHub payloads have no signed request timestamp, so an old signed delivery may be accepted after its receipt expires. Keep signatures private. Removing a workspace or account deletes its rules and receipts.
 
+### Delegation with replies
+
+Use this option when you want a start message, a result status and the option to share one approved pull request link back to the original thread. It runs one of two templates on the saved workspace. **audit** reports unfinished work. **tidy** proposes whitespace cleanup for review. Neither template executes text from the conversation. Reports, file paths, job IDs and proposals stay private.
+
+1. Apply migrations through 0020 and deploy the private dashboard and separate automation worker against the same database. Keep the one-minute cron for retries and approved links. Back up first. Migration 0020 copies existing subscriptions into a table with the expanded set of sources.
+2. Open **Background agent → Event subscriptions and schedules**. Under **Delegation with replies**, choose a provider. Enter the GitHub owner/repository allowed for PR links and choose a template. Use **Add subscription**, then **Copy hook path**. Append the path to the worker's HTTPS origin. The last component of the path is the subscription ID.
+3. Register the URL with the provider. Set the automation worker secret with `npx wrangler secret put CODENITH_INTEGRATIONS --config wrangler.automation.toml`. Paste a JSON object keyed by those subscription IDs. Include all connections on each update. Use a separate signing secret per webhook or app. Bind credentials to a subscription only after verifying the workspace owner and intended recipient. The dashboard never receives tokens.
+4. Send the exact command below as the configured user. Verify the two status messages and the private job in **Recent jobs**. Tests in this repository simulate API responses. Validate a new connection in a test channel or project before using it for real work.
+
+Example configuration with placeholders, one entry per connection. Use lowercase repository names and string IDs.
+
+```json
+{
+  "GITHUB_HOOK_ID": {"provider":"github","repository":"org/repo","actor":"123","signingSecret":"WEBHOOK_SECRET","token":"ISSUES_WRITE_TOKEN"},
+  "SLACK_HOOK_ID": {"provider":"slack","repository":"org/repo","actor":"U123","team":"T123","channel":"C123","bot":"U456","signingSecret":"APP_SIGNING_SECRET","token":"BOT_TOKEN"},
+  "LINEAR_HOOK_ID": {"provider":"linear","repository":"org/repo","actor":"USER_UUID","organization":"ORG_UUID","issue":"ISSUE_UUID","signingSecret":"WEBHOOK_SECRET","token":"PERSONAL_API_KEY"},
+  "JIRA_HOOK_ID": {"provider":"jira","repository":"org/repo","actor":"ACCOUNT_ID","site":"example.atlassian.net","project":"APP","signingSecret":"WEBHOOK_SECRET","token":"BASE64_EMAIL_COLON_API_TOKEN"},
+  "TEAMS_HOOK_ID": {"provider":"teams","repository":"org/repo","actor":"ENTRA_USER_UUID","tenant":"TENANT_UUID","team":"TEAMS_TEAM_ID","channel":"CHANNEL_ID","group":"GRAPH_TEAM_UUID","signingSecret":"BASE64_WEBHOOK_KEY","token":"DELEGATED_GRAPH_ACCESS_TOKEN"}
+}
+```
+
+| Provider | Configure | Delegate and receive updates |
+| --- | --- | --- |
+| GitHub Issues | Subscribe to issue comments, send JSON and enable a signing secret. Use a token with [Issues write](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment) on this repository. | Add a new comment containing `/codenith audit` or `/codenith tidy` on an open issue. The configured numeric user ID must also be an owner, member or collaborator. Replies stay on that issue. |
+| Slack | Configure [Events API](https://docs.slack.dev/reference/events/app_mention/) with app_mentions:read and chat:write, invite the bot and use the bot user ID. Configure its secret before URL verification. | Mention the bot followed by a space and `audit` or `tidy`. Use the configured internal channel. Slack Connect channels are excluded. Replies use the original thread timestamp. |
+| Linear | Configure a [Comment webhook](https://linear.app/developers/webhooks) and an API key with comment access. Bind to the organization and issue UUIDs. | Create a comment containing `/codenith audit` or `/codenith tidy`. Replies use the root comment on that issue. |
+| Jira Cloud | Use an [admin webhook](https://developer.atlassian.com/cloud/jira/platform/webhooks/) with a secret for comment_created. Restrict to a Jira Software project. Use a service account with Browse Projects and Add Comments. | Post `/codenith audit` or `/codenith tidy` as a plain, unrestricted issue comment. Replies are issue comments visible to the issue audience. Restricted and internal comments are excluded. |
+| Microsoft Teams | Create a [Teams outgoing webhook](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-outgoing-webhook) and save its base64 key. Use a delegated [Graph ChannelMessage.Send token](https://learn.microsoft.com/en-us/graph/api/chatmessage-post-replies?view=graph-rest-1.0). Supply the inbound team and channel IDs plus the Graph team UUID. | In the configured team channel, mention the webhook followed by `audit` or `tidy`. The webhook acknowledges the request. Graph posts updates to the source thread. Rotate expiring delegated tokens on the worker. |
+
+**Approval and delivery.** After the job completes, select **Share PR link** in Recent jobs. Verify the visible destination and the full link. Confirm only if everyone in the thread may see the repository and PR number. The owner approves sharing an existing link. Codenith checks the repository and URL format. It does not create or merge a PR, verify GitHub review status or grant access.
+
+Incoming events require a valid provider signature and a recent timestamp. The worker records one job per delivery and leases outgoing messages to one sender. Check the destination before retrying after a timeout, since a remote service may have accepted a message before the response was lost. After three failed sends, fix the credentials and choose **Retry reply**. Changing a destination or actor blocks old messages. Removing the rule drops pending messages and revokes inbound requests. Also disable the webhook at the provider and remove its secret entry. An in-flight post cannot be recalled.
+
 ### GitHub issue delegation
 
-Preview 3 adds an inbound command for open GitHub issues. Upgrade both workers together after applying migration 0019. Existing issue-opened rules keep their behavior. When setting up a new rule, choose **GitHub issue command**, enter the repository and the one authorized person's numeric GitHub user ID, then choose the task. Confirm the ID with that person before granting access. For a given repository and task, choose either an issue-opened rule or a command rule in the workspace. Remove the old rule first to change modes or delegates.
+Preview 3 adds an inbound command for open GitHub issues. Upgrade both workers together after applying migration 0020. Existing issue-opened rules keep their behavior. When setting up a new rule, choose **GitHub issue command**, enter the repository and the one authorized person's numeric GitHub user ID, then choose the task. Confirm the ID with that person before granting access. For a given repository and task, choose either an issue-opened rule or a command rule in the workspace. Remove the old rule first to change modes or delegates.
 
 Create a GitHub webhook as above and select **Issue comments**. The allowed user must have GitHub's OWNER, MEMBER or COLLABORATOR association on the comment. They can submit a new comment containing exactly `/codenith audit` or `/codenith tidy` according to the selected task. Only a signed event received within 15 minutes can start a job. Edits, closed issues, pull request comments, extra instructions and bot authors cannot trigger delegation. Replays share the original receipt.
 
-The job runs on saved workspace files. Review the result in Recent jobs. The link to the original comment is built from the configured repository and numeric issue and comment IDs. The account archive includes that link and the delegate ID. No issue body, comment text, workspace content or job result is posted to GitHub. Progress replies and approved PR links are planned for a later step.
+The job runs on saved workspace files. Review the result in Recent jobs. The link to the original comment is built from the configured repository and numeric issue and comment IDs. The account archive includes that link and the delegate ID. No issue body, comment text, workspace content or job result is posted to GitHub. Choose **GitHub Issues** under **Delegation with replies** instead if you want shared updates.
 
 ### Signed-in manual API
 
@@ -142,7 +175,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0019 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0020 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

@@ -55,9 +55,18 @@ async function smoke() {
 		await page.locator('#hookDialog').waitFor();
 		await page.click('#hookDone');
 		await page.getByText('User 42 · /codenith tidy').waitFor();
+		for(const provider of ['github','slack','linear','jira','teams']){
+			await page.selectOption('#eventSource',provider);
+			await page.locator('#connectionNote').waitFor();
+			await page.fill('#hookRepo','org/example');
+			await page.click('#subscribe');
+			await page.locator('#rules .entry').nth(2+['github','slack','linear','jira','teams'].indexOf(provider)).waitFor();
+			assert.equal(await page.locator('#hookDialog').isVisible(),false);
+		}
+		assert.equal(await page.getByText('Copy hook path',{exact:true}).count(),5);
 		assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
 		assert.deepEqual(errors,[]);
-		console.log('PASS issue delegation, subscriptions, one-time secret, removal, manual trigger, inbox, pause across reload, resume and mobile width');
+		console.log('PASS five provider connection forms, issue delegation, subscriptions, one-time secret, removal, manual trigger, inbox, pause across reload, resume and mobile width');
 	} finally {
 		await browser.close();
 	}

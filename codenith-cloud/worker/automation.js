@@ -1,5 +1,6 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // Public Worker entry point. Never forward an HTTP request to the private dashboard.
+import { receiveCommand, flushReplies } from './integrations.js';
 import { deliver } from './index.js';
 
 const minute=60000;
@@ -11,12 +12,14 @@ async function receive(request,env,ctx) {
 	const match=/^\/hooks\/([a-f0-9-]{36})$/.exec(new URL(request.url).pathname);
 	if (!match || request.method!=='POST') { return reply(404); }
 	const header=request.headers.get('x-hub-signature-256') || '';
-	if (!/^sha256=[a-f0-9]{64}$/.test(header)) { return reply(401); }
+
 	if (request.headers.get('content-type')?.split(';')[0]!=='application/json' || !request.body) { return reply(415); }
 	const limit=256*1024;
 	if (Number(request.headers.get('content-length'))>limit) { return reply(413); }
 	const rule=await env.DB.prepare("SELECT * FROM subscriptions WHERE id=? AND source!='schedule'").bind(match[1]).first();
-	if (!rule?.secret) { return reply(401); }
+	if (!rule) { return reply(401); }
+	const integrated=['github','slack','linear','jira','teams'].includes(rule.source);
+	if (!integrated && (!rule.secret || !/^sha256=[a-f0-9]{64}$/.test(header))) { return reply(401); }
 	const buffer=new Uint8Array(limit);
 	let length=0;
 	for await (const chunk of request.body) {
@@ -25,6 +28,7 @@ async function receive(request,env,ctx) {
 		length+=chunk.length;
 	}
 	const raw=buffer.subarray(0,length);
+	if (integrated) { return receiveCommand(request,raw,rule,env,ctx); }
 	const key=await crypto.subtle.importKey('raw',encoder.encode(rule.secret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
 	const signature=Uint8Array.from(header.slice(7).match(/../g),pair=>parseInt(pair,16));
 	if (!await crypto.subtle.verify('HMAC',key,signature,raw)) { return reply(401); }
@@ -94,7 +98,9 @@ async function scheduled(controller,env,ctx) {
 }
 
 export default {
-	scheduled,
+	async scheduled(controller,env,ctx) {
+		await Promise.all([scheduled(controller,env,ctx),flushReplies(env)]);
+	},
 	async fetch(request,env,ctx) {
 		try { return await receive(request,env,ctx); }
 		catch (error) { return reply(error instanceof Response ? error.status : 503); }

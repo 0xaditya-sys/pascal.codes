@@ -136,6 +136,7 @@ const sections = new Map([
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
 	['subscriptions', ['id,space,source,kind,repository,clock,zone,created,delegate_id', 80]],
+	['job_threads',['job,space,subscription,destination,stage,approved_pr,attempts,next_try',80]],
 	['deliveries', ['space,source,event,job,rev,kind,created,issue_url', 100]],
 	['environments', ['id,repo,branch,machine,created', 30]],
 	['tasks', ['id,space,prompt,created,archived', 50]],
@@ -538,11 +539,12 @@ async function subscribe(db,user,current,input) {
 	if (command) {
 		requireValue(Number.isSafeInteger(delegate) && delegate>0,'Enter the numeric GitHub user ID allowed to delegate.');
 	}
-	requireValue(['issue','ci','webhook','schedule'].includes(source) && ['audit','tidy'].includes(kind),'Choose an event and audit or cleanup.');
+	const integration=['github','slack','linear','jira','teams'].includes(source);
+	requireValue((integration || ['issue','ci','webhook','schedule'].includes(source)) && ['audit','tidy'].includes(kind),'Choose an event and audit or cleanup.');
 	const scheduled=source==='schedule';
-	const repository=source==='issue' || source==='ci' ? input.repository : '';
-	if (source==='issue' || source==='ci') {
-		requireValue(typeof repository==='string' && repositoryPattern.test(repository),'Enter a GitHub owner/repository.');
+	const repository=integration || source==='issue' || source==='ci' ? input.repository : '';
+	if (integration || source==='issue' || source==='ci') {
+		requireValue(typeof repository==='string' && repositoryPattern.test(repository) && !repository.endsWith('/..') && !repository.endsWith('/.'),'Enter a GitHub owner/repository.');
 	}
 	const clock=scheduled ? input.clock : '';
 	let zone='';
@@ -552,7 +554,7 @@ async function subscribe(db,user,current,input) {
 		try { zone=new Intl.DateTimeFormat('en',{timeZone:input.zone}).resolvedOptions().timeZone; }
 		catch { throw json({error:'Use a valid time zone such as Asia/Kolkata.'},400); }
 	}
-	const secret=scheduled ? '' : random();
+	const secret=scheduled || integration ? '' : random();
 	const id=crypto.randomUUID(), now=Date.now();
 	const saved=await query(db,`INSERT OR IGNORE INTO subscriptions(id,owner,space,source,kind,repository,clock,zone,secret,created,checked,delegate_id)
 		SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND rev=?)
@@ -564,7 +566,7 @@ async function subscribe(db,user,current,input) {
 
 // Only a verified subscription from the separate ingress Worker may use this namespace.
 // Reuse the same atomic receipt, revision, pause, quota and account guards as manual jobs.
-export async function deliver(env,ctx,subscription,key,issueUrl=null) {
+export async function deliver(env,ctx,subscription,key,issueUrl=null,thread=null) {
 	const {owner:user,space,source,kind,id}=subscription;
 	const rawDB=env.DB;
 	const state=await query(rawDB,'SELECT epoch,closed FROM account_epochs WHERE owner=?',user).first();
@@ -574,7 +576,7 @@ export async function deliver(env,ctx,subscription,key,issueUrl=null) {
 	const current=await ownSpace(db,user,space);
 	requireValue(current,'Unavailable.',410);
 	requireValue(kind==='audit' || kind==='tidy','Invalid automatic task.');
-	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event:id+'/'+key,trigger:true,subscription:id,issueUrl,checked:source==='schedule'?subscription.checked:null});
+	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event:id+'/'+key,trigger:true,subscription:id,issueUrl,thread,checked:source==='schedule'?subscription.checked:null});
 }
 
 async function route(request, env, ctx) {
@@ -616,7 +618,11 @@ async function route(request, env, ctx) {
 		if (space) {
 			space.files = JSON.parse(space.files);
 			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent,route,approved,calls,(SELECT source FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS source,(SELECT issue_url FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS issueUrl FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
+			const threads=(await query(db,`SELECT t.job,t.stage,t.approved_pr,t.attempts,t.next_try,t.destination,t.scope,s.repository,s.source
+				FROM job_threads t JOIN subscriptions s ON t.subscription=s.id AND t.owner=s.owner AND t.space=s.space WHERE t.owner=? AND t.space=?`,user,space.id).all()).results;
 			for (const row of rows.results) {
+				const thread=threads.find(t=>t.job===row.id);
+				if (thread) { row.thread=thread; }
 				if (['running','queued'].includes(row.status) && Date.now() - row.created > 45000) {
 					await query(db, "UPDATE jobs SET status='failed',report='Worker interrupted. Run again.' WHERE owner=? AND id=? AND status=?", user, row.id, row.status).run();
 					row.status = 'failed';
@@ -747,6 +753,25 @@ async function route(request, env, ctx) {
 		return json({ ok: true });
 	}
 	requireValue(rev === current.rev, 'This workspace changed. Copy any unsaved work and reload.', 409);
+	if (action === 'sharePullRequest' || action === 'retryReply') {
+		const row=await query(db,`SELECT t.*,s.repository,j.status FROM job_threads t JOIN jobs j ON t.job=j.id
+			JOIN subscriptions s ON s.id=t.subscription WHERE t.owner=? AND t.space=? AND t.job=?`,user,space,String(input.job)).first();
+		requireValue(row,'No active conversation for this job.',404);
+		if (action==='retryReply') {
+			const retried=await query(db,'UPDATE job_threads SET attempts=0,next_try=0 WHERE job=? AND owner=? AND attempts>=3 AND next_try<=?',row.job,user,Date.now()).run();
+			requireValue(retried.meta.changes,'This reply is not ready for retry.',409);
+			return json({queued:true});
+		}
+		requireValue(input.confirm===true && input.destination===row.destination && input.scope===row.scope && row.status==='completed',
+			'Confirm the original destination and a completed job.',409);
+		const link=input.url;
+		const prefix='https://github.com/'+row.repository+'/pull/';
+		requireValue(typeof link==='string' && link.startsWith(prefix) && /^[1-9]\d{0,11}$/.test(link.slice(prefix.length)),
+			'Use a pull request link from the configured repository.');
+		const changed=await query(db,'UPDATE job_threads SET approved_pr=? WHERE owner=? AND job=? AND approved_pr IS NULL',link,user,row.job).run();
+		requireValue(changed.meta.changes,'A link has already been approved.',409);
+		return json({queued:true});
+	}
 	if (action === 'subscribe') { return subscribe(db,user,current,input); }
 	if (action === 'unsubscribe') {
 		const removed=await query(db,'DELETE FROM subscriptions WHERE owner=? AND space=? AND id=?',user,space,String(input.id)).run();
@@ -812,7 +837,7 @@ async function route(request, env, ctx) {
 	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task,input});
 }
 
-async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,checked=null}) {
+async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,thread=null,checked=null}) {
 	const {id:space,rev}=current;
 	const files=JSON.parse(current.files);
 	const receipt = async () => {
@@ -856,7 +881,9 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 				AND NOT EXISTS(SELECT 1 FROM deliveries WHERE owner=? AND space=? AND source=? AND event=?)`,
 				...args,user,space,subscription??null,subscription??null,user,space,source,kind,checked,checked,user,space,source,event),
 			query(rawDB, `INSERT INTO deliveries(owner,space,source,event,job,rev,kind,created,issue_url)
-				SELECT owner,space,?,?,id,rev,kind,created,? FROM jobs WHERE id=? AND owner=?`,source,event,issueUrl,id,user)
+				SELECT owner,space,?,?,id,rev,kind,created,? FROM jobs WHERE id=? AND owner=?`,source,event,issueUrl,id,user),
+			...(thread ? [query(rawDB,`INSERT INTO job_threads(job,owner,space,subscription,destination,scope)
+				SELECT id,owner,space,?,?,? FROM jobs WHERE id=? AND owner=?`,subscription,thread.destination,thread.scope,id,user)] : [])
 		]);
 		inserted = batch[2];
 		if (!inserted.meta.changes) {
@@ -945,7 +972,7 @@ h1{font-size:clamp(1.55rem,3vw,2rem);font-weight:550;letter-spacing:-1px;line-he
 .entry span{color:var(--mint);margin-left:auto;font-size:.78rem}
 .entry pre,dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font: .84rem/1.55 ui-monospace,monospace;color:#d6dadd;max-height:250px;overflow:auto}
 .entry strong{font-size:.87rem}
-.entry small{display:block;font-size:.76rem;margin:5px 0}
+.entry small{overflow-wrap:anywhere;display:block;font-size:.76rem;margin:5px 0}
 #params{display:grid;gap:8px}
 #params textarea{background:var(--panel);resize:vertical;padding:11px}
 #notice{font-size:.88rem;background:#24362f;color:#bbe9d2;padding:9px 20px;overflow-wrap:anywhere}
@@ -1096,7 +1123,8 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <details id="automations">
     <summary>Event subscriptions and schedules</summary>
     <p>Run on the latest saved files. Cleanup creates a proposal for review. Requires the automation worker.</p>
-    <label>Trigger<select id="eventSource"><option value="schedule">Every day</option><option value="issue">GitHub issue opened</option><option value="issueCommand">GitHub issue command</option><option value="ci">GitHub workflow failed</option><option value="webhook">Signed webhook</option></select></label>
+    <label>Trigger<select id="eventSource"><option value="schedule">Every day</option><option value="issue">GitHub issue opened</option><option value="issueCommand">GitHub issue command</option><option value="ci">GitHub workflow failed</option><option value="webhook">Signed webhook</option>
+     <optgroup label="Delegation with replies"><option value="github">GitHub Issues</option><option value="slack">Slack</option><option value="linear">Linear</option><option value="jira">Jira Cloud</option><option value="teams">Microsoft Teams</option></optgroup></select></label>
     <div id="scheduleFields">
      <label>Local time<input id="clock" type="time" value="09:00"></label>
      <label>Time zone<input id="zone" maxlength="64" placeholder="Asia/Kolkata"></label>
@@ -1107,6 +1135,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
      <p>Subscribe to Issue comments. Only a new comment from this account with the exact command below can start a task.</p>
      <code id="delegateExample"></code>
     </div>
+    <p id="connectionNote" hidden>Choose the GitHub repository allowed for PR links. Configure the displayed hook ID on the automation worker. Status goes to the original conversation. Sharing a PR link requires approval.</p>
     <label>Task template<select id="template"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option></select></label>
     <button id="subscribe">Add subscription</button>
     <div id="rules"></div>
@@ -1723,10 +1752,12 @@ function post(action, data = {}) {
  });
 }
 $('zone').value=Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const providers={github:'GitHub Issues',slack:'Slack',linear:'Linear',jira:'Jira Cloud',teams:'Microsoft Teams'};
 $('eventSource').onchange=()=>{
  const source=$('eventSource').value;
  $('scheduleFields').hidden=source!=='schedule';
- $('repoField').hidden=!['issue','issueCommand','ci'].includes(source);
+ $('connectionNote').hidden=!providers[source];
+ $('repoField').hidden=!providers[source] && !['issue','issueCommand','ci'].includes(source);
  $('delegateField').hidden=source!=='issueCommand';
  $('delegateExample').textContent='/codenith '+$('template').value;
 };
@@ -1737,11 +1768,17 @@ function renderRules(){
  $('rules').replaceChildren();
  for(const rule of state.subscriptions){
   const entry=el('div','','entry');
-  const names={issue:'Issue opened',ci:'Failed workflow',schedule:'Every day',webhook:'Signed webhook'};
+  const names={...providers,issue:'Issue opened',ci:'Failed workflow',schedule:'Every day',webhook:'Signed webhook'};
   entry.append(el('strong',(rule.delegate_id?'Issue command':names[rule.source])+' · '+labels[rule.kind]));
   if(rule.delegate_id){entry.append(el('small','User '+rule.delegate_id+' · /codenith '+rule.kind));}
   if(rule.repository){entry.append(el('small',rule.repository));}
   entry.append(el('small',rule.clock ? rule.clock+' · '+rule.zone : '/hooks/'+rule.id));
+  if(providers[rule.source]){
+   entry.append(button('Copy hook path',()=>guard(async()=>{
+    await navigator.clipboard.writeText('/hooks/'+rule.id);
+    message('Hook path copied. Use the ID in your worker configuration.');
+   })));
+  }
   entry.append(button('Remove',()=>guard(async()=>{
    if(!confirm('Remove this subscription and stop new deliveries?')){return;}
    const {id:space,rev}=state.space;
@@ -1766,7 +1803,7 @@ $('subscribe').onclick=()=>guard(async()=>{
  }
  state.subscriptions=(await request(null,space)).subscriptions;
  renderRules();
- message('Subscription saved. Check the automation worker before relying on deliveries.');
+ message(providers[$('eventSource').value]?'Connection saved. Configure the hook ID and provider credentials on the automation worker.':'Subscription saved. Check the automation worker before relying on deliveries.');
 });
 function triggerStatus() {
  $('pauseTriggers').textContent=state.space?.paused?'Resume triggers':'Pause triggers';
@@ -1778,6 +1815,33 @@ $('pauseTriggers').onclick=()=>guard(async()=>{
  space.paused=response.paused;
  triggerStatus();
 });
+function conversation(card,job) {
+ const t=job.thread;
+ const scope=JSON.parse(t.scope);
+ const target=[providers[t.source],...scope.slice(3),t.destination].join(' · ');
+ card.append(el('small','Reply to '+target));
+ const stalled=t.attempts>=3 && t.next_try<=Date.now();
+ const status=['Receipt pending','Result pending',t.approved_pr?'Link pending':'Result sent','Link sent'][t.stage];
+ card.append(el('small',stalled?'Reply failed after three attempts':status));
+ if(stalled){
+  card.append(button('Retry reply',()=>guard(async()=>{
+   await request({action:'retryReply',space:state.space.id,rev:state.space.rev,job:job.id});
+   message('Queued for the next delivery attempt.');
+   refresh();
+  })));
+ }
+ if(t.approved_pr){card.append(el('small',t.approved_pr));}
+ else if(job.status==='completed'){
+  card.append(button('Share PR link',()=>guard(async()=>{
+   const url=prompt('Paste an approved pull request link for '+t.repository);
+   if(!url || !confirm('Send this link to '+target+'? Everyone in that conversation may see it.\n\n'+url)){return;}
+   await request({action:'sharePullRequest',job:job.id,space:state.space.id,rev:state.space.rev,
+    scope:t.scope,destination:t.destination,url,confirm:true});
+   message('Link approved for the original conversation.');
+   refresh();
+  })));
+ }
+}
 function jobs() {
  triggerStatus();
  renderRules();
@@ -1797,6 +1861,7 @@ function jobs() {
   const row = el('div','','row');
   row.append(el('strong',labels[job.kind]),el('span',job.status)); card.append(row,el('small','Rev ' + job.rev + ' · ' + new Date(job.created).toLocaleString()));
   if(job.source){card.append(el('small','Trigger · '+job.source));}
+  if(job.thread){conversation(card,job);}
   if(job.issueUrl){
    const link=el('a','Open delegation comment ↗');
    link.href=job.issueUrl;

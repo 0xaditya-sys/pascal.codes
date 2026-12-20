@@ -851,3 +851,164 @@ test('delegation binds one GitHub user, repository, issue and exact template wit
 	await f.call({action:'unsubscribe',space,rev:1,id:rule.id});
 	assert.equal(await comment({id:457}),401);
 });
+
+function providerExample(provider) {
+	const now=Date.now(), iso=new Date(now).toISOString();
+	const user={id:42,type:'User'};
+	const base={provider,signingSecret:'signature-test',actor:'42',token:'test-token',repository:'org/repo'};
+	const command='/codenith audit';
+	const ts=Math.floor(now/1000)+'.123456';
+	const examples={
+		github:{
+			config:base,
+			event:{action:'created',sender:user,issue:{number:23,state:'open'},repository:{full_name:'Org/Repo'},
+				comment:{id:12,user,body:command,author_association:'MEMBER',created_at:iso}},
+			url:'https://api.github.com/repos/org/repo/issues/23/comments'
+		},
+		slack:{
+			config:{...base,team:'T1',channel:'C1',bot:'U1'},
+			event:{type:'event_callback',team_id:'T1',event:{type:'app_mention',text:'<@U1> audit',channel:'C1',user:'42',ts,thread_ts:'1730000000.123456'}},
+			url:'https://slack.com/api/chat.postMessage'
+		},
+		linear:{
+			config:{...base,organization:'company',issue:'issue-one'},
+			event:{type:'Comment',action:'create',organizationId:'company',webhookTimestamp:now,
+				data:{id:'comment-one',userId:'42',issueId:'issue-one',parentId:'parent',body:command}},
+			url:'https://api.linear.app/graphql'
+		},
+		jira:{
+			config:{...base,site:'demo.atlassian.net',project:'APP'},
+			event:{timestamp:now,webhookEvent:'comment_created',issue:{id:'101',self:'https://demo.atlassian.net/rest/api/2/issue/101',fields:{project:{key:'APP'}}},
+				comment:{id:'105',author:{accountId:'42'},body:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text:command}]}]}}},
+			url:'https://demo.atlassian.net/rest/api/3/issue/101/comment'
+		},
+		teams:{
+			config:{...base,signingSecret:btoa('signature-test'),group:'team-uuid',tenant:'tenant',channel:'c:1',team:'team'},
+			event:{type:'message',id:'1234',channelId:'msteams',replyToId:'456',from:{aadObjectId:'42'},timestamp:iso,
+				channelData:{tenant:{id:'tenant'},channel:{id:'c:1'},team:{id:'team'}},text:'<at>Codenith</at> audit'},
+			url:'https://graph.microsoft.com/v1.0/teams/team-uuid/channels/c%3A1/messages/456/replies'
+		}
+	};
+	return examples[provider];
+}
+
+function providerRequest(f,rule,provider) {
+	return async (event,key='signature-test')=>{
+		const body=JSON.stringify(event), time=String(Math.floor(Date.now()/1000));
+		const hmac=createHmac('sha256',key).update(provider==='slack'?'v0:'+time+':'+body:body);
+		const headers={'content-type':'application/json'};
+		switch (provider) {
+			case 'github': headers['x-hub-signature-256']='sha256='+hmac.digest('hex'); break;
+			case 'jira': headers['x-hub-signature']='sha256='+hmac.digest('hex'); break;
+			case 'linear': headers['linear-signature']=hmac.digest('hex'); break;
+			case 'slack': headers['x-slack-signature']='v0='+hmac.digest('hex'); headers['x-slack-request-timestamp']=time; break;
+			case 'teams': headers.authorization='HMAC '+hmac.digest('base64'); break;
+		}
+		return automation.fetch(new Request('https://events.test'+rule.path,{method:'POST',body,headers}),f.env,{waitUntil:p=>f.pending.push(p)});
+	};
+}
+
+for (const provider of ['github','slack','linear','jira','teams']) {
+	test(provider+' authenticates, delegates once, reports in context and shares only an approved PR',async ctx=>{
+		const f=fixture(ctx),space=await f.create();
+		const {config,event,url}=providerExample(provider);
+		const rule=await f.call({action:'subscribe',space,rev:1,source:provider,kind:'audit',repository:'org/repo'});
+		assert.equal(rule.status,201);
+		const submit=providerRequest(f,rule,provider);
+		const sent=[];
+		ctx.mock.method(globalThis,'fetch',async(endpoint,init)=>{
+			sent.push({endpoint,init});
+			return Response.json({ok:true,data:{commentCreate:{success:true}}});
+		});
+		const setup=patch=>{f.env.CODENITH_INTEGRATIONS=JSON.stringify({[rule.id]:{...config,...patch}});};
+		assert.equal((await submit(event)).status,503);
+		setup({actor:'98'});
+		assert.equal((await submit(event)).status,403);
+		setup({});
+		assert.equal((await submit(event,'wrong')).status,401);
+		const other=structuredClone(event);
+		if (provider==='github') { other.repository.full_name='org/other'; }
+		if (provider==='linear') { other.data.issueId='elsewhere'; }
+		if (provider==='jira') { other.issue.fields.project.key='PRIVATE'; }
+		if (provider==='teams') { other.channelData.channel.id='other'; }
+		if (provider==='slack') {
+			other.event.channel='other';
+			const challenge=await submit({type:'url_verification',challenge:'verify'});
+			assert.deepEqual(await challenge.json(),{challenge:'verify'});
+		}
+		assert.equal((await submit(other)).status,403);
+		assert.equal((await f.call()).jobs.length,0);
+		assert.equal(sent.length,0);
+		const pair=await Promise.all([submit(event),submit(event)]);
+		assert.deepEqual(pair.map(x=>x.status),[200,200]);
+		await Promise.all(f.pending);
+		const dashboard=await f.call();
+		assert.equal(dashboard.jobs.length,1);
+		const job=dashboard.jobs[0];
+		assert.equal(job.thread.stage,2);
+		assert.equal(job.source,provider);
+		assert.equal(sent.length,2);
+		assert.ok(sent[0].init.body.includes('accepted'));
+		assert.ok(sent[1].init.body.includes('completed'));
+		assert.ok(!JSON.stringify(dashboard).includes('test-token'));
+		assert.ok(!JSON.stringify(dashboard).includes('signature-test'));
+		const link='https://github.com/org/repo/pull/23';
+		const share={action:'sharePullRequest',space,rev:1,job:job.id,url:link,confirm:true,scope:job.thread.scope,destination:job.thread.destination};
+		assert.equal((await f.call(share,'other')).status,404);
+		assert.equal((await f.call({...share,confirm:false})).status,409);
+		assert.equal((await f.call({...share,destination:'elsewhere'})).status,409);
+		assert.equal((await f.call({...share,url:'https://github.com/org/private/pull/23'})).status,400);
+		assert.equal((await f.call({...share,url:link+'?token=oops'})).status,400);
+		assert.equal((await f.call(share)).status,200);
+		assert.equal((await f.call(share)).status,409);
+		const tick=()=>automation.scheduled({scheduledTime:Date.now()},f.env,{});
+		await Promise.all([tick(),tick()]);
+		assert.equal(sent.length,3);
+		assert.ok(sent[2].init.body.includes(link));
+		assert.equal((await f.call()).jobs[0].thread.stage,3);
+		for(const {endpoint,init} of sent){
+			assert.equal(endpoint,url);
+			assert.equal(init.redirect,'error');
+			assert.ok(!/TODO|app\.js|signature-test|test-token/.test(init.body));
+			const posted=JSON.parse(init.body);
+			if (provider==='linear') { assert.equal(posted.variables.input.parentId,'parent'); }
+			if (provider==='slack') { assert.equal(posted.thread_ts,event.event.thread_ts); assert.equal(posted.channel,'C1'); }
+		}
+		await f.call({action:'unsubscribe',space,rev:1,id:rule.id});
+		assert.equal((await submit(event)).status,401);
+		assert.equal((await f.call()).jobs[0].thread,undefined);
+	});
+}
+
+test('failed replies stop after three attempts, reject changed routes and support explicit recovery',async ctx=>{
+	const f=fixture(ctx),space=await f.create();
+	const rule=await f.call({action:'subscribe',space,rev:1,source:'slack',kind:'audit',repository:'org/repo'});
+	const {config,event}=providerExample('slack');
+	const submit=providerRequest(f,rule,'slack');
+	const setup=channel=>{f.env.CODENITH_INTEGRATIONS=JSON.stringify({[rule.id]:{...config,channel}});};
+	setup('C1');
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>Response.json({ok:++calls>1}));
+	await submit(event);
+	await Promise.all(f.pending);
+	assert.equal(calls,1);
+	const job=(await f.call()).jobs[0];
+	const retry=()=>f.call({action:'retryReply',space,rev:1,job:job.id});
+	assert.equal((await retry()).status,409);
+	setup('C2');
+	const tick=()=>automation.scheduled({scheduledTime:Date.now()},f.env,{});
+	for(let n=0;n<4;n++){
+		await f.env.DB.prepare('UPDATE job_threads SET next_try=0').bind().run();
+		await tick();
+	}
+	assert.equal(calls,1);
+	assert.equal((await f.call()).jobs[0].thread.attempts,3);
+	setup('C1');
+	assert.equal((await retry()).status,200);
+	await tick();
+	await tick();
+	assert.equal(calls,3);
+	assert.equal((await f.call()).jobs[0].thread.stage,2);
+	await f.call({action:'deleteAccount',confirmation:'DELETE'});
+	assert.equal((await submit(event)).status,401);
+});
