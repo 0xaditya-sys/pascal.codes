@@ -6,6 +6,9 @@ const { createServer } = require('node:http');
 const assert = require('node:assert/strict');
 const { PreviewBrowser } = require('./preview-browser.cjs');
 
+// Replacing the isolated BrowserWindow temporarily closes the last window in this test process.
+app.on('window-all-closed', () => {});
+
 async function run() {
 	const server = createServer((req, res) => {
 		res.setHeader('Content-Type', 'text/html');
@@ -19,6 +22,7 @@ async function run() {
 			</script>`);
 	});
 	const browser = new PreviewBrowser();
+	const verified = [];
 	try {
 		await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
 		const url = 'http://127.0.0.1:' + server.address().port + '/';
@@ -34,10 +38,13 @@ async function run() {
 			assert.doesNotMatch(JSON.stringify(capture.network), /private-query|probe|127\.0\.0\.1/);
 			await request('click');
 			assert.equal((await request('inspect')).element.text, 'Saved');
+			verified.push(width + 'x' + height);
 			console.log('PASS', size, width, height);
 		}
 		await assert.rejects(browser.run({ url, action: 'inspect', size: 'phone', x: 0, y: 0 }));
 		await assert.rejects(browser.run({ url: 'https://example.org', action: 'open' }));
+		assert.deepEqual(verified, ['1024x720', '390x844', '844x390', '768x1024']);
+		require('node:fs').writeFileSync('verified-views.txt', verified.join(','), { flag: 'wx' });
 	} finally {
 		browser.dispose();
 		server.close();

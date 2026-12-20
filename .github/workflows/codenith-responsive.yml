@@ -40,3 +40,6 @@ jobs:
           if ($LASTEXITCODE) { throw "Could not bundle the inspector" }
           & .\node_modules\.bin\electron.cmd responsive-browser.cjs
           if ($LASTEXITCODE) { throw "Electron integration failed" }
+          if (!(Test-Path verified-views.txt) -or (Get-Content verified-views.txt -Raw) -ne '1024x720,390x844,844x390,768x1024') {
+            throw "Electron stopped before completing the viewport checks"
+          }
