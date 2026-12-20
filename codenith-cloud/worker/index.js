@@ -480,7 +480,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.9.0-preview.8';
+const release = '0.9.0-rc.1';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
@@ -515,6 +515,25 @@ async function closeAccount(db,user,epoch,input) {
 			ON CONFLICT(owner) DO UPDATE SET closed=1, epoch=excluded.epoch`,user,next)
 	]);
 	return Response.json({deleted:true},{headers:{...headers,'Set-Cookie':cookie('',0)}});
+}
+
+// Read-only diagnostics. Report counts only and never fetch from remote services.
+async function supportSnapshot(db,user) {
+	const checked=Date.now();
+	const jobs=await query(db,`SELECT COUNT(*) AS active,COUNT(CASE WHEN created<=? THEN 1 END) AS interrupted
+		FROM jobs WHERE owner=? AND status IN ('queued','running')`,checked-45000,user).first();
+	const replies=(await query(db,`SELECT s.source,COUNT(DISTINCT s.id) AS subscriptions,
+		COUNT(CASE WHEN t.attempts>=3 THEN 1 END) AS exhausted,
+		COUNT(CASE WHEN t.attempts BETWEEN 1 AND 2 THEN 1 END) AS retrying
+		FROM subscriptions s LEFT JOIN job_threads t ON t.subscription=s.id AND t.owner=s.owner
+		WHERE s.owner=? AND s.source IN ('github','slack','linear','jira','teams') GROUP BY s.source ORDER BY s.source`,user).all()).results;
+	const ledger=await query(db,`SELECT COUNT(*) AS plans,
+		COUNT(CASE WHEN p.account IS NULL THEN 1 END) AS missing,
+		COUNT(CASE WHEN p.used<>(SELECT COUNT(*) FROM model_attempts m WHERE m.billing_id=a.id AND m.period=a.period)
+			THEN 1 END) AS differences
+		FROM billing_accounts a LEFT JOIN billing_periods p ON p.account=a.id AND p.period=a.period
+		WHERE a.owner=? AND a.period>0`,user).first();
+	return json({release,checked,jobs,replies,ledger});
 }
 
 async function health(db,user) {
@@ -847,10 +866,12 @@ async function route(request, env, ctx) {
 		const profile = await account(db,user,key,env);
 		return Response.json(profile,{headers:{...headers,...!profile.github && {'Set-Cookie':cookie('',0)}}});
 	}
+	if (action === 'supportSnapshot') { return supportSnapshot(db,user); }
 	if (action === 'accountExport') { return exportPage(db,user,input); }
 	if (action === 'export') {
 		const spaces = (await query(db,'SELECT name,rev,modified,files FROM spaces WHERE owner=? ORDER BY name',user).all()).results;
-		return json({workspaces:spaces.map(row=>({...row,files:JSON.parse(row.files)}))});
+		const workspaces=spaces.map(row=>({...row,files:JSON.parse(row.files)}));
+		return json({format:'codenith-workspaces-v2',workspaces,sha256:await digest(JSON.stringify(workspaces))});
 	}
 	if (action === 'repositories' || action === 'branches') { return repositoryRead(env,ctx,user,key,input); }
 	if (action === 'create') {
@@ -1404,6 +1425,10 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <p id="healthInfo" role="status">Checking storage…</p>
  <div class="row"><button id="recheck">Check now</button><button id="recover" hidden>Recover interrupted jobs</button></div>
  <div id="recoveredJobs"></div>
+ <h2>Support diagnostics</h2>
+ <p>Check your job queue, integration replies and billing counts locally. No data is sent to support.</p>
+ <button id="diagnose">Run diagnostics</button>
+ <pre id="diagnostics" role="status"></pre>
  <h2>Restore a workspace</h2>
  <p>Choose a saved workspaces JSON file. Restore a copy under a new name. Existing projects stay unchanged.</p>
  <input type="file" accept=".json,application/json" aria-label="Workspace backup" id="backup">
@@ -2423,6 +2448,17 @@ async function checkHealth(){
   $('healthInfo').textContent='Unable to verify storage. Keep unsaved changes in this tab.'+(lastReady?' Last ready at '+lastReady:'');
  }finally{checking=false;}
 }
+$('diagnose').onclick=()=>manage(async()=>{
+ $('diagnostics').textContent='';
+ const {release,checked,jobs,replies,ledger}=await request({action:'supportSnapshot'});
+ $('diagnostics').textContent=[
+  'Codenith '+release+' · '+new Date(checked).toISOString(),
+  jobs.active+' active jobs · '+jobs.interrupted+' interrupted',
+  ledger.plans+' plans · '+ledger.missing+' missing periods · '+ledger.differences+' usage differences',
+  ...replies.map(r=>r.source+' · '+r.subscriptions+' subscriptions · '+r.retrying+' retrying · '+r.exhausted+' exhausted'),
+  ...(!replies.length?['No connected reply subscriptions.']:[])
+ ].join('\n');
+});
 $('recheck').onclick=checkHealth;
 window.addEventListener('online',checkHealth);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkHealth();}});
@@ -2448,13 +2484,22 @@ $('backup').onchange=async()=>{
  if(!file){return;}
  try{
   if(file.size>2000000){throw Error();}
-  const items=JSON.parse(await file.text()).workspaces;
+  const archive=JSON.parse(await file.text());
+  const items=archive.workspaces;
+  if(archive.format!==undefined || archive.sha256!==undefined){
+   if(archive.format!=='codenith-workspaces-v2'){throw Error();}
+   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(items)));
+   const sum=btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+   if(sum!==archive.sha256){throw Error();}
+  }
+  if(file!==$('backup').files[0]){return;}
+  $('restoreInfo').textContent=archive.format?'Backup checksum matches.':'Legacy backup without a checksum. Verify its source before restoring.';
   if(!Array.isArray(items)||!items.length||items.length>10||items.some(w=>typeof w?.name!=='string'||!w.files)){throw Error();}
   backups=items;
   $('restoreItem').replaceChildren(...items.map((w,i)=>option(w.name,String(i))));
   $('restoreItem').onchange();
   $('restoreForm').hidden=false;
- }catch{$('restoreInfo').textContent='Choose a valid, nonempty Codenith workspace backup.';}
+ }catch{if(file===$('backup').files[0]){$('restoreInfo').textContent='Could not verify this workspace backup. Check the file and try again.';}}
 };
 $('restoreCopy').onclick=()=>manage(async()=>{
  const backup=backups[Number($('restoreItem').value)];
@@ -2469,6 +2514,7 @@ $('restoreCopy').onclick=()=>manage(async()=>{
 });
 $('deletePhrase').oninput=()=>{$('deleteAccount').disabled=$('deletePhrase').value!=='DELETE';};
 $('settings').addEventListener('close',()=>{
+ $('diagnostics').textContent='';
  $('deletePhrase').value='';$('deleteAccount').disabled=true;$('removeAccount').open=false;
 });
 $('deleteAccount').onclick=()=>manage(async()=>{

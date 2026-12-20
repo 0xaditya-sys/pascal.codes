@@ -4,6 +4,16 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Stable preparation
+
+The 0.9.0 release candidate is in development. Before enabling a deployment, run the upgrade checks below with test accounts in an isolated database.
+
+1. Open **Account → Run diagnostics**. This read-only report includes build and time, active and interrupted jobs, subscriptions with retrying or exhausted replies grouped by provider, and a count of missing billing periods and usage differences on plans you own. No credentials or workspace identifiers appear. The check reads local records. It cannot prove that a remote service is online or reconcile a Stripe payment.
+2. For integration failures, verify the configured provider destination and grant before using Retry reply on the affected job. Check the target conversation first because an interrupted delivery can already have reached the provider. Test each enabled integration in a private channel.
+3. A usage difference means the last recorded period total differs from the retained model dispatch records for that plan. Deleted user records can explain a difference. Compare the downloaded invoice, retained audit events and relevant account deletions before adjusting anything. The diagnostic leaves balances and invoices unchanged.
+4. Download saved workspaces while writes are paused. Restore one into a new name and compare files with the original. Version 2 backups carry a SHA-256 checksum of the workspace list to detect accidental damage. Older files show a warning. Use only trusted backups. The checksum cannot establish authorship. This download contains private source code and excludes team records. Keep separate protected database backups and test recovery in isolation with delivery workers disabled.
+5. During an incident, record the affected build, time and scope. Stop external delivery, revoke any exposed credentials and preserve access-controlled evidence. Before enabling a restored database, reconcile account deletions, directory deactivations, key revocations and approved outbound replies since the backup. Run health checks, repeat the deprovisioning drill and verify billing discrepancies before resuming dispatch. Share only redacted symptoms in a support request.
+
 ## Team controls in Preview 8
 
 Apply migrations through 0030 and upgrade both workers. In **Teams → Team controls**, the owner can inherit the deployment model catalog or select allowed provider/model IDs for jobs using this team's allowance. An empty selection blocks all team-funded model calls. The server checks the route before submission and again at each dispatch. A policy change cancels queued and running team jobs that have a disallowed model among their approved routes. Refresh the dashboard to see the latest options. Personal funding and personal keys are outside this policy.

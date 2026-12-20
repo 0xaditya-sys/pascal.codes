@@ -2018,3 +2018,45 @@ test('Preview 8 MCP secrets are encrypted, bound to endpoint, rotated, removed a
 	assert.equal((await env.DB.prepare('SELECT count(*) n FROM team_secrets').bind().first()).n,0);
 	assert.equal(headers.length,1);
 });
+
+test('0.9 stable diagnostics isolate billing differences and exhausted integration replies without leaking identifiers',async ctx=>{
+	const {env,call,create,pending}=fixture(ctx),space=await create();
+	const plan=await call(subscribePlan);
+	const rule=await call({action:'subscribe',space,rev:1,kind:'audit',source:'slack',repository:'private/repository'});
+	const job=await call({action:'run',space,rev:1,kind:'audit'});
+	await Promise.all(pending);
+	await env.DB.prepare("INSERT INTO job_threads(job,owner,space,subscription,destination,scope,attempts) VALUES(?,?,?,?,?,?,3)").bind(job.id,'me',space,rule.id,'private-channel','private-scope').run();
+	const snapshot={action:'supportSnapshot'};
+	const before=await call(snapshot);
+	assert.deepEqual(before.replies,[{source:'slack',subscriptions:1,retrying:0,exhausted:1}]);
+	assert.deepEqual(before.ledger,{plans:1,missing:0,differences:0});
+	assert.doesNotMatch(JSON.stringify(before),/private|repository|channel|secret|invoice|TODO/);
+	assert.ok(!JSON.stringify(before).includes(space));
+	await env.DB.prepare('UPDATE billing_periods SET used=1 WHERE period=?').bind(plan.period).run();
+	assert.equal((await call(snapshot)).ledger.differences,1);
+	assert.equal((await call({action:'billingRead'})).used,1);
+	const other=await call(snapshot,'other');
+	assert.deepEqual(other.replies,[]);
+	assert.deepEqual(other.ledger,{plans:0,missing:0,differences:0});
+	await env.DB.prepare('DELETE FROM billing_periods WHERE period=?').bind(plan.period).run();
+	assert.equal((await call(snapshot)).ledger.missing,1);
+});
+
+test('0.9 stable workspace backup checksum covers the full saved payload and restoration preserves the original',async ctx=>{
+	const {create,call}=fixture(ctx);
+	const original=await create();
+	const {createHash}=await import('node:crypto');
+	const checksum=items=>createHash('sha256').update(JSON.stringify(items)).digest('base64url');
+	const backup=await call({action:'export'});
+	assert.equal(backup.format,'codenith-workspaces-v2');
+	assert.equal(backup.sha256,checksum(backup.workspaces));
+	const saved=backup.workspaces[0];
+	const copy=await call({action:'create',name:saved.name+' (restored)',files:saved.files});
+	assert.equal(copy.status,201);
+	assert.notEqual(copy.id,original);
+	saved.files['app.js']='changed';
+	assert.notEqual(backup.sha256,checksum(backup.workspaces));
+	const after=await call({action:'export'});
+	assert.equal(after.workspaces.length,2);
+	assert.deepEqual(after.workspaces[0].files,after.workspaces[1].files);
+});
