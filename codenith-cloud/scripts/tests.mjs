@@ -1501,3 +1501,93 @@ test('cancellation cannot discard a finished proposal or retroactively change it
 	await assert.rejects(client.cancel(id),{status:409});
 	assert.equal((await client.artifact(id)).status,'completed');
 });
+
+test('Preview 7 stricter personal and deployment caps hold across concurrent projects',async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	providers(env);
+	const first=await create();
+	const second=(await call({action:'create',name:'Second',files:{a:'data'}})).id;
+	env.CODENITH_DAILY_MODEL_LIMIT='3';
+	const cap=daily=>call({action:'setAllowance',daily});
+	for(const bad of [-1,1.5,'1',100000000]){assert.equal((await cap(bad)).status,400);}
+	assert.equal((await cap(9)).limit,3);
+	assert.equal((await cap(1)).limit,1);
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>{calls++;return answer();});
+	const run=space=>call({action:'run',space,rev:1,kind:'gemini',task:'Review'});
+	await Promise.all([run(first),run(second)]);
+	await Promise.all(pending);
+	assert.equal(calls,1);
+	const summary=await call({action:'getAllowance'});
+	assert.equal(summary.quota.alert,'exhausted');
+	assert.equal(summary.quota.remaining,0);
+	assert.equal(summary.byProject.length,1);
+	assert.equal(summary.byProject[0].micros,2100);
+	assert.equal((await run(first)).status,429);
+	assert.equal((await call({action:'getAllowance'},'other')).quota.personal,null);
+	assert.deepEqual((await call({action:'getAllowance'},'other')).byProject,[]);
+	assert.equal((await cap(0)).limit,0);
+	assert.equal((await call({action:'run',space:first,rev:1,kind:'audit'})).status,202);
+	assert.equal((await cap(null)).limit,3);
+	assert.equal((await run(second)).status,202);
+	await Promise.all(pending);
+	assert.equal(calls,2);
+	assert.equal((await call({action:'getAllowance'})).quota.used,2);
+});
+
+test('Preview 7 tracks failures and retries once by project and model, then clears usage on deletion',async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	const second=(await call({action:'create',name:'Second',files:{a:'data'}})).id;
+	await call({action:'setAllowance',daily:5});
+	let calls=0;
+	ctx.mock.method(globalThis,'fetch',async()=>++calls===1?new Response(null,{status:503}):answer());
+	const run={action:'run',space,rev:1,kind:'gemini',task:'Review'};
+	const original=await call(run);
+	await Promise.all(pending);
+	await call({action:'retry',space,rev:1,job:original.id,confirmModel:true});
+	await Promise.all(pending);
+	await call({...run,space:second,route:'openai/openai-test'});
+	await Promise.all(pending);
+	await call({...run,space:second});
+	await Promise.all(pending);
+	const {quota,byProject}=await call({action:'getAllowance'});
+	assert.equal(quota.alert,'near');
+	assert.equal(quota.remaining,1);
+	assert.equal(byProject.length,3);
+	const project=byProject.find(p=>p.space===space);
+	assert.equal(project.attempts,2);
+	assert.equal(project.unpriced,1);
+	assert.equal(project.inputTokens,1000);
+	assert.equal(project.outputTokens,100);
+	assert.equal(byProject.reduce((a,p)=>a+p.micros,0),6300);
+	const rows=(await call({action:'accountExport',section:'model_attempts'})).rows;
+	assert.deepEqual(rows.map(r=>r.outcome),['503','200','200','200']);
+	assert.equal(JSON.stringify(rows).includes('private-'),false);
+	await call({action:'deleteAccount',confirmation:'DELETE'});
+	for(const table of ['model_attempts','model_usage','model_cost','personal_allowances']){
+		assert.equal((await env.DB.prepare('SELECT COUNT(*) n FROM '+table).bind().first()).n,0);
+	}
+});
+
+test('Preview 7 counts a provider receipt after cancellation without publishing the result',async ctx=>{
+	const {call,env,create,pending}=fixture(ctx);
+	providers(env);
+	const space=await create();
+	let release,started;
+	const ready=new Promise(r=>started=r);
+	const hold=new Promise(r=>release=r);
+	ctx.mock.method(globalThis,'fetch',async()=>{started();await hold;return answer();});
+	const {id}=await call({action:'run',space,rev:1,kind:'gemini',task:'Review'});
+	await ready;
+	assert.equal((await call({action:'getAllowance'})).byProject[0].pending,1);
+	assert.equal((await call({action:'cancel',space,job:id})).status,200);
+	release();
+	await Promise.all(pending);
+	const summary=await call({action:'getAllowance'});
+	assert.equal(summary.quota.used,1);
+	assert.equal(summary.byProject[0].pending,0);
+	assert.equal(summary.byProject[0].micros,2100);
+	assert.equal((await call()).jobs[0].status,'cancelled');
+});

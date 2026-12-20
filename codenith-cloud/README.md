@@ -4,6 +4,14 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Usage and limits in Preview 7
+
+Apply migrations through 0027 before deploying both development workers. Open a saved workspace and choose **Background agent → Usage and limits**. The daily cap applies across the signed-in account's hosted projects. Choose zero to pause model calls or clear the field to remove your personal cap. The lower of the personal and deployment limits applies. The dashboard warns at 80% and when no requests remain. The counter resets at midnight UTC.
+
+Each hosted attempt reserves one slot immediately before dispatch. Automatic fallbacks and explicit retries each need their own slot. If a request fails, times out or returns after cancellation, it still used a slot. Cancellation prevents a late result from changing the job outcome. Offline operations, including the jobs API checks, do not consume these slots.
+
+The project breakdown starts with this upgrade. Existing account totals remain intact. Each row groups today's attempts by saved workspace and provider/model. Attempts waiting for a receipt are pending and also count as unpriced. The cost estimate uses only responses with known usage and configured rates. Removed workspaces are grouped together. Deleting the account clears the ledger and personal limit. This is usage tracking only. Subscriptions, invoices and shared team budgets are still in development.
+
 ## Headless jobs in Preview 6
 
 Apply migrations through 0026 and upgrade both workers. Open a saved workspace and choose **Background agent → Headless API tokens**. Choose audit or cleanup. Grant cancellation and artifact downloads independently if needed, then confirm. Existing tokens keep their original permissions. Download access can reveal source text. Copy the token once and store it in a CI secret named `CODENITH_API_TOKEN`. Assign the HTTPS origin of your automation worker to `CODENITH_API_ORIGIN`. Run the following commands with Node 24 in this folder.
@@ -253,7 +261,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0021 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0027 before enabling writes on this development branch. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account
