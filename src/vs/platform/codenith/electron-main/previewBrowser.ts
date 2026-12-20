@@ -7,7 +7,7 @@ import { BrowserWindow, session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { t } from '../common/labels.js';
-import { localPreview, previewDimensions, PreviewAction, PreviewCapture } from '../common/preview.js';
+import { localPreview, previewDimensions, PreviewAction, PreviewCapture, visualStyle } from '../common/preview.js';
 
 /** A disposable local browser for one workbench. Page data never enters a model request automatically. */
 export class PreviewBrowser {
@@ -84,28 +84,75 @@ export class PreviewBrowser {
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => this.dispose(), 120000);
 		let element: PreviewCapture['element'];
-		if (request.action === 'click' || request.action === 'inspect' || request.action === 'style') {
-			const { x, y, color } = request;
-			if (typeof x !== 'number' || typeof y !== 'number' || !(x >= 0 && x < 1 && y >= 0 && y < 1)) { throw invalid(); }
-			const style = request.action === 'style';
-			if (style && (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color))) { throw invalid(); }
-			// Only validated coordinates and a hex color enter this fixed isolated-world operation.
-			const code = `(() => {
-				const el = document.elementFromPoint(innerWidth * ${x}, innerHeight * ${y});
-				if (!(el instanceof HTMLElement)) return;
-				if (${request.action === 'click'}) { el.click(); return; }
-				if (${style}) el.style.setProperty('color', ${JSON.stringify(style ? color : '')}, 'important');
-				const rect = el.getBoundingClientRect();
-				const selector = el.id ? '#' + CSS.escape(el.id) : el.localName + Array.from(el.classList).slice(0,3).map(c => '.' + CSS.escape(c)).join('');
-				return { selector: selector.slice(0,180), text: el.matches('input,textarea,[contenteditable]') ? '' : el.innerText.slice(0,120),
-					x:rect.left/innerWidth, y:rect.top/innerHeight, width:rect.width/innerWidth, height:rect.height/innerHeight, color:getComputedStyle(el).color };
-			})()`;
-			element = await win.webContents.executeJavaScriptInIsolatedWorld(101, [{ code }]);
+		let results: boolean[] | undefined;
+		const { action, x, y, index } = request;
+		const execute = (code: string) => win.webContents.executeJavaScriptInIsolatedWorld(101, [{ code }]);
+		// Use the same isolated world to keep selection stable when changing layout.
+		const helpers = `
+			const name = el => (el.id ? '#' + CSS.escape(el.id) : el.localName + Array.from(el.classList).slice(0,3).map(c => '.' + CSS.escape(c)).join('')).slice(0,180);
+			const text = el => el.matches('input,textarea,select,[contenteditable]') ? '' : el.innerText.slice(0,120);
+		`;
+		if (action === 'scroll') {
+			if (index !== 1 && index !== -1) { throw invalid(); }
+			await execute(`window.scrollBy(0, ${index} * Math.round(innerHeight * 0.75))`);
+		} else if (action === 'verify') {
+			const checks = request.checks;
+			if (!Array.isArray(checks) || !checks.length || checks.length > 16 || checks.some(c =>
+				!c || !Array.isArray(c.path) || c.path.length > 64 || c.path.some(n => !Number.isInteger(n) || n < 0 || n > 100000) ||
+				typeof c.selector !== 'string' || c.selector.length > 180 || typeof c.text !== 'string' || c.text.length > 120)) { throw invalid(); }
+			results = await execute(`(() => {
+				${helpers}
+				return ${JSON.stringify(checks.map(c => [c.path, c.selector, c.text]))}.map(([path, selector, expected]) => {
+					const el = path.reduce((node, i) => node?.children[i], document.documentElement);
+					return el instanceof HTMLElement && el.checkVisibility({visibilityProperty:true,opacityProperty:true}) &&
+						el.getClientRects().length > 0 && name(el) === selector && text(el) === expected;
+				});
+			})()`);
+		} else if (action !== 'open' && action !== 'capture') {
+			if (!['click', 'inspect', 'style', 'reset', 'parent', 'child'].includes(action)) { throw invalid(); }
+			const pick = action === 'click' || action === 'inspect';
+			if (pick && (typeof x !== 'number' || typeof y !== 'number' || !(x >= 0 && x < 1 && y >= 0 && y < 1))) { throw invalid(); }
+			if (action === 'child' && (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= 40)) { throw invalid(); }
+			const style = visualStyle(request.property ?? 'color', request.value ?? request.color);
+			if (action === 'style' && !style) { throw invalid(); }
+			element = await execute(`(() => {
+				${helpers}
+				const state = globalThis.__inspector ??= { edits: new WeakMap() };
+				let el = ${pick ? `document.elementFromPoint(innerWidth * ${x}, innerHeight * ${y})` : 'state.selected'};
+				if (${action === 'parent'}) el = el?.parentElement;
+				if (${action === 'child'}) el = el?.children[${action === 'child' ? index : 0}];
+				if (!(el instanceof HTMLElement) || !el.isConnected) return;
+				if (${action === 'click'}) { el.click(); return; }
+				state.selected = el;
+				if (!state.edits.has(el)) state.edits.set(el, new Map());
+				const edits = state.edits.get(el);
+				const style = ${JSON.stringify(action === 'style' ? style : null)};
+				if (style) {
+					const [key, value] = style;
+					const old = edits.get(key) || { value:el.style.getPropertyValue(key), priority:el.style.getPropertyPriority(key) };
+					edits.set(key, {...old, next:value});
+					el.style.setProperty(key, value, 'important');
+				}
+				if (${action === 'reset'}) {
+					for (const [key, old] of edits) el.style.setProperty(key, old.value, old.priority);
+					edits.clear();
+				}
+				const rect = el.getBoundingClientRect(), computed = getComputedStyle(el), path = [], parents = [];
+				for (let n = el; n.parentElement && path.length < 65; n = n.parentElement) {
+					path.unshift(Array.prototype.indexOf.call(n.parentElement.children,n));
+					parents.unshift(name(n.parentElement));
+				}
+				const properties = {};
+				for (const key of ['display','color','background-color','font-size','font-weight','padding','margin','gap','border-radius','width','height']) properties[key] = computed.getPropertyValue(key);
+				return { selector:name(el), text:text(el), path, parents:parents.slice(-6), properties,
+					children:Array.from(el.children).slice(0,40).map(name), changes:Object.fromEntries(Array.from(edits, ([k,v]) => [k,v.next])),
+					x:rect.left/innerWidth, y:rect.top/innerHeight, width:rect.width/innerWidth, height:rect.height/innerHeight, color:computed.color };
+			})()`);
 		}
 		await delay(180);
 		if (win.isDestroyed() || this.window !== win || localPreview(win.webContents.getURL())?.origin !== url.origin) { throw invalid(); }
 		const image = await win.webContents.capturePage();
 		if (image.isEmpty() || this.window !== win || win.isDestroyed()) { throw invalid(); }
-		return { image: image.resize({ width }).toDataURL(), element, width, height, network: this.network.slice(), logs: this.logs.slice() };
+		return { image: image.resize({ width }).toDataURL(), element, results, width, height, network: this.network.slice(), logs: this.logs.slice() };
 	}
 }

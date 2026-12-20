@@ -138,3 +138,13 @@ test('inspector accepts only bounded device presets and explicit rotation', () =
 		assert.deepEqual(previewDimensions(size, 'true'), { width: 1024, height: 720 });
 	}
 });
+
+test('visual style validation admits only bounded numbers and literal colors', () => {
+	const { visualStyle, previewPng } = require('../../out/vs/platform/codenith/common/preview.js');
+	assert.deepEqual(visualStyle('padding', '12'), ['padding', '12px']);
+	assert.deepEqual(visualStyle('background-color', '#123abc'), ['background-color', '#123abc']);
+	for (const value of ['color:red', '500', '0.1', 'url(x)', '-2', 10, null]) { assert.equal(visualStyle('margin', value), undefined); }
+	assert.equal(visualStyle('font-size', '0'), undefined);
+	assert.equal(visualStyle('background', '#123abc'), undefined);
+	assert.equal(previewPng('data:image/png;base64,iVBORw0KGgo' + 'a'.repeat(2800000)), false);
+});

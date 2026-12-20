@@ -284,3 +284,28 @@ test('docs context ranks headings outside the first twelve documents and image l
 	await assert.rejects(open(), /excluded/);
 	assert.ok(!(await channel.call('main','mentions',{root})).includes(path));
 });
+
+test('visual references reach the vision request once and the local artist accepts only PNGs', async ctx => {
+	const { task, root, channel, write } = await fixture(ctx);
+	await write('page.html', '<p>Demo</p>');
+	const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+	let sent;
+	ctx.mock.method(globalThis, 'fetch', async (url, options) => {
+		sent = JSON.parse(options.body);
+		if (url === 'http://127.0.0.1:7860/sdapi/v1/txt2img') {
+			assert.equal(options.redirect, 'error');
+			return Response.json({ images: [sent.prompt === 'logo' ? pixel : 'invalid'] });
+		}
+		return Response.json({ choices: [{ message: { content: '{"action":"finish","message":"ok"}' } }] });
+	});
+	const png = await channel.call('main', 'generateAsset', { root, imagePrompt: 'logo' });
+	assert.equal(png, 'data:image/png;base64,' + pixel);
+	assert.deepEqual(sent, { prompt: 'logo', width: 512, height: 512, steps: 20, batch_size: 1, save_images: false });
+	await assert.rejects(channel.call('main', 'generateAsset', { root, imagePrompt: 'broken' }));
+	const screenshot = { kind: 'image', name: 'Screenshot', text: png };
+	const result = await task('Rebuild the screenshot', { model, context: [screenshot] });
+	assert.equal(sent.messages[1].content[1].image_url.url, png);
+	assert.doesNotMatch(JSON.stringify(result), /iVBOR/);
+	await assert.rejects(task('Invalid', { model, context: [{ ...screenshot, text: 'invalid' }] }));
+	await assert.rejects(task('Too many', { model, context: Array(3).fill(screenshot) }));
+});

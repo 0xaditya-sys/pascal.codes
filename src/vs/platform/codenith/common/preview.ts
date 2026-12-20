@@ -18,11 +18,15 @@ export function previewDimensions(size: unknown, rotated: unknown) {
 export interface PreviewAction {
 	size?: keyof typeof previewSizes;
 	rotated?: boolean;
-	action: 'open' | 'inspect' | 'click' | 'capture' | 'style' | 'close';
+	action: 'open' | 'inspect' | 'click' | 'capture' | 'style' | 'reset' | 'parent' | 'child' | 'verify' | 'scroll' | 'close';
 	url: string;
 	x?: number;
 	y?: number;
 	color?: string;
+	property?: string;
+	value?: string;
+	index?: number;
+	checks?: PreviewCheck[];
 }
 
 export interface PreviewCapture {
@@ -31,7 +35,8 @@ export interface PreviewCapture {
 	width: number;
 	height: number;
 	logs: string[];
-	element?: { selector: string; text: string; x: number; y: number; width: number; height: number; color: string };
+	results?: boolean[];
+	element?: { path: number[]; parents: string[]; children: string[]; properties: Record<string, string>; changes: Record<string, string>; selector: string; text: string; x: number; y: number; width: number; height: number; color: string };
 }
 
 /** Restrict interactive inspection to an explicit loopback web origin. */
@@ -42,4 +47,20 @@ export function localPreview(value: string): URL | undefined {
 			(url.hostname === 'localhost' || url.hostname === '127.0.0.1')) { return url; }
 	} catch { /* Invalid addresses stay outside the inspector. */ }
 	return undefined;
+}
+
+export interface PreviewCheck { path: number[]; selector: string; text: string }
+
+/** Small, typed subset only. Never accept a CSS expression, URL or arbitrary property name. */
+export function visualStyle(property: unknown, value: unknown): [string, string] | undefined {
+	if (typeof property !== 'string' || typeof value !== 'string') { return; }
+	if ((property === 'color' || property === 'background-color') && /^#[0-9a-f]{6}$/i.test(value)) { return [property, value]; }
+	if (['padding', 'gap', 'font-size', 'border-radius', 'margin'].includes(property) && /^(0|[1-9][0-9]{0,2})$/.test(value) && Number(value) <= 256 && (property !== 'font-size' || Number(value) >= 6)) {
+		return [property, value + 'px'];
+	}
+	return;
+}
+
+export function previewPng(value: unknown): value is string {
+	return typeof value === 'string' && value.length <= 2796226 && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(value);
 }

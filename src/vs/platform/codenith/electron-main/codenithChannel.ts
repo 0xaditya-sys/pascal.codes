@@ -23,7 +23,7 @@ import { inAgentWorktree } from './agentWorktree.js';
 import { namedImport, readImage } from './workspaceFiles.js';
 import { SemanticIndex } from './semanticIndex.js';
 import type { PreviewBrowser } from './previewBrowser.js';
-import { PreviewAction } from '../common/preview.js';
+import { PreviewAction, previewPng } from '../common/preview.js';
 import { verify } from './verification.js';
 import { Completion, connect, listFiles, resolveFile, runTask, source } from './agent.js';
 
@@ -70,7 +70,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: SyncRequest | SshRequest | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string } | { root: string; symbolQuery: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: SyncRequest | SshRequest | { root: string; imagePrompt: string } | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string } | { root: string; symbolQuery: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
@@ -88,6 +88,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				pending.finish(typeof data.text === 'string' ? data.text.slice(0, 4000) : undefined);
 				return true as T;
 			}
+			if ('imagePrompt' in data && command === 'generateAsset') { return await generateAsset(data.imagePrompt, signal) as T; }
 			if (command === 'preview' && 'preview' in data && this.createBrowser) {
 				if (data.preview.action === 'close') {
 					this.browsers.get(_ctx)?.dispose();
@@ -233,4 +234,34 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 			cancellation.dispose();
 		}
 	}
+}
+
+/** Optional local Stable Diffusion API. No workspace data, credentials or remote redirects. */
+async function generateAsset(prompt: string, signal: AbortSignal): Promise<string> {
+	const invalid = () => Error(t("Expected a PNG from the local image service on port 7860."));
+	if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 600) { throw invalid(); }
+	const response = await fetch('http://127.0.0.1:7860/sdapi/v1/txt2img', {
+		method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ prompt, width: 512, height: 512, steps: 20, batch_size: 1, save_images: false })
+	});
+	if (!response.ok || !response.body) { throw invalid(); }
+	const reader = response.body.getReader();
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) { break; }
+			bytes += value.byteLength;
+			if (bytes > 3000000) { throw invalid(); }
+			chunks.push(Buffer.from(value));
+		}
+	} finally { await reader.cancel(); }
+	const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+	const png = 'data:image/png;base64,' + result?.images?.[0];
+	if (!previewPng(png)) { throw invalid(); }
+	const image = Buffer.from(result.images[0], 'base64');
+	if (image.length < 33 || image.readUInt32BE(16) > 1024 || image.readUInt32BE(20) > 1024) { throw invalid(); }
+	return png;
 }
