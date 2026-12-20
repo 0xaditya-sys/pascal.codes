@@ -136,10 +136,11 @@ async function linked(db, user, key) {
 }
 // Export only account content. Keep session handles, credentials and internal owner IDs out of the archive.
 const sections = new Map([
-	['teams',['id,name,created',10]],
+	['teams',['id,name,created,config,config_rev',5]],
+	['config_history',['team,project,version,body,replaced',6]],
 	['team_members',['id,team,label,role,expires',40]],
 	['team_tasks',['id,team,title,assignee,created,project,reviewer,version,status',100]],
-	['team_projects',['id,team,name,files,rev,created,memory,memory_rev',8]],
+	['team_projects',['id,team,name,files,rev,created,memory,memory_rev,config,config_rev',4]],
 	['project_history',['project,version,body,replaced',20]],
 	['team_comments',['id,team,task,author,body,created',60]],
 	['profiles', ['nickname', 1]],
@@ -541,7 +542,7 @@ async function health(db,user) {
 }
 
 // Teams share selected copies and task artifacts. Membership never grants access to personal workspaces.
-async function teamAction(db,user,input) {
+async function teamAction(db,user,input,env) {
 	const {action}=input;
 	const team=String(input.team ?? '');
 	const now=Date.now();
@@ -598,7 +599,7 @@ async function teamAction(db,user,input) {
 		return json({id},201);
 	}
 	if (!['teamInvite','teamRemove','teamDelete'].includes(action)) {
-		return collaborate(db,user,input,{json,requireValue,validate,agent});
+		return collaborate(db,user,input,{json,requireValue,validate,agent,env});
 	}
 	const owner=await query(db,'SELECT id FROM teams WHERE id=? AND owner=?',team,user).first();
 	requireValue(owner,'Only the team owner can perform this action.',403);
@@ -744,7 +745,7 @@ async function route(request, env, ctx) {
 	const { action, space, rev } = input;
 	if(action.startsWith('sync')){return syncAction(db,user,input);}
 	requireValue(size(raw)<=70000,'Request too large.',413);
-	if (action.startsWith('team')) { return teamAction(db,user,input); }
+	if (action.startsWith('team')) { return teamAction(db,user,input,env); }
 	if (action === 'deleteAccount') { return closeAccount(rawDB,user,epoch,input); }
 	if (action === 'recoverInterrupted') {
 		const changed=await query(db,"UPDATE jobs SET status='failed',report='Worker interrupted. Review the saved revision before retrying.' WHERE owner=? AND status IN ('queued','running') AND created<=?",user,Date.now()-45000).run();
@@ -1158,6 +1159,11 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 #workPanel textarea{display:block;min-height:6em;width:100%;padding:10px;margin:8px 0;resize:vertical}
 #workPanel select{max-width:100%;padding:8px}
 #workPanel label{display:block;padding:5px 0}
+#workPanel details{border:1px solid var(--line);border-radius:7px;padding:10px;margin:8px 0}
+#workPanel input{padding:9px;max-width:100%}
+#workPanel summary{cursor:pointer;color:var(--mint)}
+#workPanel button{white-space:normal}
+#workPanel .entry{white-space:pre-wrap}
 #teamPanel{width:min(640px,94vw);max-height:92dvh;overflow:auto;overflow-wrap:anywhere}
 #teamPanel .row{flex-wrap:wrap;gap:8px;margin:10px 0}
 #teamPanel h2{margin-top:18px}

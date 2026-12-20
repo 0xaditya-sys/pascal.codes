@@ -1,5 +1,6 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // Team files are explicit copies. No shared operation acts on a personal workspace.
+import { configuration, enforce, resolveSettings, runTool } from './team-config.js';
 const sql=(db,statement,...args)=>db.prepare(statement).bind(...args);
 const access=`SELECT 'owner' AS id, 'Team owner' AS label, 'owner' AS role FROM teams WHERE id=? AND owner=?
 	UNION ALL SELECT id,label,role FROM team_members WHERE team=? AND owner=? AND code_hash IS NULL`;
@@ -7,7 +8,7 @@ const membership=(team,user)=>[team,user,team,user];
 const active=`EXISTS(SELECT 1 FROM (${access}) WHERE id=? AND role=?)`;
 const pathsFor=(files,focus)=>focus?[focus]:Object.keys(files);
 
-export async function collaborate(db,user,input,{json,requireValue:check,validate,agent}) {
+export async function collaborate(db,user,input,{json,requireValue:check,validate,agent,env}) {
 	const {action}=input, team=String(input.team??''), task=String(input.task??'');
 	const member=await sql(db,access,...membership(team,user)).first();
 	check(member,'Team unavailable.',404);
@@ -19,6 +20,9 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 		return json({ok:true});
 	};
 	const project=String(input.project??'');
+	if (action==='teamConfig' || action==='teamConfigure') {
+		return configuration(db,input,team,project,owner,{json,check,current});
+	}
 	if (action==='teamShare') {
 		check(owner && input.confirm===true,'The team owner must confirm sharing.',403);
 		check(typeof input.name==='string' && input.name.trim() && input.name.length<=64,'Name the shared project.');
@@ -75,14 +79,19 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 	}
 	if (action==='teamDetail' && member.role!=='viewer') { await advanceTeam(db,agent,task,team); }
 	const row=await sql(db,`SELECT t.id,t.title,t.assignee,t.reviewer,t.version,t.status,t.project,t.base_rev,t.mode,t.focus,t.cursor,
-		t.author_id,t.proposal,t.report,p.files,p.rev,p.name,p.memory,p.memory_rev FROM team_tasks t LEFT JOIN team_projects p ON p.id=t.project AND p.team=t.team
+		t.author_id,t.proposal,t.report,p.files,p.rev,p.name,p.memory,p.memory_rev,t.skill,
+		g.config AS parentConfig,p.config AS localConfig,g.config_rev AS parentRev,p.config_rev AS localRev
+		FROM team_tasks t JOIN teams g ON g.id=t.team LEFT JOIN team_projects p ON p.id=t.project AND p.team=t.team
 		WHERE t.id=? AND t.team=? AND ${active}`,task,team,...proof).first();
 	check(row,'Task unavailable.',404);
 	const files=row.files ? JSON.parse(row.files) : {};
+	const policy=resolveSettings(JSON.parse(row.parentConfig),JSON.parse(row.localConfig||'[]'));
+	delete row.parentConfig;
+	delete row.localConfig;
 	if (action==='teamDetail') {
 		const comments=await sql(db,'SELECT id,author,body,created FROM team_comments WHERE team=? AND task=? ORDER BY created,rowid',team,task).all();
 		await current();
-		return json({...row,files,proposal:JSON.parse(row.proposal),comments:comments.results,me:member.id,role:member.role});
+		return json({...row,policy,files,proposal:JSON.parse(row.proposal),comments:comments.results,me:member.id,role:member.role});
 	}
 	check(member.role!=='viewer','Viewers have read-only access.',403);
 	if (action==='teamComment') {
@@ -115,15 +124,30 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 		check(input.decision!=='approved' || member.id!==row.author_id,'Transfer review to a different teammate first.',403);
 		check(row.status==='review' && row.base_rev===row.rev,'The proposal is stale. Restart the task.',409);
 		check(['approved','changes'].includes(input.decision),'Choose approve or request changes.');
+		if (input.decision==='approved') {
+			enforce(policy,'approval',row.mode,{...files,...JSON.parse(row.proposal)},check);
+		}
 		return write('status=?',[input.decision],atRevision,revision);
 	}
 	check(owner || row.assignee===member.id,'Only the assignee or owner can steer this task.',403);
 	check(row.status!=='approved','This task is complete.',409);
+	if (action==='teamTool') {
+		const selected=policy.skills.find(s=>s.id===row.skill);
+		const allowed=row.skill?(selected?.tools||[]):policy.tools;
+		const authorize=async()=>{
+			await current();
+			check(await sql(db,'SELECT 1 FROM team_tasks WHERE team=? AND id=? AND version=? AND project=?',team,task,row.version,row.project).first(),
+				'Task permissions or tool selection changed.',409);
+		};
+		const output=await runTool(env,team,input,allowed,authorize,check);
+		return json({output});
+	}
 	if (action==='teamPropose') {
+		enforce(policy,'start','edit',files,check);
 		check(['draft','changes','cancelled','stale'].includes(row.status) && input.rev===row.rev,'Refresh the project first.',409);
 		check(typeof input.path==='string' && Object.hasOwn(files,input.path) && typeof input.text==='string' && input.text!==files[input.path],'Edit a shared file first.');
 		const proposal=validate({...files,[input.path]:input.text});
-		return write("status='review',author_id=?,base_rev=?,proposal=?,mode='edit',focus=?,cursor=1,report='Manual edit ready for review.'",
+		return write("status='review',skill=NULL,author_id=?,base_rev=?,proposal=?,mode='edit',focus=?,cursor=1,report='Manual edit ready for review.'",
 			[member.id,row.rev,proposal,input.path],atRevision,revision);
 	}
 	check(action==='teamSteer','Unknown team operation.');
@@ -137,10 +161,14 @@ export async function collaborate(db,user,input,{json,requireValue:check,validat
 	check(command==='start' || (command==='redirect' && ['running','paused'].includes(row.status)),'Start a run or redirect a live run.');
 	check(command!=='start' || !['running','paused','review'].includes(row.status) || row.base_rev!==row.rev,'Finish or redirect the active run.',409);
 	check(input.rev===row.rev,'Shared files changed. Refresh the project.',409);
-	const {mode,focus=null}=input;
+	const {focus=null}=input;
+	const skill=input.skill?policy.skills.find(s=>s.id===input.skill):null;
+	check(!input.skill || skill,'Skill unavailable.',409);
+	const mode=skill?.mode??input.mode;
+	enforce(policy,'start',mode,files,check);
 	check(['audit','tidy'].includes(mode) && (focus===null || (typeof focus==='string' && Object.hasOwn(files,focus))),'Choose an audit or cleanup and a saved path.');
-	return write(`status='running',author_id=?,mode=?,focus=?,base_rev=?,cursor=0,proposal='{}',report='',next_step=?`,
-		[member.id,mode,focus,row.rev,Date.now()+3500],atRevision,revision);
+	return write(`status='running',skill=?,author_id=?,mode=?,focus=?,base_rev=?,cursor=0,proposal='{}',report='',next_step=?`,
+		[skill?.id??null,member.id,mode,focus,row.rev,Date.now()+3500],atRevision,revision);
 }
 
 // Each checkpoint processes one file. A newer command, revocation or another worker wins by version.

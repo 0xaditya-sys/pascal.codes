@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+import { configScript } from './config-board.js';
 export const boardScript=String.raw`
+${configScript}
 const work=$('workPanel'), bodyWork=$('workBody');
 let sessionWork=0, pollWork;
 function beginWork(title){
@@ -69,7 +71,7 @@ async function manageMemory(team,project){
 }
 function teamProjects(current,projects){
  const area=$('teamProjects'), team=current.id;
- area.replaceChildren();
+ area.replaceChildren(button('Team settings',()=>configureTeam(current)));
  if(current.role==='owner'){
   const space=state?.space;
   if(space&&!dirty){
@@ -119,6 +121,7 @@ function teamProjects(current,projects){
    }
    read();
   }));
+  row.append(button('Project settings',()=>configureTeam(current,project)));
   if(current.role==='owner'){
    row.append(button('Project memory',()=>manageMemory(team,project)));
    row.append(button('Stop sharing',()=>{
@@ -198,13 +201,21 @@ function openWork(current,task,members,projects){
    })));
   }
   if(!project){return;}
+  showContext(info,d);
   if(d.memory){info.append(el('strong','Project memory · v'+d.memory_rev),el('pre',d.memory));}
   if(d.mode){info.append(el('p',d.mode+' · '+(d.focus||'All files')+' · '+d.cursor+' of '+(d.focus?1:paths.length)+' checked'));}
   if(stale){info.append(el('p','Shared files changed. Start again on revision '+rev+'.'));}
+  if(status==='stale'){info.append(el('p','Files or settings changed. Review the current settings before restarting.'));}
+  if(canRun){controls.append(toolPanel(d,base,alive));}
   if(canRun&&(status!=='review'||stale)){
-   const mode=choice('Operation',[['Audit','audit'],['Trim whitespace','tidy']],d.mode==='tidy'?'tidy':'audit');
+   const operations=[['Audit','audit'],['Trim whitespace','tidy'],...d.policy.skills.map(s=>[s.id+' · '+s.mode,s.id])];
+   const mode=choice('Operation',operations,d.skill||(d.mode==='tidy'?'tidy':'audit'));
+   const preview=el('p','');
+   mode.onchange=()=>{preview.textContent=d.policy.skills.find(s=>s.id===mode.value)?.instructions||'';};
+   mode.onchange();
+   controls.append(preview);
    const focus=choice('File to check',[['All files',''],...paths.map(p=>[p,p])],d.focus);
-   const steer=command=>sync('teamSteer',{version,rev,command,mode:mode.value,focus:focus.value||null});
+   const steer=command=>sync('teamSteer',{version,rev,command,mode:mode.value,skill:mode.value.includes('/')?mode.value:null,focus:focus.value||null});
    const actions=workRow(mode,focus,button(running?'Redirect and restart':'Start run',()=>steer(running?'redirect':'start')));
    if(running){
     actions.append(status==='running'?button('Pause',()=>steer('pause')):button('Resume',()=>steer('resume')),button('Cancel run',()=>steer('cancel')));

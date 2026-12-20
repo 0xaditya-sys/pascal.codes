@@ -1219,3 +1219,121 @@ test('memory history is bounded, isolated between projects and cleared on unshar
 	assert.equal((await call({action:'teamUnshare',team,project,confirm:true,rev:1})).status,200);
 	assert.deepEqual((await call({action:'accountExport',section:'project_history'})).rows,[]);
 });
+
+test('team denial outranks project allowance, versioned rollback invalidates live work and protects concurrent edits',async ctx=>{
+	const {act,send,project,call,team}=await projectTeam(ctx);
+	const rule={kind:'rule',name:'Protect',action:'tidy',effect:'deny',body:'Preserve whitespace.'};
+	const change={version:0,entries:[rule]};
+	assert.equal((await send('teamConfigure',change,'Alex')).status,403);
+	assert.equal((await send('teamConfigure',change,'Pat')).status,403);
+	assert.equal((await send('teamConfigure',change)).version,1);
+	assert.equal((await send('teamConfigure',{...change,project,parentVersion:0})).status,409);
+	const allow={...change,project,parentVersion:1,entries:[{...rule,effect:'allow'}]};
+	const results=await Promise.all([send('teamConfigure',allow),send('teamConfigure',allow)]);
+	assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+	const detail=await act('teamDetail',{},'Pat');
+	assert.deepEqual(detail.policy.conflicts,['tidy']);
+	assert.deepEqual((await send('teamConfig',{},'Pat')).history,[]);
+	const run={mode:'tidy',command:'start',rev:1,version:detail.version};
+	assert.equal((await act('teamSteer',run,'Alex')).status,403);
+	assert.equal((await send('teamConfigure',{version:1,restore:0,confirm:true})).version,2);
+	assert.equal((await act('teamSteer',{...run,version:(await act('teamDetail')).version},'Alex')).status,200);
+	assert.equal((await send('teamConfigure',{version:2,restore:1,confirm:true})).version,3);
+	const stale=await act('teamDetail');
+	assert.equal(stale.status,'stale');
+	assert.equal((await act('teamSteer',{...run,version:stale.version},'Alex')).status,403);
+	const other=(await call({action:'teamCreate',name:'Other'})).id;
+	assert.equal((await call({action:'teamConfig',team:other,project})).status,404);
+	assert.equal((await send('teamConfig',{project},'unknown')).status,404);
+	assert.equal((await send('teamDelete',{team,confirm:true})).status,200);
+	assert.deepEqual((await call({action:'accountExport',section:'config_history'})).rows,[]);
+});
+
+test('project knowledge overrides team references, plugin skills run scoped checks and hooks gate approval',async ctx=>{
+	const {act,send,project,tick}=await projectTeam(ctx);
+	const note={kind:'knowledge',name:'Testing',body:'All teams'};
+	const skill={kind:'skill',name:'Inspect',mode:'audit',instructions:'Inspect all sources.'};
+	const plugin={kind:'plugin',name:'Quality',skills:[{name:'Cleanup',instructions:'Trim spaces',mode:'tidy'}]};
+	const hook={kind:'hook',name:'No leftovers',event:'approval',check:'todos'};
+	assert.equal((await send('teamConfigure',{version:0,entries:[note,skill,plugin,hook]})).version,1);
+	assert.equal((await send('teamConfigure',{version:0,parentVersion:1,project,entries:[{...note,body:'Local guide'}]})).version,1);
+	const d=await act('teamDetail',{},'Alex');
+	assert.deepEqual(d.policy.knowledge.map(k=>k.body),['Local guide']);
+	assert.equal(d.policy.skills.length,2);
+	const start={version:d.version,command:'start',rev:1,mode:'audit',focus:'app.js'};
+	assert.equal((await act('teamSteer',{...start,skill:'unknown'},'Alex')).status,409);
+	assert.equal((await act('teamSteer',{...start,skill:'plugin/Quality/Cleanup'},'Alex')).status,200);
+	const ready=await tick();
+	assert.equal(ready.mode,'tidy');
+	assert.equal(ready.proposal['app.js'],'// TODO check\n');
+	const review=await act('teamReview',{version:ready.version,decision:'approved'},'Blair');
+	assert.equal(review.status,409);
+	assert.match(review.error,/No leftovers/);
+	assert.equal((await send('teamProject',{project})).rev,1);
+	await send('teamConfigure',{version:1,entries:[{...hook,event:'start'}]});
+	const next=await act('teamDetail');
+	assert.equal(next.status,'stale');
+	assert.equal((await act('teamSteer',{...start,version:next.version},'Alex')).status,409);
+	assert.equal((await act('teamReview',{version:ready.version,decision:'approved'},'Blair')).status,409);
+});
+
+test('configuration rejects executable plugins, malformed entries and unapproved server endpoints',async ctx=>{
+	const {send,project}=await projectTeam(ctx);
+	const skill={kind:'skill',name:'Inspect',mode:'audit',instructions:'Inspect all sources.'};
+	const mcp={kind:'mcp',name:'docs',tools:['lookup']};
+	for(const entries of [[skill,skill],[{...skill,tools:['*']}],[{kind:'plugin',name:'X',skills:[skill],commands:['run']}],
+		[{...mcp,url:'https://example.test'}],[{...mcp,token:'private'}],[{kind:'hook',name:'X',event:'start',check:'shell'}],
+		[{kind:'knowledge',name:'big',body:'x'.repeat(4001)}]]){
+		assert.equal((await send('teamConfigure',{version:0,entries})).status,400);
+	}
+	assert.equal((await send('teamConfigure',{project,version:0,parentVersion:0,entries:[mcp]})).status,403);
+	for(let version=0;version<13;version++){
+		assert.equal((await send('teamConfigure',{version,entries:[{...skill,name:'Inspect '+version}]})).status,200);
+	}
+	assert.deepEqual((await send('teamConfig')).history.map(h=>h.version),[12,11,10,9,8,7,6,5,4,3]);
+});
+
+test('MCP needs team, deployment, task and skill authorization and fails closed on revocation during initialization',async ctx=>{
+	const {send,act,env,team,project}=await projectTeam(ctx);
+	const server={kind:'mcp',name:'docs',tools:['lookup','write']};
+	const skill={kind:'skill',name:'Check',mode:'audit',instructions:'Check docs',tools:['docs/lookup']};
+	await send('teamConfigure',{version:0,entries:[server,skill]});
+	env.TEAM_MCP=JSON.stringify({[team]:{docs:{url:'https://docs.example.test/mcp',token:'secret-fixture',tools:['lookup','write']}}});
+	const methods=[];
+	let revoke=false;
+	ctx.mock.method(globalThis,'fetch',async(url,options)=>{
+		assert.equal(url.href,'https://docs.example.test/mcp');
+		assert.equal(options.headers.Authorization,'Bearer secret-fixture');
+		assert.equal(options.redirect,'error');
+		const {method,id,params}=JSON.parse(options.body);
+		methods.push(method);
+		if(method==='initialize'){
+			return Response.json({jsonrpc:'2.0',id,result:{protocolVersion:'2025-06-18',capabilities:{tools:{}}}},{headers:{'Mcp-Session-Id':'session'}});
+		}
+		assert.equal(options.headers['Mcp-Session-Id'],'session');
+		if(method==='notifications/initialized'){
+			if(revoke){await send('teamConfigure',{version:1,entries:[skill]});}
+			return new Response(null,{status:202});
+		}
+		assert.deepEqual(params,{name:'lookup',arguments:{q:'docs'}});
+		return Response.json({id,jsonrpc:'2.0',result:{content:[{type:'text',text:'found'}]}});
+	});
+	const start=await act('teamDetail');
+	await act('teamSteer',{version:start.version,rev:1,command:'start',skill:'skill/Check'},'Alex');
+	const d=await act('teamDetail');
+	assert.equal(JSON.stringify(d).includes('secret-fixture'),false);
+	const args={tool:'docs/lookup',args:{q:'docs'},confirm:true,version:d.version};
+	for(const user of ['Pat','Blair']){assert.equal((await act('teamTool',args,user)).status,403);}
+	assert.equal((await act('teamTool',{...args,confirm:false},'Alex')).status,403);
+	assert.equal((await act('teamTool',{...args,tool:'docs/write'},'Alex')).status,403);
+	assert.equal(methods.length,0);
+	assert.equal((await act('teamTool',args,'Alex')).output,'found');
+	assert.deepEqual(methods,['initialize','notifications/initialized','tools/call']);
+	revoke=true;
+	assert.equal((await act('teamTool',args,'Alex')).status,409);
+	assert.equal(methods.filter(m=>m==='tools/call').length,1);
+	const current=await act('teamDetail');
+	assert.deepEqual(current.policy.tools,[]);
+	assert.equal((await act('teamTool',{...args,version:current.version},'Alex')).status,403);
+	assert.equal((await send('teamConfig',{project})).policy.skills[0].tools.length,0);
+});

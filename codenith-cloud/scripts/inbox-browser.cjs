@@ -53,6 +53,22 @@ async function teamSmoke(browser) {
 		await owner.locator('#workBody textarea').fill('Keep the welcome screen accessible.');
 		await ownerButton('Save memory').click();
 		await owner.locator('#workPanel').waitFor({state:'hidden'});
+		const addSetting=async(scope,kind,name,fill)=>{
+			await ownerButton(scope).click();
+			await owner.locator('#workBody select[aria-label="Setting type"]').selectOption(kind);
+			await ownerButton('Add entry').click();
+			await owner.locator('#workBody input[aria-label="Entry name"]').fill(name);
+			await fill();
+			await ownerButton('Save entry').click();
+			await owner.locator('#workPanel').waitFor({state:'hidden'});
+		};
+		await addSetting('Team settings','skill','Clean up',async()=>{
+			await owner.locator('#workBody select[aria-label="Skill operation"]').selectOption('tidy');
+			await owner.locator('#workBody textarea').fill('Remove trailing spaces.');
+		});
+		await addSetting('Project settings','knowledge','UI guide',async()=>{
+			await owner.locator('#workBody textarea').fill('Keep controls accessible.');
+		});
 		await owner.selectOption('#memberRole','editor');
 		await prompt(owner,'#inviteUser','Alex');
 		const code=await owner.inputValue('#inviteCode');
@@ -76,7 +92,11 @@ async function teamSmoke(browser) {
 		await owner.locator('#workBody pre').filter({hasText:'Keep the welcome screen accessible.'}).waitFor();
 		await editor.locator('#workBody pre').filter({hasText:'Keep the welcome screen accessible.'}).waitFor();
 		assert.equal(await editor.locator('#workBody option').filter({hasText:'omit.txt'}).count(),0);
-		await editor.locator('#workBody select[aria-label="Operation"]').selectOption('tidy');
+		await editor.getByPlaceholder('Search shared knowledge').fill('accessible');
+		await editor.locator('#workBody summary').filter({hasText:'UI guide'}).click();
+		await editor.locator('#workBody pre').filter({hasText:'Keep controls accessible.'}).waitFor();
+		await editor.locator('#workBody select[aria-label="Operation"]').selectOption('skill/Clean up');
+		await editor.getByText('Remove trailing spaces.',{exact:true}).waitFor();
 		await editor.getByRole('button',{name:'Start run',exact:true}).click();
 		await ownerButton('Approve review').waitFor({timeout:15000});
 		await ownerButton('Approve review').click();
@@ -94,7 +114,7 @@ async function teamSmoke(browser) {
 		assert.deepEqual(errors,[]);
 		await owner.close();
 		await editor.close();
-		console.log('PASS team invite, selected files, project memory, comments, assignment, live cleanup, independent approval and revocation');
+		console.log('PASS team invite, selected files, inherited skill, knowledge search, project memory, comments, assignment, live cleanup, independent approval and revocation');
 	} finally {
 		DB.close();
 	}

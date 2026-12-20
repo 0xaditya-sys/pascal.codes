@@ -4,9 +4,42 @@ Deploy this folder as a private ChatGPT Site with a Worker entry point and a D1 
 
 Use Node 24 and run node --test scripts/tests.mjs in this folder to test the worker. npm run dev runs a loopback-only demo with an in-memory identity and database. Never publish that server.
 
+## Shared settings in Preview 5
+
+Apply migrations through 0024 and update both workers. In the private dashboard open **Teams → Team settings**, or **Project settings** beside a shared copy. Select a type and **Add entry**. Expand an entry to edit or remove it. Members can read settings. Only the team owner can change them or restore a version. Refresh after changing teams. Settings apply to shared Cloud tasks. Personal projects, installed desktop plugins and model accounts stay separate.
+
+| Type | Behavior |
+| --- | --- |
+| Rule | Use Guidance for text, or allow or deny audits, cleanup, manual edits or MCP. All denials win over conflicting allowances across both scopes. Allow cannot bypass membership, assignment or deployment restrictions. |
+| Skill | Create a reusable audit or cleanup preset. Its instructions guide the operator. The task runs the chosen offline operation. A comma-separated list of exact server/tool names limits manual MCP access while selected. An empty list permits no tools for the skill. |
+| Hook | Check all saved files before a run or edit, or the proposed result before approval. Block on merge markers, TODO / FIXME or trailing spaces. A failure identifies the hook and file. All inherited checks run. |
+| Plugin | Paste a skill-only Codenith JSON manifest. Its named skills appear in the task operation menu. Up to twelve per bundle. Missing mode defaults to audit. Shell commands and executable plugin code are unsupported. |
+| MCP server | Register the exact alias and a comma-separated list of tools configured for this team. A project may narrow the list. Removing a project override restores inheritance. Remove a team registration to revoke the alias, or deny MCP in a project to block all its tools. |
+| Knowledge | Add a reference of up to 4,000 characters. Search the current project's titles and contents in attached tasks, then expand an entry to read it. |
+
+A project replaces same-named team skills, plugins and knowledge by type. Names are case-insensitive within a type, while MCP aliases and tool names must match the deployment exactly. **Effective settings** shows inherited checks, conflicts, skills, knowledge and eligible tools. No shared text is executed as a command. Example plugin for the JSON field
+
+```json
+{"name":"Quality","skills":[{"name":"Whitespace","mode":"tidy","instructions":"Review the whitespace diff before approval.","tools":[]}]}
+```
+
+Each scope holds up to 40 entries and 32 KiB. Saving uses the revision you opened. If a concurrent edit wins, reopen settings and reconcile it. Saving or restoring settings invalidates runs, paused tasks and pending reviews in that scope. Start again under the updated policy. Open **Version history** to inspect and restore one of ten earlier snapshots as a new version, including prior tool permissions. A removed entry can still appear in history. Keep credentials and private information out of entries.
+
+### Connecting an MCP server
+
+An operator sets the private worker secret `TEAM_MCP` to a JSON map keyed by **Deployment team ID** in team settings. Use a dedicated, narrowly scoped service account for each team. Replace these example values in the deployment secret store only.
+
+```json
+{"TEAM_UUID":{"docs":{"url":"https://mcp.example.org/mcp","token":"REPLACE_IN_SECRET_STORE","tools":["lookup"]}}}
+```
+
+Register **docs** with tool **lookup** in team settings. For a skill, enter **docs/lookup**. The owner or assigned editor can open **MCP tools** on a task, provide a JSON argument object and confirm each invocation. Only the explicit arguments go to the tool. Calls may have external effects. Cancel before confirming if the arguments are wrong. A timeout or revocation cannot undo an action already sent. Results are transient and display up to 8,000 text characters. Treat responses as untrusted.
+
+This client supports HTTPS Streamable HTTP endpoints returning JSON responses for MCP 2025-06-18 with optional bearer authentication. SSE-only, stdio and interactive OAuth servers require a separate compatible gateway. Limit arguments to 8 KiB and responses to 128 KiB. There is a 15-second deadline and no automatic retry. Removing a tool from the deployment allowlist prevents configuration rollback from regranting it.
+
 ## Project memory in Preview 5
 
-Development builds require migrations through 0023. In **Teams**, the owner can open **Project memory** beside a shared project and save up to 4,000 characters of guidance. Everyone on the team sees the latest version when opening that project or an attached task. Treat it as shared text. Do not include credentials. The notes are for teammates and are never executed or sent to model providers.
+Apply migrations through 0024. In **Teams**, the owner can open **Project memory** beside a shared project and save up to 4,000 characters of guidance. Everyone on the team sees the latest version when opening that project or an attached task. Treat it as shared text. Do not include credentials. The notes are for teammates and are never executed or sent to model providers.
 
 Up to ten earlier versions are kept for the owner. Restoring a version creates another revision. If another tab saved first, reopen memory and reconcile your draft. **Delete memory** removes the current note and its history from the project. Already downloaded copies and backups are outside this action. A memory change leaves file revisions, pending work and review decisions alone.
 
