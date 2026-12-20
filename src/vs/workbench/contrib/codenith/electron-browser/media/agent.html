@@ -298,8 +298,8 @@
 					<button id="clearMarks" hidden>[[Clear pins]]</button>
 				</div>
 				<ol id="notes"></ol>
-				<details id="visualTests">
-					<summary>[[Visual and UI tests]]</summary>
+				<section id="visualTests" aria-labelledby="visualTitle">
+					<strong id="visualTitle">[[Visual and UI tests]]</strong>
 					<div class="inspect-controls">
 						<button id="baseline">[[Set baseline]]</button>
 						<button id="compareShot" disabled>[[Compare]]</button>
@@ -310,7 +310,7 @@
 					<output id="pixelResult" aria-live="polite"></output>
 					<canvas id="pixelDiff" hidden></canvas>
 					<ol id="uiResults" aria-live="polite"></ol>
-				</details>
+				</section>
 			</div>
 			<pre id="console" hidden></pre>
 			<details id="network" hidden>

@@ -664,3 +664,9 @@ body .sheet-head h2 { margin:0; font-size:1.24rem; font-weight:600; }
 	:focus-visible { outline:3px solid Highlight !important; }
 	button[aria-pressed=true],#palettes label:has(:checked) { border:2px solid Highlight; }
 }
+/* The composer supplies a single focus ring, including when text entry is focused. */
+body[data-theme]:not([data-theme=contrast]) #composer #prompt:focus-visible { outline:none; }
+#visualTests { padding-top:8px; border-top:1px solid var(--edge); }
+#visualTitle { font-weight:600; color:var(--soft); }
+#preview summary { padding-block:6px; min-height:32px; }
+#preview .inspect-controls button { white-space:normal; text-align:left; min-height:30px; }

@@ -295,7 +295,7 @@ test('Visual studio pins notes, compares real pixels, checks DOM and drafts only
 		await page.locator('#shot').evaluate(el => el.decode());
 	};
 	await fixture('white');
-	await click('visualTests summary');
+	assert.ok(await page.isVisible('#visualTests #baseline'));
 	await click('baseline');
 	await click('compareShot');
 	assert.match(await page.locator('#pixelResult').innerText(), /^0 pixels/);
@@ -448,6 +448,7 @@ test('search, setup and keyboard controls leave drafts and permissions intact',a
 	await page.fill('#searchSettings','import');
 	assert.ok(await page.isVisible('[data-setting="extensions"]'));
 	await page.setInputFiles('#settingsFile',fixture({'editor.tabSize':2}));
+	await page.locator('#settingsHub').waitFor({state:'hidden'});
 	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'importSettings',prompt:'{"editor.tabSize":2}'});
 	await page.click('#firstSteps');
 	assert.ok(await page.isDisabled('#guideExplore'));
