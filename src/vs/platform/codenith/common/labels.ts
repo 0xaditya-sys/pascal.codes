@@ -667,6 +667,18 @@ const labels = new Map<string, string>([
 	["Uses your default microphone and installed Windows recognizer for up to 20 seconds. Review the transcript before adding it to your draft.", localize('codenith.658', "Uses your default microphone and installed Windows recognizer for up to 20 seconds. Review the transcript before adding it to your draft.")],
 	["Start listening", localize('codenith.659', "Start listening")],
 	["No speech detected. Check the microphone and installed Windows recognition language, or type the phrase.", localize('codenith.660', "No speech detected. Check the microphone and installed Windows recognition language, or type the phrase.")],
+	["Appearance", localize('codenith.660', "Appearance")],
+	["Preview changes here. Save to use them in Agent and the Editor assistant on this device.", localize('codenith.661', "Preview changes here. Save to use them in Agent and the Editor assistant on this device.")],
+	["Color theme", localize('codenith.662', "Color theme")],
+	["Graphite", localize('codenith.663', "Graphite")],
+	["Midnight", localize('codenith.664', "Midnight")],
+	["Paper", localize('codenith.665', "Paper")],
+	["High contrast", localize('codenith.666', "High contrast")],
+	["Text size", localize('codenith.667', "Text size")],
+	["Compact spacing", localize('codenith.668', "Compact spacing")],
+	["Reduce motion", localize('codenith.669', "Reduce motion")],
+	["Reset defaults", localize('codenith.670', "Reset defaults")],
+	["Save appearance", localize('codenith.671', "Save appearance")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

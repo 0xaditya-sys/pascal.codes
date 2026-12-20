@@ -8,6 +8,12 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 6 in development
+
+### Appearance settings
+
+Open the thread sidebar and choose **Appearance**. Preview Graphite, Midnight, Paper or High contrast, choose 13, 14, 16 or 18 px text and adjust compact spacing or reduced motion. **Save appearance** stores these choices in the local desktop profile and updates both Agent and the Editor assistant. The source editor keeps its own theme. **Esc** cancels a preview. **Reset defaults** previews the original settings until you save.
+
 ## 1.0.0 Preview 5
 
 [Preview 5 downloads and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.5) · [Cloud setup](codenith-cloud/README.md#100-preview-5--companion-and-live-apps)

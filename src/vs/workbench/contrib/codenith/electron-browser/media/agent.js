@@ -581,6 +581,43 @@
 		}
 	}
 
+	const appearancePanel = $('appearancePanel');
+	const palettes = [...$('palettes').querySelectorAll('input')];
+	const appearanceDefaults = { theme: 'graphite', size: 14, compact: false, reducedMotion: false };
+	let savedLook = appearanceDefaults;
+	function applyLook(look) {
+		const body = document.body;
+		body.dataset.theme = look.theme;
+		body.classList.toggle('compact-look', look.compact);
+		body.classList.toggle('quiet-look', look.reducedMotion);
+		document.documentElement.style.fontSize = look.size + 'px';
+		resize();
+	}
+	function setLook(look) {
+		for (const radio of palettes) { radio.checked = radio.value === look.theme; }
+		$('lookSize').value = String(look.size);
+		$('lookCompact').checked = look.compact;
+		$('lookMotion').checked = look.reducedMotion;
+		applyLook(look);
+	}
+	function readLook() {
+		return { theme: palettes.find(radio => radio.checked)?.value || 'graphite', size: Number($('lookSize').value),
+			compact: $('lookCompact').checked, reducedMotion: $('lookMotion').checked };
+	}
+	$('appearance').onclick = () => {
+		setLook(savedLook);
+		appearancePanel.showModal();
+	};
+	appearancePanel.onchange = () => applyLook(readLook());
+	$('resetLook').onclick = () => setLook(appearanceDefaults);
+	$('cancelLook').onclick = () => appearancePanel.close();
+	appearancePanel.onclose = () => applyLook(savedLook);
+	$('saveLook').onclick = () => {
+		savedLook = readLook();
+		send('appearance', { appearance: savedLook });
+		appearancePanel.close();
+	};
+
 	function render(next) {
 		const changed = next.id !== state?.id || next.root !== state?.root;
 		if (changed && state && !submitting && next.trusted) {
@@ -615,6 +652,12 @@
 		}
 		if (!next.trusted && split) { switchPreview(false); }
 		state = next;
+		const look = next.appearance || appearanceDefaults;
+		if (document.body.dataset.theme === undefined || savedLook.theme !== look.theme || savedLook.size !== look.size ||
+			savedLook.compact !== look.compact || savedLook.reducedMotion !== look.reducedMotion) {
+			savedLook = look;
+			if (!appearancePanel.open) { applyLook(savedLook); }
+		}
 		if (changed && typeof state.cloudDraft === 'string') { prompt.value = state.cloudDraft; }
 		$('threadSync').classList.toggle('enabled', state.cloudRev !== undefined);
 		$('threadSync').title = state.cloudRev !== undefined ? 'Sync active · r' + state.cloudRev : 'Pair or resume a cloud thread';
@@ -1516,6 +1559,7 @@
 	$('submit').onclick = submit;
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
+			if (appearancePanel.open) { return; }
 			if (!$('voiceBox').hidden) { resetVoice(); prompt.focus(); }
 			else if (!$('webReturn').hidden) { dismissImport(); prompt.focus(); }
 			else if (document.body.classList.contains('wide-browser')) { $('expandPreview').click(); }

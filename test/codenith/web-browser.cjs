@@ -139,3 +139,17 @@ test('spoken code formatting and approved commands are editable with no micropho
 	assert.equal(await page.inputValue('#draft'),'function test() {\n  return 1;\n}\nFind TODOs');
 	assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
 });
+
+test('offline Web allows only its bundled CSS and script and rejects injected inline code', async ctx=>{
+	const { withPolicy } = require('../../codenith-web/policy.cjs');
+	const html=await readFile(join(__dirname,'../../codenith-web/index.html'),'utf8');
+	assert.equal(withPolicy(html),html);
+	assert.notEqual(withPolicy(html.replace('<script>','<script>/* changed */')),html);
+	const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+	ctx.after(()=>browser.close());
+	const page=await browser.newPage({offline:true});
+	await page.setContent(html.replace('</body>','<script>window.unexpectedScript = true;</script></body>'));
+	assert.equal(await page.evaluate(()=>window.unexpectedScript),undefined);
+	await page.click('#blankDraft',{timeout:5000});
+	assert.equal(await page.isVisible('#composer'),true);
+});

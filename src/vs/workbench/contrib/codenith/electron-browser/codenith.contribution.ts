@@ -95,7 +95,24 @@ interface LiveTool extends AgentTool {
 	tool: IMcpTool;
 	current: () => boolean;
 }
+const appearanceKey = 'codenith.appearance.v1';
+interface Appearance {
+	theme: 'graphite' | 'midnight' | 'paper' | 'contrast';
+	size: number;
+	compact: boolean;
+	reducedMotion: boolean;
+}
+function normalizeAppearance(input?: Partial<Appearance>): Appearance {
+	const theme = input?.theme;
+	return {
+		theme: theme === 'midnight' || theme === 'paper' || theme === 'contrast' ? theme : 'graphite',
+		size: input?.size === 13 || input?.size === 16 || input?.size === 18 ? input.size : 14,
+		compact: input?.compact === true,
+		reducedMotion: input?.reducedMotion === true
+	};
+}
 interface Request {
+	appearance?: Appearance;
 	png?: string;
 	key?: string;
 	researchOnly?: boolean;
@@ -599,7 +616,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			})
 		})) : [];
 		const state = {
-			type: 'state', folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			type: 'state', appearance: normalizeAppearance(this.storage.getObject<Appearance>(appearanceKey, StorageScope.PROFILE)), folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			followUps: this.current && this.trust.isWorkspaceTrusted() ? this.followUps.list(this.current) : [],
 			queueToken: this.current && this.current === this.running && this.canContinue(this.current) ? this.followUps.token(this.current) : undefined,
@@ -632,6 +649,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 
 	private async handle(request: Request, sender?: IWebviewElement): Promise<void> {
 		switch (request?.type) {
+			case 'appearance':
+				if (sender && this.surfaces.has(sender) && request.appearance) {
+					this.storage.store(appearanceKey, normalizeAppearance(request.appearance), StorageScope.PROFILE, StorageTarget.MACHINE);
+					this.publish();
+				}
+				return;
 			case 'cloudDraft': {
 				if (!this.trust.isWorkspaceTrusted() || typeof request.prompt !== 'string') { return; }
 				const text = request.prompt;
