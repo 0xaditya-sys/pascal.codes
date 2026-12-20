@@ -13,7 +13,7 @@ import { ITerminalService } from '../../terminal/browser/terminal.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
-import { VSBuffer } from '../../../../base/common/buffer.js';
+import { decodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -36,7 +36,7 @@ import { AgentMode, AgentProgress, AgentRequest, AgentTool, allowed, ToolCall, A
 import { EditReview, mergeProposal, nextPending, replacementRange, reviewRanges, reviewStops, undoCandidate } from '../../../../platform/codenith/common/review.js';
 import { Budget, BudgetChange, dollars, micros, Tariff } from '../../../../platform/codenith/common/budget.js';
 import { providers, withCredentials } from '../../../../platform/codenith/common/providers.js';
-import { PreviewAction, PreviewCapture, previewSizes } from '../../../../platform/codenith/common/preview.js';
+import { PreviewAction, PreviewCapture, previewPng, previewSizes } from '../../../../platform/codenith/common/preview.js';
 import { CloudPoint, ReviewVote, SharedThread, restoredTurns, syncDirection, threadSnapshot, validateShared } from '../../../../platform/codenith/common/threadSync.js';
 import { cloudActions, cloudArgs, installs, validBranch, validRepository, validSecret } from '../../../../platform/codenith/common/cloudEnvironment.js';
 import { SshProject, SshReview, SshSync, sshArgs, validDirectory, validHost } from '../../../../platform/codenith/common/sshProject.js';
@@ -96,6 +96,7 @@ interface LiveTool extends AgentTool {
 	current: () => boolean;
 }
 interface Request {
+	png?: string;
 	key?: string;
 	researchOnly?: boolean;
 	assignments?: Assignment[];
@@ -794,6 +795,50 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				this.select(parent);
 				this.extra.set(name, { kind: 'thread', name, sources: child.turns.flatMap(turn => turn.sources ?? []), text: child.turns.map(turn => turn.prompt + '\n' + turn.answer).join('\n').slice(-4000) });
 				this.publish();
+				return;
+			}
+			case 'generateAsset':
+			case 'savePng':
+			case 'attachPng': {
+				if (!sender || sender !== this.agent || request.id !== this.current?.id) { return; }
+				const session = this.current;
+				const root = this.root;
+				const current = () => this.root === root && this.current === session && this.agent === sender && this.trust.isWorkspaceTrusted();
+				if (request.type === 'generateAsset') {
+					const imagePrompt = request.prompt?.trim();
+					try {
+						if (!imagePrompt || imagePrompt.length > 600) { return; }
+						if (!(await this.dialogs.confirm({
+							message: t("Send this image prompt to the local generator?"),
+							detail: 'http://127.0.0.1:7860/sdapi/v1/txt2img\n\n' + imagePrompt,
+							primaryButton: t("Generate image")
+						})).confirmed || !current()) { return; }
+						const png = await this.channel.call<string>('generateAsset', { root, imagePrompt });
+						if (current()) { void sender.postMessage({ type: 'generated', key: request.key, png }); }
+					} finally { void sender.postMessage({ type: 'generationDone', key: request.key }); }
+					return;
+				}
+				const png = request.png;
+				if (!previewPng(png)) { this.warn(t("Choose a PNG, JPEG or WebP image up to 2 MiB.")); return; }
+				if (request.type === 'savePng') {
+					const file = URI.joinPath(URI.file(root), 'visual-' + generateUuid().slice(0, 12) + '.png');
+					if (!(await this.dialogs.confirm({ message: t("Save a new PNG in this project?"), detail: file.fsPath, primaryButton: t("Save PNG") })).confirmed || !current()) { return; }
+					await this.fileService.createFile(file, decodeBase64(png.slice('data:image/png;base64,'.length)), { overwrite: false });
+					this.notifications.info(t("Saved {0}", file.fsPath));
+					return;
+				}
+				if (this.activeTask || this.extra.size >= 8 || [...this.extra.values()].filter(item => item.kind === 'image').length >= 2) {
+					this.warn(t("Finish the active request and leave room for a screenshot.")); return;
+				}
+				if (!(await this.dialogs.confirm({
+					message: t("Attach this screenshot to the next message?"),
+					detail: t("When you send, the selected model can receive everything visible in this image. Review the draft first."),
+					primaryButton: t("Attach screenshot")
+				})).confirmed || !current() || this.activeTask || this.extra.size >= 8) { return; }
+				const name = t("Screenshot") + ' · ' + generateUuid().slice(0, 6);
+				this.extra.set(name, { kind: 'image', name, text: png });
+				this.publish();
+				void sender.postMessage({ type: 'attachedPng', key: request.key });
 				return;
 			}
 			case 'preview': {

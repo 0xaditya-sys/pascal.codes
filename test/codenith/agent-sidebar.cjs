@@ -261,3 +261,66 @@ test('Responsive previews use real layout sizes, reopen the inspector and keep r
 	assert.equal(await page.locator('#network pre').textContent(), '');
 	assert.deepEqual(errors, []);
 });
+
+test('Visual studio pins notes, compares real pixels, checks DOM and drafts only after attachment confirmation', async ctx => {
+	const { page, errors } = await openAgent(ctx);
+	const receive = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })), data);
+	const click = selector => page.locator('#' + selector).click();
+	const sent = () => page.evaluate(() => window.sent.at(-1));
+	const state = { type: 'state', trusted: true, mode: 'agent', folders: [], root: 'Demo', files: [], slots: 3,
+		workers: [], turns: [], model: 'Local Tools', checks: [] };
+	await receive(state);
+	await click('previewToggle');
+	await click('studio summary');
+	await click('pattern');
+	await click('saveArt');
+	assert.match((await sent()).png, /^data:image\/png;base64,iVBOR/);
+	await page.locator('#artPrompt').fill('Landscape');
+	await click('generateArt');
+	assert.equal((await sent()).prompt, 'Landscape');
+	await click('studio summary');
+	await page.locator('#address').fill('http://localhost:3131/');
+	await page.locator('#address').press('Enter');
+	await click('inspect');
+	const fixture = async (color, element) => {
+		const image = await page.evaluate(color => {
+			const canvas = document.createElement('canvas');
+			canvas.width = 320; canvas.height = 120;
+			const ctx = canvas.getContext('2d');
+			ctx.fillStyle = color; ctx.fillRect(0, 0, 320, 120);
+			return canvas.toDataURL();
+		}, color);
+		await receive({ type: 'capture', width: 320, height: 120, image, logs: [], element });
+		await receive({ type: 'captureDone' });
+		await page.locator('#shot').evaluate(el => el.decode());
+	};
+	await fixture('white');
+	await click('visualTests summary');
+	await click('baseline');
+	await click('compareShot');
+	assert.match(await page.locator('#pixelResult').innerText(), /^0 pixels/);
+	await click('shot');
+	const element = { selector: '#buy', text: 'Buy', color: 'white', path: [1, 0], properties: { padding: '16px' }, parents: ['body'], children: ['span'], x: 0, y: 0, width: 1, height: 1 };
+	await fixture('black', element);
+	await click('compareShot');
+	assert.match(await page.locator('#pixelResult').innerText(), /^38400 pixels/);
+	await click('domInfo summary');
+	assert.match(await page.locator('#computed').innerText(), /padding: 16px/);
+	await click('addTest');
+	await page.locator('#note').fill('Use mint');
+	await click('markShot');
+	assert.equal(await page.locator('#pins span').count(), 1);
+	await click('toCode');
+	const { type, png, key } = await sent();
+	assert.equal(type, 'attachPng');
+	assert.match(png, /^data:image\/png/);
+	assert.equal(await page.locator('#prompt').inputValue(), '');
+	await receive({ type: 'attachedPng', key });
+	assert.match(await page.locator('#prompt').inputValue(), /Recreate the attached/);
+	await click('runTests');
+	assert.deepEqual((await sent()).preview.checks, [{ path: [1, 0], selector: '#buy', text: 'Buy' }]);
+	await receive({ ...state, trusted: false });
+	assert.equal(await page.locator('#pins span').count(), 0);
+	assert.equal(await page.locator('#art').getAttribute('src'), null);
+	assert.deepEqual(errors, []);
+});

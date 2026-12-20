@@ -589,6 +589,7 @@
 		}
 		if (changed || !next.trusted || next.mode !== state?.mode) { paths = undefined; closeMenu(); }
 		if (!next.trusted || (state && (next.root !== state.root || (state.id && next.id !== state.id)))) {
+			clearVisuals();
 			stopInspecting();
 			iframe.removeAttribute('src');
 			iframe.hidden = true;
@@ -858,6 +859,7 @@
 				history.splice(++pointer);
 				history.push(url.href);
 			}
+			if (url.href !== iframe.getAttribute('src')) { clearTests(); }
 			address.value = url.href;
 			stopInspecting();
 			iframe.src = url.href;
@@ -895,6 +897,7 @@
 	}
 	function changeSize(next, orientation) {
 		if (size === next && rotated === orientation) { return; }
+		clearTests();
 		const restart = inspecting;
 		stopInspecting();
 		size = next;
@@ -907,14 +910,202 @@
 	new ResizeObserver(fitPreview).observe(stage);
 	let inspecting = false;
 	let capturing = false;
+	let lastAction;
 	let target;
 	let point;
 	let paint;
 	let interaction = false;
+	let baseline;
+	let generation;
+	let attachment;
+	let checks = [];
+	let marks = [];
+	function clearVisuals() {
+		generation = attachment = undefined;
+		$('art').removeAttribute('src');
+		$('art').hidden = $('saveArt').disabled = true;
+		$('generateArt').disabled = false;
+		$('artPrompt').value = '';
+		clearTests();
+		clearMarks();
+	}
+	function clearMarks() {
+		marks = [];
+		$('pins').replaceChildren();
+		$('notes').replaceChildren();
+		$('clearMarks').hidden = true;
+	}
+	function clearTests() {
+		baseline = undefined;
+		checks = [];
+		$('runTests').disabled = $('compareShot').disabled = true;
+		$('uiResults').replaceChildren();
+		$('pixelResult').textContent = '';
+		$('pixelDiff').hidden = true;
+		$('pixelDiff').width = 0;
+	}
+	function writeDraft(message) {
+		prompt.value = [prompt.value.trim(), message].filter(Boolean).join('\n\n');
+		send('cloudDraft', { id: state.id, prompt: prompt.value });
+		if (window.innerWidth <= 680 || document.body.classList.contains('wide-browser')) { switchPreview(false); }
+		resize();
+		prompt.focus();
+	}
+	function canvas(width, height) {
+		const el = document.createElement('canvas');
+		el.width = width;
+		el.height = height;
+		return el;
+	}
+	function raster(annotated) {
+		const shot = $('shot');
+		if (!inspecting || capturing || !shot.complete || !shot.naturalWidth) { return; }
+		const result = canvas(shot.naturalWidth, shot.naturalHeight);
+		const ctx = result.getContext('2d', { willReadFrequently: true });
+		ctx.drawImage(shot, 0, 0);
+		if (annotated) {
+			ctx.font = 'bold 15px sans-serif';
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'middle';
+			marks.forEach(({ x, y }, i) => {
+				const cx = Math.max(15, Math.min(result.width - 15, result.width * x));
+				const cy = Math.max(15, Math.min(result.height - 15, result.height * y));
+				ctx.beginPath();
+				ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+				ctx.fillStyle = '#1654b9';
+				ctx.fill();
+				ctx.strokeStyle = '#fff';
+				ctx.lineWidth = 2;
+				ctx.stroke();
+				ctx.fillStyle = '#fff';
+				ctx.fillText(String(i + 1), cx, cy);
+			});
+			if (marks.length) {
+				const lines = marks.flatMap((m, i) => ((i + 1) + '. ' + m.note).match(new RegExp('.{1,' + Math.max(8, Math.floor((result.width - 32) / 11)) + '}', 'gu')) || []);
+				const annotatedImage = canvas(result.width, result.height + 24 + lines.length * 20);
+				const block = annotatedImage.getContext('2d');
+				block.fillStyle = '#14223a';
+				block.fillRect(0, 0, annotatedImage.width, annotatedImage.height);
+				block.drawImage(result, 0, 0);
+				block.fillStyle = '#fff';
+				block.font = '14px sans-serif';
+				lines.forEach((line, i) => block.fillText(line, 16, result.height + 24 + i * 20, result.width - 32));
+				return annotatedImage;
+			}
+		}
+		return result;
+	}
+	$('markShot').onclick = () => {
+		const note = $('note').value.trim();
+		if (!target || !point || !note || capturing || marks.length >= 10) { toast(label('pinHelp')); return; }
+		const marker = node('span', 'marker', String(marks.length + 1));
+		marker.style.left = (point.x * 100) + '%';
+		marker.style.top = (point.y * 100) + '%';
+		$('pins').append(marker);
+		marks.push({ ...point, note });
+		$('notes').append(node('li', '', note));
+		$('clearMarks').hidden = false;
+		$('note').value = '';
+	};
+	$('clearMarks').onclick = clearMarks;
+	function savePng(png) {
+		if (png && state?.trusted) { send('savePng', { id: state.id, png }); }
+	}
+	$('saveShot').onclick = () => savePng(raster(true)?.toDataURL());
+	$('toCode').onclick = () => {
+		const png = raster(true)?.toDataURL();
+		if (!png) { return; }
+		attachment = String(Date.now());
+		send('attachPng', { id: state.id, png, key: attachment });
+	};
+	$('baseline').onclick = () => {
+		const image = raster(false);
+		if (!image) { return; }
+		baseline = image;
+		$('compareShot').disabled = false;
+		$('pixelDiff').hidden = true;
+		$('pixelResult').textContent = label('savedBaseline') + ' · ' + image.width + ' × ' + image.height;
+	};
+	$('compareShot').onclick = () => {
+		const image = raster(false);
+		if (!baseline || !image || image.width !== baseline.width || image.height !== baseline.height) { return; }
+		const { width, height } = image;
+		const prior = baseline.getContext('2d').getImageData(0, 0, width, height).data;
+		const current = image.getContext('2d').getImageData(0, 0, width, height);
+		const pixels = current.data;
+		let count = 0;
+		for (let i = 0; i < pixels.length; i += 4) {
+			const changed = Math.max(Math.abs(prior[i] - pixels[i]), Math.abs(prior[i+1] - pixels[i+1]), Math.abs(prior[i+2] - pixels[i+2]), Math.abs(prior[i+3] - pixels[i+3])) > 8;
+			if (changed) {
+				count++;
+				pixels[i] = 255; pixels[i+1] = 45; pixels[i+2] = 110; pixels[i+3] = 255;
+			} else { pixels[i+3] = 95; }
+		}
+		const diff = $('pixelDiff');
+		diff.width = width;
+		diff.height = height;
+		diff.getContext('2d').putImageData(current, 0, 0);
+		diff.hidden = false;
+		$('pixelResult').textContent = count + ' ' + label('pixelsChanged') + ' · ' + (count * 100 / (width * height)).toFixed(2) + '%';
+	};
+	$('clearTests').onclick = clearTests;
+	function showTests(results) {
+		$('uiResults').replaceChildren(...checks.map((item, i) => {
+			const status = !results ? '○' : results[i] ? '✓' : '✗';
+			return node('li', '', status + ' ' + item.selector + ' · ' + JSON.stringify(item.text));
+		}));
+	}
+	$('addTest').onclick = () => {
+		if (capturing || !target?.path || target.path.length > 64 || checks.length >= 16) { return; }
+		checks.push({ path: target.path, selector: target.selector, text: target.text });
+		$('runTests').disabled = false;
+		$('addTest').disabled = checks.length >= 16;
+		showTests();
+	};
+	$('runTests').onclick = () => capture('verify', { checks });
+	$('scrollUp').onclick = () => capture('scroll', { index: -1 });
+	$('scrollDown').onclick = () => capture('scroll', { index: 1 });
+	$('upNode').onclick = () => capture('parent');
+	$('applyCss').onclick = () => capture('style', { property: $('cssName').value, value: $('cssValue').value });
+	$('resetCss').onclick = () => { paint = undefined; capture('reset'); };
+	$('fillColor').onchange = () => capture('style', { property: 'background-color', value: $('fillColor').value });
+	function displayArt(png) {
+		$('art').src = png;
+		$('art').hidden = $('saveArt').disabled = false;
+	}
+	$('pattern').onclick = () => {
+		const banner = canvas(1200, 480);
+		const ctx = banner.getContext('2d');
+		const gradient = ctx.createLinearGradient(0, 0, 1100, 400);
+		gradient.addColorStop(0, $('artFrom').value);
+		gradient.addColorStop(1, $('artTo').value);
+		ctx.fillStyle = gradient;
+		ctx.fillRect(0, 0, 1200, 480);
+		ctx.strokeStyle = '#ffffff55';
+		for (let i = 0; i < 48; i++) {
+			ctx.beginPath();
+			ctx.moveTo(0, 215 + i * 7);
+			ctx.bezierCurveTo(320, -245 + i * 12, 760, 760 - i * 13, 1200, 64 + i * 8);
+			ctx.stroke();
+		}
+		displayArt(banner.toDataURL());
+	};
+	$('generateArt').onclick = () => {
+		const text = $('artPrompt').value.trim();
+		if (!text || !state?.trusted || generation) { $('artPrompt').focus(); return; }
+		generation = String(Date.now());
+		$('generateArt').disabled = true;
+		send('generateAsset', { id: state.id, key: generation, prompt: text });
+	};
+	$('saveArt').onclick = () => savePng($('art').getAttribute('src'));
+
 	function stopInspecting() {
 		if (!inspecting) { return; }
 		inspecting = false;
 		target = point = paint = undefined;
+		clearMarks();
+		$('computed').textContent = $('ancestors').textContent = $('selector').textContent = $('description').textContent = '';
+		$('children').replaceChildren();
 		$('network').hidden = true;
 		$('network').querySelector('pre').textContent = '';
 		$('console').textContent = '';
@@ -932,6 +1123,7 @@
 	function capture(action, details = {}) {
 		if (!inspecting || capturing || !state?.trusted || !history[pointer]) { return; }
 		capturing = true;
+		lastAction = action;
 		$('inspector').setAttribute('aria-busy', 'true');
 		send('preview', { preview: { action, url: history[pointer], size: size === 'fit' ? 'desktop' : size, rotated, ...details } });
 	}
@@ -970,13 +1162,10 @@
 	};
 	$('annotate').onclick = () => {
 		if (!target || capturing) { return; }
+		const changes = Object.entries(target.changes || {}).map(([k, v]) => k + ': ' + v).join('; ');
 		const note = [label('element') + ' · ' + target.selector, JSON.stringify(target.text),
-			paint && label('style') + ' ' + paint, $('note').value.trim()].filter(Boolean).join('\n');
-		prompt.value = [prompt.value.trim(), note].filter(Boolean).join('\n\n');
-		send('cloudDraft', { id: state.id, prompt: prompt.value });
-		if (window.innerWidth <= 680 || document.body.classList.contains('wide-browser')) { switchPreview(false); }
-		resize();
-		prompt.focus();
+			changes || (paint && label('style') + ' ' + paint), $('note').value.trim()].filter(Boolean).join('\n');
+		writeDraft(note);
 	};
 	function showCapture(data) {
 		if (!inspecting) { return; }
@@ -988,8 +1177,22 @@
 		$('console').textContent = data.logs.join('\n');
 		$('console').hidden = !data.logs.length;
 		target = data.element;
+		$('pixelDiff').hidden = true;
+		$('pixelResult').textContent = baseline ? label('savedBaseline') : '';
+		$('addTest').disabled = !target?.path || target.path.length > 64 || checks.length >= 16;
+		$('markShot').disabled = !target || !point;
+		showTests(data.results);
+		if (lastAction === 'scroll' || lastAction === 'open') { clearMarks(); }
 		$('annotation').hidden = $('outline').hidden = !target;
 		if (!target) { return; }
+		$('ancestors').textContent = (target.parents || []).join(' › ');
+		$('upNode').disabled = !target.parents?.length;
+		$('computed').textContent = Object.entries(target.properties || {}).map(([k, v]) => k + ': ' + v).join('\n');
+		$('children').replaceChildren(...(target.children || []).map((name, index) => {
+			const control = node('button', '', name);
+			control.onclick = () => capture('child', { index });
+			return control;
+		}));
 		$('selector').textContent = target.selector;
 		$('description').textContent = target.text + ' · ' + target.color;
 		for (const [prop, key] of [['left', 'x'], ['top', 'y'], ['width', 'width'], ['height', 'height']]) {
@@ -1240,6 +1443,14 @@
 				if (!stream.isConnected) { entry.append(stream); }
 				if (follow) { scroll.scrollTop = scroll.scrollHeight; }
 			}
+		}
+		if (state?.trusted && event.data?.key && event.data.key === generation) {
+			if (event.data.type === 'generated') { displayArt(event.data.png); }
+			if (event.data.type === 'generationDone') { generation = undefined; $('generateArt').disabled = false; }
+		}
+		if (state?.trusted && event.data?.type === 'attachedPng' && attachment && event.data.key === attachment) {
+			attachment = undefined;
+			writeDraft(label('recreate'));
 		}
 		if (event.data?.type === 'capture') { showCapture(event.data); }
 		if (event.data?.type === 'captureDone') { capturing = false; $('inspector').setAttribute('aria-busy', 'false'); }

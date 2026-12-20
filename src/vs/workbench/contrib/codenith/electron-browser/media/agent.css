@@ -476,3 +476,22 @@ body.split.wide-browser aside,body.split.wide-browser main { display: none; }
 #network { border-block: 1px solid var(--edge); color: var(--soft); padding: 8px 0; font-size: .9rem; }
 #network summary { cursor: pointer; }
 #network pre { max-height: 18vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Local browser workspace */
+#studio, #visualTools, #domInfo { border-block: 1px solid var(--edge); padding: 8px 0; font-size: .92rem; }
+#studio { padding-inline: 12px; max-height: 40vh; overflow: auto; flex-shrink: 0; }
+#preview summary { cursor: pointer; color: var(--soft); }
+#preview .inspect-controls { flex-wrap: wrap; gap: 6px; }
+#preview input[type=color] { width: 30px; height: 24px; vertical-align: middle; cursor: pointer; }
+#artPrompt, #cssName, #cssValue { min-width: 0; background: var(--canvas); color: inherit; font: inherit; padding: 5px; border: 1px solid var(--edge); border-radius: 6px; }
+#artPrompt { flex: 1; min-width: 110px; }
+#cssValue { width: 58px; }
+#art, #pixelDiff { display: block; max-width: 100%; margin: 8px auto 0; border-radius: 6px; }
+#art { max-height: 22vh; }
+#pixelResult { color: var(--accent); }
+#visualTools ol, #domInfo pre, #domInfo code { overflow-wrap: anywhere; white-space: pre-wrap; }
+#visualTools ol:empty { display: none; }
+#pins { position: absolute; inset: 0; pointer-events: none; }
+.marker { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 600; border: 2px solid white; background: #1654b9; color: white; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; }
+#children button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--canvas); }
+#inspector[aria-busy=true] #visualTools, #inspector[aria-busy=true] #annotation { pointer-events: none; opacity: .65; }

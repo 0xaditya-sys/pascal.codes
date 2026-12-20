@@ -8,7 +8,19 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 4 in development
+## 1.0.0 Preview 4
+
+[Preview 4 downloads and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.4)
+
+### Browser and visual development
+
+Open **Toggle Preview** in Agent with a trusted local project. Enter the URL of a running development server. The live pane follows the app's own hot reload. **Inspect** opens an independent session. Use **Click** to interact, the arrows to scroll, and **Capture** to update the screenshot after asynchronous changes. Clicks can change real local data.
+
+- **Select** an element and expand **DOM and computed CSS**. Move to its parent or children, inspect typography and spacing, and try colors, padding, margins, gap, font size or radius. **Reset element** undoes these overrides. **Add to Prompt** drafts the selected text, selector, changes and note for a code review. Temporary styles do not edit files.
+- Enter a note and choose **Pin note** to mark up to ten locations. **Save PNG** confirms a new file in the project root with numbered pins and a legend. Pins are fixed to screenshot coordinates. Clear them after content moves.
+- **Screenshot to code** asks before attaching the image and prepares an editable request. Review private content, choose a vision-capable provider and send when ready. A provider may charge for images. The screenshot is held in memory for the next request. Only the attachment name enters local turn metadata. Use **@image** for an existing design file. Review each proposed change before applying it.
+- Under **Visual and UI tests**, set a baseline, make a change, capture again and compare. Pink marks pixels whose largest channel change exceeds 8 out of 255. The comparison excludes pins. **Expect selected text** records up to 16 visible elements by DOM position, selector and text. **Run checks** reruns these assertions without clicking. Reload and inspect the same URL to retest a fix. Changing page address or viewport clears the local test set. Animations and updated data can affect results.
+- **Image studio** creates a two-color PNG banner offline. **Generate image** optionally sends just the reviewed prompt to a local Stable Diffusion WebUI API on port 7860 for a 512 × 512 PNG. Start a trusted local service with its API enabled first. Generation times out after two minutes. Saving an image is a separate confirmation. PNGs for saving and attaching are limited to 2 MiB.
 
 ### Responsive browser previews
 

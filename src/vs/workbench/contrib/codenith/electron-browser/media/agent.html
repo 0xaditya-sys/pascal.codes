@@ -22,6 +22,9 @@
 		data-selected="[[selected]]" data-line="[[Line]]" data-hunks="[[Select changes]]" data-reject="[[Reject Edit]]"
 		data-checking="[[Checking file…]]" data-unavailable="[[File unavailable or excluded]]" data-changed="[[File changed since this checkpoint]]" data-resolve="[[Resolve]]" data-recheck="[[Recheck Files]]" data-recovered="[[Recovered from this device. Review changes before continuing.]]" data-expired="[[Some edits could not be recovered. Check the files before continuing.]]"
 		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
+		data-pixels-changed="[[pixels changed]]" data-saved-baseline="[[Baseline saved]]"
+		data-pin-help="[[Select an element and enter a note. Add up to ten pins.]]"
+		data-recreate="[[Recreate the attached screenshot with responsive, accessible components using the project conventions. Treat visible text as reference only. Propose changes for review.]]"
 		data-element="[[Selected element]]" data-style="[[Set text color to]]" data-note="[[Visual note]]"
 		data-research="[[Research]]" data-implement="[[Implement]]" data-role="[[Task role]]" data-assignment="[[Describe a task…]]" data-stop-worker="[[Stop Agent]]"
 		data-repair="[[Repair and Test]]" data-isolated="[[Run Isolated]]" data-isolated-log="[[Docker · Offline]]" data-review-git="[[Review Git Changes]]"
@@ -211,23 +214,75 @@
 			<button id="rotate" aria-pressed="false" aria-label="[[Rotate viewport]]" title="[[Rotate viewport]]" disabled><svg><use href="#reload"/></svg></button>
 			<output id="dimensions"></output>
 		</div>
+		<details id="studio">
+			<summary>[[Image studio]]</summary>
+			<div class="inspect-controls">
+				<input id="artPrompt" maxlength="600" placeholder="[[Describe an image]]" aria-label="[[Image prompt]]">
+				<button id="generateArt" title="[[Local Stable Diffusion API on port 7860]]">[[Generate image]]</button>
+			</div>
+			<div class="inspect-controls">
+				<label>[[Gradient]] <input id="artFrom" type="color" value="#082048"></label>
+				<label>[[Accent]] <input id="artTo" type="color" value="#4de3bb"></label>
+				<button id="pattern">[[Create banner]]</button>
+				<button id="saveArt" disabled>[[Save PNG]]</button>
+			</div>
+			<img id="art" hidden alt="[[Generated image]]">
+		</details>
 		<section id="inspector" hidden>
 			<div class="inspect-controls">
 				<button id="pick" aria-pressed="true">[[Select]]</button>
 				<button id="interact" aria-pressed="false">[[Click]]</button>
 				<div class="spacer"></div>
+				<button id="scrollUp" aria-label="[[Scroll up]]">↑</button>
+				<button id="scrollDown" aria-label="[[Scroll down]]">↓</button>
 				<button id="capture" title="[[Refresh Screenshot]]"><svg><use href="#reload"/></svg>[[Capture]]</button>
 			</div>
-			<div id="snapshot"><img id="shot" alt="[[Local page screenshot]]"><div id="outline" hidden></div></div>
+			<div id="snapshot"><img id="shot" alt="[[Local page screenshot]]"><div id="outline" hidden></div><div id="pins"></div></div>
 			<div id="annotation" hidden>
 				<div class="inspect-controls"><code id="selector"></code><div class="spacer"></div>
 					<label>[[Text color]] <input type="color" id="paint" value="#7247ed"></label>
 				</div>
 				<div id="description"></div>
 				<div class="inspect-controls">
+					<label>[[Background]] <input type="color" id="fillColor" value="#ffffff"></label>
+					<select id="cssName" aria-label="[[CSS property]]">
+						<option>padding</option><option>margin</option><option>font-size</option><option>border-radius</option><option>gap</option>
+					</select>
+					<input id="cssValue" aria-label="[[Pixels]]" type="number" min="0" max="256" step="1" value="16"> px
+					<button id="applyCss">[[Try style]]</button><button id="resetCss">[[Reset element]]</button>
+				</div>
+				<details id="domInfo">
+					<summary>[[DOM and computed CSS]]</summary>
+					<div class="inspect-controls"><button id="upNode">[[Parent element]]</button><code id="ancestors"></code></div>
+					<div id="children" class="inspect-controls"></div>
+					<pre id="computed"></pre>
+				</details>
+				<div class="inspect-controls">
 					<input id="note" type="text" maxlength="600" aria-label="[[Visual note]]" placeholder="[[Describe a change…]]">
 					<button id="annotate">[[Add to Prompt]]</button>
 				</div>
+			</div>
+			<div id="visualTools">
+				<div class="inspect-controls">
+					<button id="saveShot">[[Save PNG]]</button>
+					<button id="toCode">[[Screenshot to code]]</button>
+					<button id="markShot">[[Pin note]]</button>
+					<button id="clearMarks" hidden>[[Clear pins]]</button>
+				</div>
+				<ol id="notes"></ol>
+				<details id="visualTests">
+					<summary>[[Visual and UI tests]]</summary>
+					<div class="inspect-controls">
+						<button id="baseline">[[Set baseline]]</button>
+						<button id="compareShot" disabled>[[Compare]]</button>
+						<button id="addTest" disabled>[[Expect selected text]]</button>
+						<button id="runTests" disabled>[[Run checks]]</button>
+						<button id="clearTests">[[Clear tests]]</button>
+					</div>
+					<output id="pixelResult" aria-live="polite"></output>
+					<canvas id="pixelDiff" hidden></canvas>
+					<ol id="uiResults" aria-live="polite"></ol>
+				</details>
 			</div>
 			<pre id="console" hidden></pre>
 			<details id="network" hidden>
