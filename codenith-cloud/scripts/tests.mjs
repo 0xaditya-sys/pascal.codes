@@ -1071,3 +1071,109 @@ test('invitation codes expire, are single-use under contention and disappear on 
 	assert.equal((await call({action:'teamList'},'first')).teams.length,0);
 	assert.equal((await call({action:'teamList'},'second')).teams.length,0);
 });
+
+async function projectTeam(ctx) {
+	const {call,env}=fixture(ctx);
+	const files={'app.js':'// TODO check   \n','readme.md':'Hello  ','private.txt':'personal only'};
+	const space=(await call({action:'create',name:'Source',files})).id;
+	const team=(await call({action:'teamCreate',name:'Engineering'})).id;
+	const send=(action,fields={},user)=>call({action,team,...fields},user);
+	const add=async(label,role='editor')=>{
+		const {code,id}=await send('teamInvite',{label,role});
+		assert.equal((await send('teamJoin',{code},label)).status,200);
+		return id;
+	};
+	const a=await add('Alex'),b=await add('Blair');
+	await add('Pat','viewer');
+	const share={name:'App',space,rev:1,paths:['app.js','readme.md'],confirm:true};
+	assert.equal((await send('teamShare',{...share,confirm:false})).status,403);
+	assert.equal((await send('teamShare',share,'Alex')).status,403);
+	assert.equal((await send('teamShare',{...share,rev:2})).status,409);
+	const project=(await send('teamShare',share)).id;
+	assert.ok(project);
+	const draft=async()=>{
+		const task=(await send('teamDraft',{title:'Review app'})).id;
+		assert.equal((await send('teamAssign',{task,project,assignee:a,reviewer:b,version:1})).status,200);
+		return task;
+	};
+	const task=await draft();
+	const act=(action,fields={},user)=>send(action,{task,...fields},user);
+	const tick=async()=>{
+		await env.DB.prepare('UPDATE team_tasks SET next_step=0 WHERE id=?').bind(task).run();
+		return act('teamDetail');
+	};
+	return {call,send,act,task,team,project,a,b,files,tick,draft,env};
+}
+
+test('share only selected files, protect comments and revoke access to sessions and artifacts',async ctx=>{
+	const {act,send,project,a,team,task,call}=await projectTeam(ctx);
+	const result=await send('teamProject',{project},'Pat');
+	assert.deepEqual(Object.keys(result.files),['app.js','readme.md']);
+	assert.equal((await act('teamDetail',{},'outsider')).status,404);
+	for (const action of ['teamComment','teamAssign','teamPropose','teamReview','teamSteer']) {
+		assert.equal((await act(action,{version:2},'Pat')).status,403);
+	}
+	assert.equal((await act('teamComment',{body:'Check this',author:'Owner'},'Alex')).status,200);
+	assert.equal((await act('teamDetail',{},'Pat')).comments[0].author,'Alex');
+	const other=(await call({action:'teamCreate',name:'Elsewhere'})).id;
+	assert.equal((await call({action:'teamDetail',team:other,task})).status,404);
+	assert.equal((await call({action:'teamProject',team:other,project})).status,404);
+	assert.equal((await send('teamRemove',{member:a})).status,200);
+	for (const action of ['teamDetail','teamComment','teamSteer','teamProject']) {
+		assert.equal((await act(action,{project},'Alex')).status,404);
+	}
+	assert.equal((await act('teamDetail')).assignee,null);
+	assert.equal((await send('teamUnshare',{project,confirm:true,rev:1})).status,200);
+	assert.equal((await call({action:'teamDetail',team,task})).status,404);
+});
+
+test('live steering pauses on handoff, rejects stale commands and checkpoints on the scheduler',async ctx=>{
+	const {act,project,a,b,tick,env,send,files,call}=await projectTeam(ctx);
+	const steer=(command,version,user='Alex')=>act('teamSteer',{command,version,rev:1,mode:command==='start'?'audit':'tidy'},user);
+	assert.equal((await steer('start',2)).status,200);
+	assert.equal((await steer('pause',2)).status,409);
+	assert.equal((await steer('pause',3)).status,200);
+	assert.equal((await tick()).cursor,0);
+	assert.equal((await steer('resume',4)).status,200);
+	assert.match((await tick()).report,/TODO/);
+	assert.equal((await steer('redirect',6)).status,200);
+	assert.equal((await act('teamAssign',{project,version:7,assignee:b,reviewer:a})).status,200);
+	assert.equal((await act('teamDetail')).status,'paused');
+	assert.equal((await steer('resume',8)).status,403);
+	assert.equal((await steer('resume',8,'Blair')).status,200);
+	assert.equal((await tick()).cursor,1);
+	await env.DB.prepare('UPDATE team_tasks SET next_step=0').bind().run();
+	await automation.scheduled({scheduledTime:Date.now()},env,{waitUntil(){}});
+	const review=await act('teamDetail',{},'Pat');
+	assert.equal(review.status,'review');
+	assert.deepEqual(review.proposal,{'app.js':'// TODO check\n','readme.md':'Hello'});
+	const approve={version:review.version,decision:'approved'};
+	assert.equal((await act('teamReview',approve,'Blair')).status,403);
+	assert.equal((await act('teamReview',approve)).status,403);
+	assert.equal((await act('teamAssign',{project,version:review.version,assignee:b,reviewer:'owner'})).status,200);
+	assert.equal((await act('teamReview',{...approve,version:review.version+1},'Alex')).status,403);
+	assert.equal((await act('teamReview',{...approve,version:review.version+1})).status,200);
+	assert.deepEqual((await send('teamProject',{project})).files,review.proposal);
+	assert.deepEqual((await call()).space.files,files);
+});
+
+test('review requests, conflicting proposals and revocation preserve the approved revision',async ctx=>{
+	const {act,draft,send,project,a,b,tick}=await projectTeam(ctx);
+	const second=await draft(), third=await draft();
+	const edit={path:'app.js',text:'v2',rev:1,version:2};
+	assert.equal((await act('teamPropose',edit,'Alex')).status,200);
+	assert.equal((await act('teamReview',{decision:'changes',version:3},'Blair')).status,200);
+	assert.equal((await act('teamPropose',{...edit,version:4},'Alex')).status,200);
+	assert.equal((await send('teamPropose',{...edit,task:second,text:'alternative'},'Alex')).status,200);
+	assert.equal((await send('teamSteer',{task:third,mode:'audit',version:2,command:'start',rev:1},'Alex')).status,200);
+	assert.equal((await act('teamReview',{version:5,decision:'approved'},'Blair')).status,200);
+	assert.equal((await send('teamReview',{task:second,version:3,decision:'approved'},'Blair')).status,409);
+	assert.equal((await send('teamProject',{project})).files['app.js'],'v2');
+	await send('teamRemove',{member:a});
+	await send('teamRemove',{member:b});
+	await tick();
+	const stopped=await send('teamDetail',{task:third});
+	assert.equal(stopped.status,'paused');
+	assert.equal(stopped.reviewer,'owner');
+	assert.equal(stopped.assignee,null);
+});

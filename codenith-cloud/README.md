@@ -6,14 +6,16 @@ Use Node 24 and run node --test scripts/tests.mjs in this folder to test the wor
 
 ## Team workspaces in Preview 4
 
-After migration 0021, open **Teams** in the private dashboard. The deployment must admit each participant under their own trusted gateway identity. Owner-only deployments remain single-user until configured for team members. Do not share gateway credentials.
+After applying migrations through 0022 and upgrading both workers, open **Teams** in the private dashboard. The deployment must admit each participant under their own trusted gateway identity. Owner-only deployments remain single-user until configured for team members. Do not share gateway credentials.
 
 1. Choose **Create team**, enter a name and choose an invitation role. A team may have 30 active or pending members.
 2. Enter a member label. Share the code privately with the intended teammate. Whoever redeems the code first obtains that role. Codes expire after 24 hours and only a digest is stored. Revoke unused codes under Members.
-3. The teammate selects **Join with code**. Owners and editors can add up to 100 shared draft titles per team and assign them to active editors. Viewers can read drafts and labels. Personal files, job results, provider tokens and execution rights remain private.
-4. Use **Refresh** to see new drafts or membership changes. Removing a member blocks future reads and writes and clears their assignments. Existing draft titles remain visible to the team. Previously displayed content cannot be recalled. Owner account deletion removes their teams. Other account deletions remove that person's memberships and authored drafts.
+3. The teammate selects **Join with code**. The owner opens a saved personal workspace, selects **Teams → Share saved files**, checks for secrets, picks the files and confirms. Each of up to ten shared copies has its own revision. Future personal edits stay private. Every member, including viewers, can read and copy shared files, reviews and comments.
+4. Owners and editors can **Add draft** and post comments. Open a task. The owner attaches a project, chooses an editor and a separate review owner, then selects **Save assignment**. Choose a new assignment to hand off a running check. This pauses the check so the next editor can resume. Use **Refresh** to reload the roster and task list.
+5. The assignee or team owner can start an offline audit or whitespace cleanup, pause, resume, cancel or redirect it to another file or operation. Redirecting restarts from the current shared revision. An open editor or owner task polls every 1.5 seconds. The separate automation worker also advances up to twelve due tasks by one file each minute when nobody is watching. Viewers cannot post, run, steer or approve.
+6. Choose a single file and **Edit one file** to submit a manual proposal. The assigned reviewer can request changes or approve a current proposal. The person who started or redirected the run or submitted the edit cannot approve it. Transfer review if needed. Approval changes only the team copy. A competing approval makes older proposals stale. Start again on the new revision.
 
-Shared project files, live job steering, comments and review handoffs remain in development.
+Each team has room for 100 tasks and each task can hold 100 comments. Removing a member revokes future access, clears their assignments, pauses their active tasks and returns their reviews to the owner. Existing comments remain. Previously displayed files cannot be recalled. **Stop sharing** removes that copy, tasks and comments. Owner account deletion removes their teams. Other account deletions remove that person's memberships, comments and authored tasks.
 
 ## Thread sync
 

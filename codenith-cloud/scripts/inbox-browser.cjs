@@ -50,9 +50,18 @@ async function teamSmoke(browser) {
 		await owner.click('#reloadTeams');
 		await owner.getByText('Check empty states · Alex',{exact:true}).waitFor();
 		assert.equal(await owner.inputValue('#inviteCode'),'');
+		await editor.locator('#sharedTasks button').click();
+		await editor.getByPlaceholder('Comment for this team').fill('Ready to review');
+		await editor.getByText('Post comment',{exact:true}).click();
+		await editor.locator('#workBody p').filter({hasText:'Ready to review'}).waitFor();
+		await owner.locator('#sharedTasks button').click();
+		await owner.locator('#workBody p').filter({hasText:'Ready to review'}).waitFor();
+		await owner.click('#closeWork');
+		await owner.waitForFunction(()=>!document.querySelector('#teamArea').inert);
 		owner.once('dialog',dialog=>dialog.accept());
 		await owner.locator('#members button').click();
 		await owner.getByText('Check empty states · Unassigned',{exact:true}).waitFor();
+		await editor.locator('#workPanel').waitFor({state:'hidden'});
 		await editor.click('#reloadTeams');
 		await editor.locator('#teamControls').waitFor({state:'hidden'});
 		assert.equal(await editor.locator('#sharedTasks .entry').count(),0);

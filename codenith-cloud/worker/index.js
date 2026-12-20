@@ -1,3 +1,6 @@
+import { advanceTeam, collaborate } from './team-projects.js';
+import { boardScript } from './team-board.js';
+export const stepTeams=db=>advanceTeam(db,agent);
 // Codenith Cloud runs behind a trusted Sites identity gateway. Never accept these headers directly on the public internet.
 const limit = 49152;
 const size = text => new TextEncoder().encode(text).length;
@@ -135,7 +138,9 @@ async function linked(db, user, key) {
 const sections = new Map([
 	['teams',['id,name,created',10]],
 	['team_members',['id,team,label,role,expires',40]],
-	['team_tasks',['id,team,title,assignee,created',100]],
+	['team_tasks',['id,team,title,assignee,created,project,reviewer,version,status',100]],
+	['team_projects',['id,team,name,files,rev,created',8]],
+	['team_comments',['id,team,task,author,body,created',60]],
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
 	['subscriptions', ['id,space,source,kind,repository,clock,zone,created,delegate_id', 80]],
@@ -534,7 +539,7 @@ async function health(db,user) {
 	}
 }
 
-// Teams share explicit drafts only. Membership never grants access to personal workspaces.
+// Teams share selected copies and task artifacts. Membership never grants access to personal workspaces.
 async function teamAction(db,user,input) {
 	const {action}=input;
 	const team=String(input.team ?? '');
@@ -572,10 +577,11 @@ async function teamAction(db,user,input) {
 		const members=await query(db,`SELECT id,label,role,expires,code_hash IS NOT NULL AS pending FROM team_members
 			WHERE team=? AND (code_hash IS NULL OR (owner=? AND expires>?)) AND ${canRead} ORDER BY label`,
 			team,user,now,team,user,user).all();
-		const tasks=await query(db,`SELECT id,title,assignee,created FROM team_tasks WHERE team=? AND ${canRead} ORDER BY created DESC LIMIT 100`,
+		const tasks=await query(db,`SELECT id,title,assignee,created,project,reviewer,version,status FROM team_tasks WHERE team=? AND ${canRead} ORDER BY created DESC LIMIT 100`,
 			team,team,user,user).all();
 		requireValue(await query(db,'SELECT 1 WHERE '+canRead,team,user,user).first(),'Team unavailable.',404);
-		return json({members:members.results,tasks:tasks.results});
+		const projects=await query(db,'SELECT id,name,rev FROM team_projects WHERE team=? AND '+canRead+' ORDER BY name',team,team,user,user).all();
+		return json({members:members.results,tasks:tasks.results,projects:projects.results});
 	}
 	if (action==='teamDraft') {
 		const assignee=input.assignee ?? null;
@@ -589,6 +595,9 @@ async function teamAction(db,user,input) {
 			id,team,user,field('title',240),assignee,now,team,user,user,assignee,team,assignee,team).run();
 		requireValue(saved.meta.changes,'Check editor access, assignment and the 100-draft limit.',403);
 		return json({id},201);
+	}
+	if (!['teamInvite','teamRemove','teamDelete'].includes(action)) {
+		return collaborate(db,user,input,{json,requireValue,validate,agent});
 	}
 	const owner=await query(db,'SELECT id FROM teams WHERE id=? AND owner=?',team,user).first();
 	requireValue(owner,'Only the team owner can perform this action.',403);
@@ -1142,7 +1151,13 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 #syncTurns .row{justify-content:flex-start}#syncTurns summary{font-size:14px}#syncEvents{overflow-wrap:anywhere}
 #syncOpen.hasUpdates:after{content:"";background:#72ce9a;width:7px;height:7px;border-radius:50%;margin-left:auto}
 @media(max-width:620px){.diffGrid{grid-template-columns:minmax(0,1fr)}#syncCenter{padding:16px}#syncCenter select{width:100%}}
-#teamPanel{width:min(550px,94vw);max-height:92dvh;overflow:auto;overflow-wrap:anywhere}
+#workPanel{width:min(820px,94vw);overflow-wrap:anywhere;max-height:92dvh;overflow:auto}
+#workPanel .row{gap:8px;flex-wrap:wrap;margin:12px 0}
+#workPanel pre{white-space:pre-wrap;max-height:32vh;overflow:auto;padding:10px;border:1px solid var(--line)}
+#workPanel textarea{display:block;min-height:6em;width:100%;padding:10px;margin:8px 0;resize:vertical}
+#workPanel select{max-width:100%;padding:8px}
+#workPanel label{display:block;padding:5px 0}
+#teamPanel{width:min(640px,94vw);max-height:92dvh;overflow:auto;overflow-wrap:anywhere}
 #teamPanel .row{flex-wrap:wrap;gap:8px;margin:10px 0}
 #teamPanel h2{margin-top:18px}
 #teamPanel select,#teamPanel input{padding:8px;max-width:100%}
@@ -1183,7 +1198,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  </section>
  <dialog id="teamPanel">
   <div class="row"><strong>Team workspaces</strong><button id="teamDone">Done</button></div>
-  <p>Only shared draft titles and member labels appear here. Personal files, jobs and credentials stay private.</p>
+  <p>Share copies of selected files. Everyone on the team can read shared files, comments and reviews.</p>
   <div id="teamArea">
    <div class="row"><button id="addTeam">Create team</button><button id="joinTeam">Join with code</button><button id="reloadTeams">Refresh</button></div>
    <select id="teamSelect" aria-label="Team"></select>
@@ -1195,13 +1210,18 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
     <div id="inviteControls" hidden>
      <div class="row"><select aria-label="Invitation role" id="memberRole"><option value="viewer">Viewer</option><option value="editor">Editor</option></select><button id="inviteUser">Invite member</button><button id="deleteTeam" class="ghost">Delete team</button></div>
     </div>
-    <h2>Shared drafts</h2>
+    <h2>Shared projects</h2><div id="teamProjects"></div>
+    <h2>Tasks</h2>
     <div id="draftControls" hidden>
      <div class="row"><select id="assignMember" aria-label="Assign to"></select><button id="addDraft">Add draft</button></div>
     </div>
     <div id="sharedTasks"></div>
    </div>
   </div>
+ </dialog>
+ <dialog id="workPanel" aria-label="Team task">
+  <div class="row"><strong id="workTitle"></strong><button id="closeWork">Back to team</button></div>
+  <p id="workNote" role="status"></p><div id="workBody"></div>
  </dialog>
  <dialog id="env">
   <div class="row"><strong>Cloud environments</strong><button id="done">Done</button></div>
@@ -1892,10 +1912,10 @@ async function teamRequest(action,fields={}){
   const current=teams.find(t=>t.id===team) || teams[0];
   $('teamControls').hidden=!current;
   $('members').replaceChildren();
-  $('sharedTasks').replaceChildren();
+  $('sharedTasks').replaceChildren();$('teamProjects').replaceChildren();
   if(!current){return;}
   $('teamSelect').value=current.id;
-  const {members,tasks}=await request({action:'teamRead',team:current.id});
+  const {members,tasks,projects}=await request({action:'teamRead',team:current.id});
   $('inviteControls').hidden=current.role!=='owner';
   $('draftControls').hidden=current.role==='viewer';
   $('assignMember').replaceChildren(option('Unassigned',''));
@@ -1910,14 +1930,17 @@ async function teamRequest(action,fields={}){
    if(!m.pending && m.role==='editor'){$('assignMember').append(option(m.label,m.id));}
    $('members').append(row);
   }
+  teamProjects(current,projects);
   for(const task of tasks){
    const person=members.find(m=>m.id===task.assignee);
-   $('sharedTasks').append(el('p',task.title+' · '+(person?.label || 'Unassigned'),'entry'));
+   const item=el('div','','row entry');
+   item.append(el('span',task.title+' · '+(person?.label || 'Unassigned')),button('Open · '+task.status,()=>openWork(current,task,members,projects)));
+   $('sharedTasks').append(item);
   }
   if(!tasks.length){$('sharedTasks').append(el('p','No shared drafts yet.'));}
  }catch(error){
   $('teamControls').hidden=true;
-  $('sharedTasks').replaceChildren();
+  $('sharedTasks').replaceChildren();$('teamProjects').replaceChildren();
   $('members').replaceChildren();
   teamNote(error.message);
  }finally{teamBusy=false;$('teamArea').inert=false;}
@@ -1932,7 +1955,7 @@ teamPanel.onclose=()=>{
  $('inviteCode').value='';
  $('inviteCode').hidden=true;
  $('teamControls').hidden=true;
- $('sharedTasks').replaceChildren();
+ $('sharedTasks').replaceChildren();$('teamProjects').replaceChildren();
  $('members').replaceChildren();
 };
 $('teamSelect').onchange=$('reloadTeams').onclick=()=>teamRequest();
@@ -1953,8 +1976,9 @@ $('addDraft').onclick=()=>{
  if(title){teamRequest('teamDraft',{title,assignee:$('assignMember').value||null});}
 };
 $('deleteTeam').onclick=()=>{
- if(confirm('Delete this team, its invitations and all shared drafts?')){teamRequest('teamDelete',{confirm:true});}
+ if(confirm('Delete this team, its invitations, shared projects, tasks and comments?')){teamRequest('teamDelete',{confirm:true});}
 };
+${boardScript}
 const providers={github:'GitHub Issues',slack:'Slack',linear:'Linear',jira:'Jira Cloud',teams:'Microsoft Teams'};
 $('eventSource').onchange=()=>{
  const source=$('eventSource').value;

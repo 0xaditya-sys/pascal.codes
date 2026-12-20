@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // Public Worker entry point. Never forward an HTTP request to the private dashboard.
 import { receiveCommand, flushReplies } from './integrations.js';
-import { deliver } from './index.js';
+import { deliver, stepTeams } from './index.js';
 
 const minute=60000;
 const reply=status=>new Response(null,{status});
@@ -99,7 +99,7 @@ async function scheduled(controller,env,ctx) {
 
 export default {
 	async scheduled(controller,env,ctx) {
-		await Promise.all([scheduled(controller,env,ctx),flushReplies(env)]);
+		await Promise.all([scheduled(controller,env,ctx),flushReplies(env),stepTeams(env.DB)]);
 	},
 	async fetch(request,env,ctx) {
 		try { return await receive(request,env,ctx); }
