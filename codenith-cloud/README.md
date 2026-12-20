@@ -6,11 +6,14 @@ Use Node 24 and run node --test scripts/tests.mjs in this folder to test the wor
 
 ## Headless jobs in Preview 6
 
-This development build starts the jobs API. Apply migrations through 0025 and upgrade both workers. Open a saved workspace and choose **Background agent → Headless API tokens**. Choose audit or cleanup and confirm. Copy the token once and store it in a CI secret named `CODENITH_API_TOKEN`. Assign the HTTPS origin of your automation worker to `CODENITH_API_ORIGIN`. Run the following commands with Node 24 in this folder.
+Apply migrations through 0026 and upgrade both workers. Open a saved workspace and choose **Background agent → Headless API tokens**. Choose audit or cleanup. Grant cancellation and artifact downloads independently if needed, then confirm. Existing tokens keep their original permissions. Download access can reveal source text. Copy the token once and store it in a CI secret named `CODENITH_API_TOKEN`. Assign the HTTPS origin of your automation worker to `CODENITH_API_ORIGIN`. Run the following commands with Node 24 in this folder.
 
 ```sh
 node scripts/jobs-cli.mjs start audit build-104
 node scripts/jobs-cli.mjs status JOB_UUID
+node scripts/jobs-cli.mjs follow JOB_UUID
+node scripts/jobs-cli.mjs download JOB_UUID result.json
+node scripts/jobs-cli.mjs cancel OTHER_JOB_UUID
 ```
 
 For JavaScript, import `createJobsClient` from `./scripts/jobs-client.mjs`, call it with the origin and token, then await `client.start('audit', 'build-104')` and `client.status(id)`. Use a unique key for each intended run. Retry with the original key after network failure.
@@ -18,7 +21,14 @@ For JavaScript, import `createJobsClient` from `./scripts/jobs-client.mjs`, call
 - Send an empty POST to `/v1/jobs/audit` or `/v1/jobs/tidy` with an Authorization bearer token and an Idempotency-Key of 1–96 letters, digits, periods, underscores, colons or hyphens. The response contains a job ID. Repeated submissions by that token return the same ID. A changed saved revision produces HTTP 409 instead of scheduling a different run with the same key.
 - Send GET to `/v1/jobs/JOB_UUID` with the same bearer token. It returns the job ID, status, operation, revision and creation time while the job remains in history. The dashboard retains reports and cleanup proposals for review.
 - Each token lasts 24 hours, permits one operation in one workspace and can read only its own job statuses. Each workspace has up to eight active tokens. The API allows 60 requests per token per UTC minute, plus existing job quotas. HTTP 429 means the token request limit was reached. Pausing triggers prevents new API jobs. Revoking a token stops further requests. Already submitted jobs remain in the dashboard.
-- Streaming, API cancellation and artifact downloads are planned for subsequent work.
+- GET `/v1/jobs/JOB_UUID/events` returns server-sent events with increasing IDs and JSON data containing id, seq, status and created (milliseconds since epoch). Set Last-Event-ID to the last processed sequence number when reconnecting. Streams close after a terminal event, loss of access or about ten seconds. A new connection counts toward the request limit. No source text is streamed.
+- POST `/v1/jobs/JOB_UUID/cancel` with no body requires cancellation permission. These jobs stay queued for 2.5 seconds before starting so a client can cancel even a quick check. Cancelling twice is safe. A completed or failed job returns HTTP 409. Cancelling a running check discards its output.
+- GET `/v1/jobs/JOB_UUID/artifact` requires download permission and a completed job. The JSON attachment contains status metadata, a report and proposed file changes. A download never applies changes. The CLI writes a new file with owner-only permissions on Unix and refuses to overwrite an existing file.
+- Call `client.cancel(id)` or `client.artifact(id)` from JavaScript. Use `for await (const event of client.events(id, {after: 0}))` to consume updates. The client resumes short streams for up to 90 seconds. Pass an AbortSignal as `signal` to end the local subscription. This leaves the job running. The CLI prints one JSON line per event and exits unsuccessfully on failure or cancellation.
+
+### CI setup
+
+Copy [jobs-ci.example.yml](scripts/jobs-ci.example.yml) to `.github/workflows/codenith-saved-check.yml` and keep both client scripts at their original paths. Configure the repository variable `CODENITH_API_ORIGIN` and secret `CODENITH_API_TOKEN`. Run the workflow on the default branch with a matching operation. It checks the token's saved Cloud workspace. It sends no checkout contents and logs no reports or file changes. Re-running the same workflow run reuses the submission key. Choose a new run for a new saved revision. Refresh the secret when its 24-hour token expires.
 
 ## Shared settings in Preview 5
 

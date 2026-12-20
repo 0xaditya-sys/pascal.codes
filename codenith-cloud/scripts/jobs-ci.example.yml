@@ -1,0 +1,35 @@
+# Copy to .github/workflows/codenith-saved-check.yml along with both client scripts in codenith-cloud/scripts.
+name: Check saved Codenith workspace
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation matching the workspace token
+        type: choice
+        options: [audit, tidy]
+        default: audit
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: codenith-cloud/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Start once and follow to completion
+        env:
+          CODENITH_API_ORIGIN: ${{ vars.CODENITH_API_ORIGIN }}
+          CODENITH_API_TOKEN: ${{ secrets.CODENITH_API_TOKEN }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          cli=codenith-cloud/scripts/jobs-cli.mjs
+          id=$(node "$cli" start "$OPERATION" "run-$GITHUB_RUN_ID" | jq -er '.id')
+          node "$cli" follow "$id"

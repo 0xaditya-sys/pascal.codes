@@ -1397,3 +1397,107 @@ test('API tokens respect expiry, workspace pauses, saved revisions and per-token
 	await env.DB.prepare('UPDATE api_tokens SET expires=0 WHERE id=?').bind(id).run();
 	assert.equal((await run('third')).status,401);
 });
+
+async function headlessFixture(ctx) {
+	const {call,create,env,pending}=fixture(ctx);
+	const {createJobsClient}=await import('./jobs-client.mjs');
+	const {cli}=await import('./jobs-cli.mjs');
+	const origin='https://jobs.example.test',space=await create();
+	const transport=(url,init)=>automation.fetch(new Request(url,init),env,{waitUntil:p=>pending.push(p)});
+	const issue=async(options={})=>{
+		const grant=await call({action:'apiIssue',kind:'tidy',space,rev:1,confirm:true,...options});
+		assert.equal(grant.status,201);
+		const vars={CODENITH_API_ORIGIN:origin,CODENITH_API_TOKEN:grant.token};
+		return {
+			client:createJobsClient(origin,grant.token,transport),
+			command:(args,emit)=>cli(args,vars,transport,emit),
+			revoke:()=>call({action:'apiRevoke',space,id:grant.id}),
+			raw:(path,headers={})=>transport(origin+'/v1/jobs/'+path,{headers:{Authorization:'Bearer '+grant.token,...headers}})
+		};
+	};
+	return {issue,pending,call,space,env};
+}
+
+test('CI follows persisted job events, resumes after a cursor and downloads a private proposal exactly once',async ctx=>{
+	const {issue,pending,call}=await headlessFixture(ctx);
+	const {command,client,raw}=await issue({download:true});
+	const {id}=await command(['start','tidy','ci-42']);
+	await Promise.all(pending);
+	const updates=[];
+	await command(['follow',id],event=>updates.push(event));
+	assert.deepEqual(updates.map(e=>e.status),['queued','running','completed']);
+	assert.deepEqual(updates.map(e=>e.seq),[1,2,3]);
+	const resumed=await Array.fromAsync(client.events(id,{after:1}));
+	assert.deepEqual(resumed,updates.slice(1));
+	assert.deepEqual(await Array.fromAsync(client.events(id,{after:3})),[]);
+	assert.equal((await raw(id+'/events',{'Last-Event-ID':'-1'})).status,400);
+	assert.equal((await raw('tidy/events')).status,404);
+	const response=await raw(id+'/artifact');
+	assert.match(response.headers.get('content-disposition'),/attachment/);
+	assert.match(response.headers.get('cache-control'),/no-store/);
+	const {mkdtemp,readFile,rm,stat}=await import('node:fs/promises');
+	const {tmpdir}=await import('node:os');
+	const {join}=await import('node:path');
+	const root=await mkdtemp(join(tmpdir(),'codenith-test-'));
+	ctx.after(()=>rm(root,{recursive:true,force:true}));
+	const file=join(root,'proposal.json');
+	await command(['download',id,file]);
+	const artifact=JSON.parse(await readFile(file,'utf8'));
+	assert.deepEqual(artifact,await response.json());
+	assert.deepEqual(artifact.changes,{'app.js':'// TODO update\n'});
+	assert.equal((await call()).space.files['app.js'],'// TODO update   \n');
+	if (process.platform!=='win32') { assert.equal((await stat(file)).mode&0o777,0o600); }
+	await assert.rejects(command(['download',id,file]),{code:'EEXIST'});
+	await assert.rejects(client.cancel(id),{status:403});
+});
+
+test('live cancellation is token-bound, idempotent and cannot be overwritten by a late worker',async ctx=>{
+	const {issue,pending}=await headlessFixture(ctx);
+	const {client,command}=await issue({cancel:true,download:true});
+	const {id}=await client.start('tidy','cancel-me');
+	const live=client.events(id);
+	assert.equal((await live.next()).value.status,'queued');
+	await assert.rejects(client.artifact(id),{status:409});
+	const other=await issue({cancel:true,download:true});
+	await assert.rejects(other.client.cancel(id),{status:404});
+	await assert.rejects(other.client.artifact(id),{status:404});
+	await assert.rejects(other.client.events(id).next(),{status:404});
+	assert.equal((await command(['cancel',id])).status,'cancelled');
+	assert.equal((await client.cancel(id)).status,'cancelled');
+	assert.equal((await live.next()).value.status,'cancelled');
+	assert.equal((await live.next()).done,true);
+	await Promise.all(pending);
+	assert.equal((await client.status(id)).status,'cancelled');
+	assert.equal((await client.start('tidy','cancel-me')).id,id);
+	await assert.rejects(command(['follow',id],()=>{}),/did not complete/);
+	await assert.rejects(client.artifact(id),{status:409});
+});
+
+test('revoking a token closes a live stream and denies further reads, old grants do not get new rights',async ctx=>{
+	const {issue,pending}=await headlessFixture(ctx);
+	const grant=await issue({cancel:true,download:true});
+	const {id}=await grant.client.start('tidy','revoke-test');
+	const live=grant.client.events(id);
+	assert.equal((await live.next()).value.status,'queued');
+	await grant.revoke();
+	await assert.rejects(live.next(),{status:401});
+	await assert.rejects(grant.client.artifact(id),{status:401});
+	await assert.rejects(grant.client.cancel(id),{status:401});
+	const limited=await issue();
+	const second=await limited.client.start('tidy','limited');
+	await Promise.all(pending);
+	assert.equal((await limited.client.status(second.id)).status,'completed');
+	await assert.rejects(limited.client.artifact(second.id),{status:403});
+	await assert.rejects(limited.client.cancel(second.id),{status:403});
+});
+
+test('cancellation cannot discard a finished proposal or retroactively change its event history',async ctx=>{
+	const {issue,pending}=await headlessFixture(ctx);
+	const {client}=await issue({cancel:true,download:true});
+	const {id}=await client.start('tidy','success');
+	const events=await Array.fromAsync(client.events(id));
+	assert.deepEqual(events.map(e=>e.status),['queued','running','completed']);
+	await Promise.all(pending);
+	await assert.rejects(client.cancel(id),{status:409});
+	assert.equal((await client.artifact(id)).status,'completed');
+});

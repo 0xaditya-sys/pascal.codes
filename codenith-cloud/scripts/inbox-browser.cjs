@@ -134,11 +134,17 @@ async function smoke() {
 		await page.click('#run');
 		await page.getByText('Trigger · manual').waitFor();
 		await page.click('#apiManage');
+		assert.equal(await page.isChecked('#apiDownload'),false);
+		await page.check('#apiCancel');
+		await page.check('#apiDownload');
 		page.once('dialog',dialog=>dialog.accept());
 		await page.click('#apiIssue');
 		await page.locator('#apiValue').waitFor();
 		assert.equal((await page.inputValue('#apiValue')).length,46);
 		await page.locator('#apiList button').waitFor();
+		assert.match(await page.innerText('#apiList'),/cancel · download/);
+		assert.equal(await page.isChecked('#apiDownload'),false);
+		assert.equal(await page.isChecked('#apiCancel'),false);
 		await page.click('#apiClose');
 		await page.waitForFunction(()=>document.querySelector('#apiValue').value==='');
 		await page.click('#apiManage');

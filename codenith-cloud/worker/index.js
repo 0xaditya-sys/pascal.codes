@@ -146,7 +146,8 @@ const sections = new Map([
 	['team_comments',['id,team,task,author,body,created',60]],
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
-	['api_tokens',['id,space,kind,created,expires',64]],
+	['api_tokens',['id,space,kind,created,expires,can_cancel,can_download',64]],
+	['api_events',['job,seq,status,created',100]],
 	['subscriptions', ['id,space,source,kind,repository,clock,zone,created,delegate_id', 80]],
 	['job_threads',['job,space,subscription,destination,stage,approved_pr,attempts,next_try',80]],
 	['deliveries', ['space,source,event,job,rev,kind,created,issue_url', 100]],
@@ -685,7 +686,7 @@ export function jobAPI(request,env,ctx) {
 		const epoch=state?.epoch??'',db=scopedDatabase(rawDB,user,epoch);
 		const current=await ownSpace(db,user,space);
 		requireValue(current,'Unavailable.',410);
-		return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source:'api',event:id+'/'+key,trigger:true,tokenId:id});
+		return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source:'api',event:id+'/'+key,trigger:true,tokenId:id,cancellable:!!token.can_cancel});
 	}});
 }
 
@@ -951,7 +952,7 @@ async function route(request, env, ctx) {
 	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task,input});
 }
 
-async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,thread=null,checked=null,tokenId=null}) {
+async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,thread=null,checked=null,tokenId=null,cancellable=false}) {
 	const {id:space,rev}=current;
 	const files=JSON.parse(current.files);
 	const receipt = async () => {
@@ -1009,7 +1010,9 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 		inserted = await query(db,enqueue,...args).run();
 	}
 	requireValue(inserted.meta.changes, 'Workspace changed, retry already submitted or job limit reached. Refresh the job list.', 409);
-	ctx.waitUntil(execute(db,user,{ id,kind,task,routes,calls:[],day:utcDay() },files,env).then(() =>
+	// Offline checks are fast. Give clients that requested cancellation a brief queued window.
+	const ready=cancellable?new Promise(resolve=>setTimeout(resolve,2500)):Promise.resolve();
+	ctx.waitUntil(ready.then(()=>execute(db,user,{ id,kind,task,routes,calls:[],day:utcDay() },files,env)).then(() =>
 		query(db, 'DELETE FROM jobs WHERE owner=? AND space=? AND id NOT IN (SELECT id FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 50)', user,space,user,space).run()));
 	return json({ id }, 202);
 }
@@ -1388,8 +1391,10 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 </form></dialog>
 <dialog id="apiPanel" aria-label="Headless API tokens">
  <div class="row"><strong id="apiTitle"></strong><button id="apiClose">Done</button></div>
- <p>Tokens last 24 hours. Each can run one saved-file operation and check only its own job statuses.</p>
+ <p>Tokens last 24 hours. Each can run one saved-file operation and follow its own jobs. Grant extra permissions only when needed.</p>
  <select aria-label="API scope" id="apiKind"><option value="audit">Audit</option><option value="tidy">Propose cleanup</option></select>
+ <p><label><input type="checkbox" id="apiCancel"> Cancel jobs started by this token</label></p>
+ <p><label><input type="checkbox" id="apiDownload"> Download reports and proposed changes, including source text</label></p>
  <button id="apiIssue">Create token</button>
  <label id="apiSecret" hidden>Copy once and store privately<input readonly id="apiValue"></label>
  <p id="apiNote" role="status"></p><div id="apiList"></div>
@@ -2059,6 +2064,7 @@ $('apiManage').onclick=()=>{
  const session=++apiSession;
  const live=()=>session===apiSession&&$('apiPanel').open;
  $('apiTitle').textContent='API tokens · '+name;
+ $('apiCancel').checked=$('apiDownload').checked=false;
  $('apiPanel').showModal();
  let pending=false;
  async function refreshTokens(action,fields={}){
@@ -2076,14 +2082,19 @@ $('apiManage').onclick=()=>{
    }
    const {tokens}=await request({action:'apiList',space});
    if(!live()){return;}
-   $('apiList').replaceChildren(...tokens.map(t=>workRow(el('span',t.kind+' · '+t.id.slice(0,8)+' · expires '+new Date(t.expires).toLocaleString()),
+   $('apiList').replaceChildren(...tokens.map(t=>workRow(el('span',t.kind+' · '+t.id.slice(0,8)+(t.can_cancel?' · cancel':'')+(t.can_download?' · download':'')+' · expires '+new Date(t.expires).toLocaleString()),
     button('Revoke',()=>{if(confirm('Revoke this token?')){refreshTokens('apiRevoke',{id:t.id});}}))));
   }catch(error){if(live()){$('apiNote').textContent=error.message;}}
   finally{pending=false;if(live()){$('apiIssue').disabled=false;}}
  }
  $('apiIssue').onclick=()=>{
   const kind=$('apiKind').value;
-  if(confirm('Allow '+kind+' on saved files in '+name+' for 24 hours?')){refreshTokens('apiIssue',{kind,confirm:true});}
+  const cancel=$('apiCancel').checked,download=$('apiDownload').checked;
+  const rights=(cancel?' Allow cancellation.':'')+(download?' Allow downloads that may contain source code.':'');
+  if(confirm('Allow '+kind+' on saved files in '+name+' for 24 hours?'+rights)){
+   $('apiCancel').checked=$('apiDownload').checked=false;
+   refreshTokens('apiIssue',{kind,cancel,download,confirm:true});
+  }
  };
  refreshTokens();
 };
