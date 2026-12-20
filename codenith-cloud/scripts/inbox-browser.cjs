@@ -46,9 +46,18 @@ async function smoke() {
 		page.once('dialog',dialog=>dialog.accept());
 		await page.locator('#rules button').last().click();
 		await page.getByText('Issue opened · Scan').waitFor({state:'detached'});
+		await page.selectOption('#eventSource','issueCommand');
+		await page.fill('#hookRepo','org/example');
+		await page.fill('#delegateId','42');
+		await page.selectOption('#template','tidy');
+		await page.getByText('/codenith tidy',{exact:true}).waitFor();
+		await page.click('#subscribe');
+		await page.locator('#hookDialog').waitFor();
+		await page.click('#hookDone');
+		await page.getByText('User 42 · /codenith tidy').waitFor();
 		assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
 		assert.deepEqual(errors,[]);
-		console.log('PASS subscriptions, one-time secret, removal, manual trigger, inbox, pause across reload, resume and mobile width');
+		console.log('PASS issue delegation, subscriptions, one-time secret, removal, manual trigger, inbox, pause across reload, resume and mobile width');
 	} finally {
 		await browser.close();
 	}

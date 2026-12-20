@@ -33,7 +33,7 @@ async function receive(request,env,ctx) {
 	catch { return reply(400); }
 	if (!data || typeof data!=='object' || Array.isArray(data)) { return reply(400); }
 	// Bind deduplication to signed fields. GitHub delivery headers are not signed.
-	let event;
+	let event, issueUrl=null;
 	if (rule.source==='webhook') {
 		if (typeof data.id!=='string' || !/^[a-zA-Z0-9_.:-]{1,80}$/.test(data.id) ||
 			!Number.isSafeInteger(data.timestamp) || Math.abs(Date.now()-data.timestamp)>5*minute) { return reply(400); }
@@ -41,14 +41,26 @@ async function receive(request,env,ctx) {
 	} else {
 		if (typeof data.repository?.full_name!=='string' || data.repository.full_name.toLowerCase()!==rule.repository) { return reply(403); }
 		const type=request.headers.get('x-github-event');
-		if (rule.source==='issue' && type==='issues' && data.action==='opened' && validId(data.issue?.id) && !data.issue.pull_request) {
+		if (rule.delegate_id!=null) {
+			const {issue,comment,sender}=data;
+			if (type!=='issue_comment' || data.action!=='created' || issue?.pull_request || issue?.state!=='open' ||
+				!validId(issue?.number) || !validId(comment?.id) || comment.body!=='/codenith '+rule.kind) { return reply(204); }
+			if (sender?.type!=='User' || comment.user?.type!=='User' || sender.id!==rule.delegate_id ||
+				comment.user.id!==rule.delegate_id || !['OWNER','MEMBER','COLLABORATOR'].includes(comment.author_association)) {
+				return reply(403);
+			}
+			const timestamp=Date.parse(comment.created_at);
+			if (!Number.isFinite(timestamp) || Math.abs(Date.now()-timestamp)>15*minute) { return reply(400); }
+			event='comment:'+comment.id;
+			issueUrl='https://github.com/'+rule.repository+'/issues/'+issue.number+'#issuecomment-'+comment.id;
+		} else if (rule.source==='issue' && type==='issues' && data.action==='opened' && validId(data.issue?.id) && !data.issue.pull_request) {
 			event=String(data.issue.id);
 		} else if (rule.source==='ci' && type==='workflow_run' && data.action==='completed' && data.workflow_run?.conclusion==='failure'
 			&& validId(data.workflow_run.id) && validId(data.workflow_run.run_attempt)) {
 			event=data.workflow_run.id+':'+data.workflow_run.run_attempt;
 		} else { return reply(204); }
 	}
-	const result=await deliver(env,ctx,rule,event);
+	const result=await deliver(env,ctx,rule,event,issueUrl);
 	return reply(result.status);
 }
 

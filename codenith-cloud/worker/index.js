@@ -135,8 +135,8 @@ async function linked(db, user, key) {
 const sections = new Map([
 	['profiles', ['nickname', 1]],
 	['spaces', ['id,name,rev,modified,files,paused', 8]],
-	['subscriptions', ['id,space,source,kind,repository,clock,zone,created', 80]],
-	['deliveries', ['space,source,event,job,rev,kind,created', 100]],
+	['subscriptions', ['id,space,source,kind,repository,clock,zone,created,delegate_id', 80]],
+	['deliveries', ['space,source,event,job,rev,kind,created,issue_url', 100]],
 	['environments', ['id,repo,branch,machine,created', 30]],
 	['tasks', ['id,space,prompt,created,archived', 50]],
 	['threads', ['id,title,transcript,draft,rev,modified', 6]],
@@ -479,7 +479,7 @@ async function syncAction(db,user,input) {
 	return json({id,rev:rev+1,label,title:doc.title,modified});
 }
 
-const release = '0.9.0-preview.2';
+const release = '0.9.0-preview.3';
 const ownedTables = ['github_sessions', ...sections.keys()];
 
 // D1 rolls back the entire batch if a constraint fails. An old tab, delayed OAuth
@@ -531,7 +531,13 @@ async function health(db,user) {
 }
 
 async function subscribe(db,user,current,input) {
-	const {source,kind}=input;
+	const {kind}=input;
+	const command=input.source==='issueCommand';
+	const source=command ? 'issue' : input.source;
+	const delegate=command ? input.delegate : null;
+	if (command) {
+		requireValue(Number.isSafeInteger(delegate) && delegate>0,'Enter the numeric GitHub user ID allowed to delegate.');
+	}
 	requireValue(['issue','ci','webhook','schedule'].includes(source) && ['audit','tidy'].includes(kind),'Choose an event and audit or cleanup.');
 	const scheduled=source==='schedule';
 	const repository=source==='issue' || source==='ci' ? input.repository : '';
@@ -548,17 +554,17 @@ async function subscribe(db,user,current,input) {
 	}
 	const secret=scheduled ? '' : random();
 	const id=crypto.randomUUID(), now=Date.now();
-	const saved=await query(db,`INSERT OR IGNORE INTO subscriptions(id,owner,space,source,kind,repository,clock,zone,secret,created,checked)
-		SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND rev=?)
+	const saved=await query(db,`INSERT OR IGNORE INTO subscriptions(id,owner,space,source,kind,repository,clock,zone,secret,created,checked,delegate_id)
+		SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM spaces WHERE owner=? AND id=? AND rev=?)
 		AND (SELECT COUNT(*) FROM subscriptions WHERE owner=? AND space=?)<8`,
-		id,user,current.id,source,kind,repository.toLowerCase(),clock,zone,secret,now,now,user,current.id,current.rev,user,current.id).run();
+		id,user,current.id,source,kind,repository.toLowerCase(),clock,zone,secret,now,now,delegate,user,current.id,current.rev,user,current.id).run();
 	requireValue(saved.meta.changes,'Check for a duplicate, a changed workspace or the eight-subscription limit.',409);
 	return json(scheduled ? {id} : {id,path:'/hooks/'+id,secret},201);
 }
 
 // Only a verified subscription from the separate ingress Worker may use this namespace.
 // Reuse the same atomic receipt, revision, pause, quota and account guards as manual jobs.
-export async function deliver(env,ctx,subscription,key) {
+export async function deliver(env,ctx,subscription,key,issueUrl=null) {
 	const {owner:user,space,source,kind,id}=subscription;
 	const rawDB=env.DB;
 	const state=await query(rawDB,'SELECT epoch,closed FROM account_epochs WHERE owner=?',user).first();
@@ -568,7 +574,7 @@ export async function deliver(env,ctx,subscription,key) {
 	const current=await ownSpace(db,user,space);
 	requireValue(current,'Unavailable.',410);
 	requireValue(kind==='audit' || kind==='tidy','Invalid automatic task.');
-	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event:id+'/'+key,trigger:true,subscription:id,checked:source==='schedule'?subscription.checked:null});
+	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event:id+'/'+key,trigger:true,subscription:id,issueUrl,checked:source==='schedule'?subscription.checked:null});
 }
 
 async function route(request, env, ctx) {
@@ -609,7 +615,7 @@ async function route(request, env, ctx) {
 		const jobs = [];
 		if (space) {
 			space.files = JSON.parse(space.files);
-			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent,route,approved,calls,(SELECT source FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS source FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
+			const rows = await query(db, 'SELECT id,kind,rev,status,created,report,changes,attempt,retry_parent,route,approved,calls,(SELECT source FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS source,(SELECT issue_url FROM deliveries WHERE job=jobs.id AND owner=jobs.owner) AS issueUrl FROM jobs WHERE owner=? AND space=? ORDER BY created DESC LIMIT 20', user, space.id).all();
 			for (const row of rows.results) {
 				if (['running','queued'].includes(row.status) && Date.now() - row.created > 45000) {
 					await query(db, "UPDATE jobs SET status='failed',report='Worker interrupted. Run again.' WHERE owner=? AND id=? AND status=?", user, row.id, row.status).run();
@@ -623,7 +629,7 @@ async function route(request, env, ctx) {
 		const tasks = (await query(db,'SELECT id,space,prompt,created,archived FROM tasks WHERE owner=? ORDER BY created DESC',user).all()).results;
 		const reviews = (await query(db,"SELECT space,kind,status,created FROM jobs WHERE owner=? AND (kind='gemini' OR changes!='{}') ORDER BY created DESC LIMIT 100",user).all()).results;
 		const costs = (await query(db, 'SELECT model,attempts,micros,unpriced FROM model_cost WHERE owner=? AND day=?',user,utcDay()).all()).results;
-		const subscriptions=space ? (await query(db,'SELECT id,source,kind,repository,clock,zone FROM subscriptions WHERE owner=? AND space=? ORDER BY created',user,space.id).all()).results : [];
+		const subscriptions=space ? (await query(db,'SELECT id,source,kind,repository,clock,zone,delegate_id FROM subscriptions WHERE owner=? AND space=? ORDER BY created',user,space.id).all()).results : [];
 		return json({ subscriptions, models:catalog(env),costs,quota:await usageToday(db,user,env),tasks, environments, reviews, profile:await account(db,user,key,env), account: request.headers.get('oai-authenticated-user-email') || 'Signed in', model: modelEnabled(env), spaces, space, jobs });
 	}
 	requireValue(url.pathname === '/api' && request.method === 'POST', 'Not found.', 404);
@@ -806,7 +812,7 @@ async function route(request, env, ctx) {
 	return enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task,input});
 }
 
-async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,checked=null}) {
+async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event,trigger,parent,task='',input,subscription,issueUrl=null,checked=null}) {
 	const {id:space,rev}=current;
 	const files=JSON.parse(current.files);
 	const receipt = async () => {
@@ -849,8 +855,8 @@ async function enqueueJob({rawDB,db,env,ctx,user,epoch,current,kind,source,event
 				AND (? IS NULL OR EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND owner=? AND space=? AND source=? AND kind=? AND (? IS NULL OR checked=?)))
 				AND NOT EXISTS(SELECT 1 FROM deliveries WHERE owner=? AND space=? AND source=? AND event=?)`,
 				...args,user,space,subscription??null,subscription??null,user,space,source,kind,checked,checked,user,space,source,event),
-			query(rawDB, `INSERT INTO deliveries(owner,space,source,event,job,rev,kind,created)
-				SELECT owner,space,?,?,id,rev,kind,created FROM jobs WHERE id=? AND owner=?`,source,event,id,user)
+			query(rawDB, `INSERT INTO deliveries(owner,space,source,event,job,rev,kind,created,issue_url)
+				SELECT owner,space,?,?,id,rev,kind,created,? FROM jobs WHERE id=? AND owner=?`,source,event,issueUrl,id,user)
 		]);
 		inserted = batch[2];
 		if (!inserted.meta.changes) {
@@ -1090,12 +1096,17 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
    <details id="automations">
     <summary>Event subscriptions and schedules</summary>
     <p>Run on the latest saved files. Cleanup creates a proposal for review. Requires the automation worker.</p>
-    <label>Trigger<select id="eventSource"><option value="schedule">Every day</option><option value="issue">GitHub issue opened</option><option value="ci">GitHub workflow failed</option><option value="webhook">Signed webhook</option></select></label>
+    <label>Trigger<select id="eventSource"><option value="schedule">Every day</option><option value="issue">GitHub issue opened</option><option value="issueCommand">GitHub issue command</option><option value="ci">GitHub workflow failed</option><option value="webhook">Signed webhook</option></select></label>
     <div id="scheduleFields">
      <label>Local time<input id="clock" type="time" value="09:00"></label>
      <label>Time zone<input id="zone" maxlength="64" placeholder="Asia/Kolkata"></label>
     </div>
     <label id="repoField" hidden>GitHub repository<input id="hookRepo" maxlength="140" placeholder="owner/repository"></label>
+    <div id="delegateField" hidden>
+     <label>Allowed GitHub user ID<input id="delegateId" inputmode="numeric" placeholder="Numeric account ID"></label>
+     <p>Subscribe to Issue comments. Only a new comment from this account with the exact command below can start a task.</p>
+     <code id="delegateExample"></code>
+    </div>
     <label>Task template<select id="template"><option value="audit">Find unfinished work</option><option value="tidy">Trim trailing whitespace</option></select></label>
     <button id="subscribe">Add subscription</button>
     <div id="rules"></div>
@@ -1715,14 +1726,20 @@ $('zone').value=Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 $('eventSource').onchange=()=>{
  const source=$('eventSource').value;
  $('scheduleFields').hidden=source!=='schedule';
- $('repoField').hidden=!['issue','ci'].includes(source);
+ $('repoField').hidden=!['issue','issueCommand','ci'].includes(source);
+ $('delegateField').hidden=source!=='issueCommand';
+ $('delegateExample').textContent='/codenith '+$('template').value;
+};
+$('template').onchange=()=>{
+ $('delegateExample').textContent='/codenith '+$('template').value;
 };
 function renderRules(){
  $('rules').replaceChildren();
  for(const rule of state.subscriptions){
   const entry=el('div','','entry');
   const names={issue:'Issue opened',ci:'Failed workflow',schedule:'Every day',webhook:'Signed webhook'};
-  entry.append(el('strong',names[rule.source]+' · '+labels[rule.kind]));
+  entry.append(el('strong',(rule.delegate_id?'Issue command':names[rule.source])+' · '+labels[rule.kind]));
+  if(rule.delegate_id){entry.append(el('small','User '+rule.delegate_id+' · /codenith '+rule.kind));}
   if(rule.repository){entry.append(el('small',rule.repository));}
   entry.append(el('small',rule.clock ? rule.clock+' · '+rule.zone : '/hooks/'+rule.id));
   entry.append(button('Remove',()=>guard(async()=>{
@@ -1740,6 +1757,7 @@ $('hookDialog').onclose=()=>{$('hookKey').value='';$('hookPath').value='';};
 $('subscribe').onclick=()=>guard(async()=>{
  const {id:space,rev}=state.space;
  const result=await request({action:'subscribe',space,rev,source:$('eventSource').value,kind:$('template').value,
+  delegate:/^[1-9]\d*$/.test($('delegateId').value.trim())?Number($('delegateId').value):null,
   repository:$('hookRepo').value.trim(),zone:$('zone').value.trim(),clock:$('clock').value});
  if(result.secret){
   $('hookPath').value=result.path;
@@ -1779,6 +1797,13 @@ function jobs() {
   const row = el('div','','row');
   row.append(el('strong',labels[job.kind]),el('span',job.status)); card.append(row,el('small','Rev ' + job.rev + ' · ' + new Date(job.created).toLocaleString()));
   if(job.source){card.append(el('small','Trigger · '+job.source));}
+  if(job.issueUrl){
+   const link=el('a','Open delegation comment ↗');
+   link.href=job.issueUrl;
+   link.target='_blank';
+   link.rel='noopener noreferrer';
+   card.append(link);
+  }
   if(job.route){card.append(el('small',job.route==='auto'?'Auto':'Pinned · '+job.route));}
   for(const c of job.calls){
    card.append(el('small',c.id+' · '+c.status+(c.input===null?'':' · '+c.input+' in / '+c.output+' out')+' · '+(c.micros===null?'cost unknown':'~$'+(c.micros/1e6).toFixed(6))));

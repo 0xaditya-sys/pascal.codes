@@ -14,11 +14,11 @@ The dashboard can create threads, save prompts and plans, download a checkpoint,
 
 ## Trigger inbox
 
-Apply migration 0018 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
+Apply migration 0019 before starting this worker. Under Background agent, run an audit or whitespace cleanup. Recent jobs shows its source and result. Pause triggers to stop new deliveries. Jobs in progress, direct runs and explicit retries remain available. The paused state belongs to the workspace, so refresh the jobs list after another session changes it.
 
 ### External events and daily schedules
 
-Apply migrations through 0018 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
+Apply migrations through 0019 to the private dashboard database. The private dashboard manages subscriptions. A separate **automation worker** receives signed events and runs the timer with the browser closed. This setup requires access to the same D1 database from both workers. A deployment that only exposes the private Site binding cannot use this separate worker without a shared binding. Never expose the dashboard entry point or accept client-supplied identity headers.
 
 1. From codenith-cloud, copy wrangler.automation.example.toml to wrangler.automation.toml. Fill in your database name and ID. Keep deployment settings private. Use a database with foreign keys enabled.
 2. Deploy with `npx wrangler deploy --config wrangler.automation.toml`. Confirm the entry is **worker/automation.js** and the one-minute cron is enabled. This public entry point only accepts signed POSTs under /hooks/. Give it the database binding only. Protect access to D1 and its backups because they contain webhook signing secrets.
@@ -43,6 +43,14 @@ console.log(response.status);
 ```
 
 The payload limit is 256 KiB. Expect 202 for acceptance and 200 for a duplicate. Redeliver with the same event ID after a temporary 409 (paused, revision race or capacity) or 503. Refresh the timestamp and signature for a delayed custom retry. Receipts last seven days and count one accepted offline job each. GitHub payloads have no signed request timestamp, so an old signed delivery may be accepted after its receipt expires. Keep signatures private. Removing a workspace or account deletes its rules and receipts.
+
+### GitHub issue delegation
+
+Preview 3 adds an inbound command for open GitHub issues. Upgrade both workers together after applying migration 0019. Existing issue-opened rules keep their behavior. When setting up a new rule, choose **GitHub issue command**, enter the repository and the one authorized person's numeric GitHub user ID, then choose the task. Confirm the ID with that person before granting access. For a given repository and task, choose either an issue-opened rule or a command rule in the workspace. Remove the old rule first to change modes or delegates.
+
+Create a GitHub webhook as above and select **Issue comments**. The allowed user must have GitHub's OWNER, MEMBER or COLLABORATOR association on the comment. They can submit a new comment containing exactly `/codenith audit` or `/codenith tidy` according to the selected task. Only a signed event received within 15 minutes can start a job. Edits, closed issues, pull request comments, extra instructions and bot authors cannot trigger delegation. Replays share the original receipt.
+
+The job runs on saved workspace files. Review the result in Recent jobs. The link to the original comment is built from the configured repository and numeric issue and comment IDs. The account archive includes that link and the delegate ID. No issue body, comment text, workspace content or job result is posted to GitHub. Progress replies and approved PR links are planned for a later step.
 
 ### Signed-in manual API
 
@@ -134,7 +142,7 @@ Open Account and select Check now. The dashboard checks the authenticated /healt
 - If the cloud becomes unavailable, keep the tab open and copy unsaved edits locally. After service returns, check the workspace revision before saving. The status indicator keeps the time of the last successful check.
 - If a deployment interrupts jobs, use Recover interrupted jobs in Account. This marks jobs older than 45 seconds as failed. Review the affected workspace and use Retry. Only the original revision is eligible. A model retry requires confirmation, uses the original approved models and can incur charges.
 - Before an upgrade, choose Download saved workspaces. To recover, select that JSON under Restore a workspace, choose one project and supply a new name. Restoration uses ordinary file validation and never overwrites a workspace. The account JSONL archive is for inspection. To recover a thread, use Thread sync and restore a checkpoint.
-- Apply migrations through 0018 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
+- Apply migrations through 0019 before enabling writes. If deployment fails, check the installed migrations and the health endpoint before retrying. Redeploy a known good build that enforces account epochs and supports the installed schema. Do not roll back to an older writer that bypasses deletion guards. Keep an offline copy of unsaved work until readiness returns.
 - For help, open a GitHub issue with the build number, operating system, approximate time, visible error and reproduction steps. Keep project files, tokens, account exports and logs containing private text out of public issues.
 
 ### Delete a Codenith Cloud account

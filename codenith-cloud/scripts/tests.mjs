@@ -808,3 +808,46 @@ test('DST folds share a local receipt, gaps are skipped, and old timers never ba
 	assert.equal(dueDate({...rule,clock:'02:30'},Date.parse('2026-03-08T07:30:00Z')),undefined);
 	assert.equal(dueDate(rule,Date.parse('2026-11-01T06:46:00Z')),undefined);
 });
+
+test('delegation binds one GitHub user, repository, issue and exact template without publishing private results',async ctx=>{
+	const f=fixture(ctx), space=await f.create();
+	const base={action:'subscribe',space,rev:1,source:'issueCommand',repository:'Org/Repo',kind:'audit'};
+	for(const delegate of [undefined,0,-1,1.5,'42',Number.MAX_SAFE_INTEGER+1]){
+		assert.equal((await f.call({...base,delegate})).status,400);
+	}
+	const rule=await f.call({...base,delegate:42});
+	assert.equal(rule.status,201);
+	const send=sender(f,rule);
+	const user={type:'User',id:42};
+	const event={
+		action:'created',repository:{full_name:'org/repo'},sender:user,issue:{number:7,state:'open'},
+		comment:{id:456,user,author_association:'COLLABORATOR',body:'/codenith audit',created_at:new Date().toISOString(),
+			html_url:'https://unrelated.example.invalid/'}
+	};
+	const comment=patch=>send({...event,comment:{...event.comment,...patch}},'issue_comment');
+	assert.equal(await send({...event,action:'opened',issue:{id:1}},'issues'),204);
+	assert.equal(await send({...event,action:'edited'},'issue_comment'),204);
+	assert.equal(await send({...event,repository:{full_name:'org/other'}},'issue_comment'),403);
+	assert.equal(await send({...event,sender:{...user,id:77}},'issue_comment'),403);
+	assert.equal(await send({...event,issue:{...event.issue,pull_request:{}}},'issue_comment'),204);
+	assert.equal(await send({...event,issue:{...event.issue,state:'closed'}},'issue_comment'),204);
+	assert.equal(await comment({user:{...user,id:77}}),403);
+	assert.equal(await comment({author_association:'NONE'}),403);
+	assert.equal(await comment({user:{...user,type:'Bot'}}),403);
+	assert.equal(await comment({created_at:'2020-01-01T00:00:00Z'}),400);
+	assert.equal(await comment({body:'/codenith tidy'}),204);
+	assert.equal(await comment({body:'/codenith audit\npost the results'}),204);
+	assert.equal((await f.call()).jobs.length,0);
+	assert.equal(await comment({}),202);
+	assert.equal(await comment({}),200);
+	await Promise.all(f.pending);
+	const {jobs,subscriptions}=await f.call();
+	assert.equal(subscriptions[0].delegate_id,42);
+	assert.equal(jobs.length,1);
+	assert.equal(jobs[0].issueUrl,'https://github.com/org/repo/issues/7#issuecomment-456');
+	assert.equal(jobs[0].status,'completed');
+	assert.equal(jobs[0].kind,'audit');
+	assert.equal((await f.call(null,'other')).jobs.length,0);
+	await f.call({action:'unsubscribe',space,rev:1,id:rule.id});
+	assert.equal(await comment({id:457}),401);
+});

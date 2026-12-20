@@ -3,7 +3,7 @@
 name: Codenith Cloud inbox browser
 on:
   push:
-    branches: [main]
+    branches: [main, 'codenith-0.9.0-preview.3']
     paths:
       - .github/workflows/codenith-inbox-browser.yml
       - 'codenith-cloud/**'
@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Check Cloud jobs, signatures and delegation
+        run: node --test codenith-cloud/scripts/tests.mjs
       - name: Exercise the local trigger inbox in Chrome
         run: |
           set -euo pipefail

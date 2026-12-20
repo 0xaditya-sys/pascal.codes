@@ -8,6 +8,10 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 0.9.0 Preview 3 in development
+
+[Delegate from GitHub issues](codenith-cloud/README.md#github-issue-delegation). A signed issue comment from an allowed GitHub account can request an audit or cleanup proposal. Follow progress in the private dashboard and open the original comment from Recent jobs. Replies to GitHub and other messaging integrations are still planned.
+
 ## 0.9.0 Preview 2
 
 Run an audit or propose whitespace cleanup when a GitHub issue opens, a workflow fails, a signed webhook arrives or your daily local time comes around. Open **Background agent → Event subscriptions and schedules** in the private Cloud dashboard. [Deploy the automation worker](codenith-cloud/README.md#external-events-and-daily-schedules) with a shared D1 binding and migration 0018. Pause deliveries or remove a subscription at any time. Review proposals before applying changes.
