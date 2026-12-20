@@ -642,7 +642,7 @@ body .sheet-head h2 { margin:0; font-size:1.24rem; font-weight:600; }
 .sheet-body p { margin-inline:7px; }
 .sheet section + section { border-top:1px solid var(--edge); margin-top:9px; }
 @media (prefers-reduced-motion:no-preference) {
-	button,#composer { transition:background-color .14s,border-color .14s,box-shadow .14s; }
+	main button,aside button,#composer { transition:background-color .14s,border-color .14s,box-shadow .14s; }
 	.welcome button { transition:transform .16s,border-color .16s; }
 	.welcome button:hover:not(:disabled) { transform:translateY(-2px); }
 	dialog[open] { animation:reveal .15s ease-out; }

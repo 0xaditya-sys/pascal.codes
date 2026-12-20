@@ -292,11 +292,28 @@ test('Visual studio pins notes, compares real pixels, checks DOM and drafts only
 		}, color);
 		await receive({ type: 'capture', width: 320, height: 120, image, logs: [], element });
 		await receive({ type: 'captureDone' });
-		await page.locator('#shot').evaluate(el => el.decode());
+		await page.locator('#shot').evaluate(async el => {
+			await el.decode();
+			await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+		});
+		assert.deepEqual(errors,[]);
+		assert.equal(await page.getAttribute('#inspector','aria-busy'),'false');
 	};
 	await fixture('white');
 	assert.ok(await page.isVisible('#visualTests #baseline'));
+	await page.evaluate(()=> {
+		window.captureEvents = [];
+		for(const name of ['pointerdown','pointerup','click']) {
+			document.addEventListener(name,e=>window.captureEvents.push([name,e.target.id,e.clientX,e.clientY]),true);
+		}
+	});
 	await click('baseline');
+	assert.deepEqual(errors,[]);
+	assert.ok(await page.isEnabled('#compareShot'),JSON.stringify(await page.evaluate(()=>({
+		events:window.captureEvents,ready:document.querySelector('#shot').complete,
+		current:document.querySelector('#inspector').getAttribute('aria-busy'),focus:document.activeElement.id,
+		rect:document.querySelector('#baseline').getBoundingClientRect().toJSON()
+	}))));
 	await click('compareShot');
 	assert.match(await page.locator('#pixelResult').innerText(), /^0 pixels/);
 	await click('shot');
