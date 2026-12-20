@@ -324,3 +324,29 @@ test('Visual studio pins notes, compares real pixels, checks DOM and drafts only
 	assert.equal(await page.locator('#art').getAttribute('src'), null);
 	assert.deepEqual(errors, []);
 });
+
+test('Agent reviews a mobile prompt as plain text, ignores extra data and never submits it on import', async ctx => {
+	const { page, errors } = await openAgent(ctx);
+	const receive = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })), data);
+	const state = { type:'state', trusted:true, mode:'agent', folders:[], root:'Demo', files:[], slots:3, workers:[], turns:[], model:'Local Tools', checks:[] };
+	await receive(state);
+	await page.fill('#prompt', 'Existing draft');
+	const load = draft => page.setInputFiles('#returnFile', { name:'prompt.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({ format:'codenith.draft.v1', draft, command:'echo ignore', messages:['private'] })) });
+	await load('x'.repeat(16001));
+	await page.locator('#toast').filter({hasText:'Choose a prompt'}).waitFor();
+	assert.equal(await page.locator('#webReturn').isHidden(), true);
+	await load('<img src=x>New draft');
+	await page.locator('#incoming').waitFor();
+	assert.equal(await page.inputValue('#incoming'), '<img src=x>New draft');
+	assert.equal(await page.inputValue('#prompt'), 'Existing draft');
+	await page.fill('#incoming', 'Edited prompt');
+	await page.click('#appendReturn');
+	assert.equal(await page.inputValue('#prompt'), 'Existing draft\n\nEdited prompt');
+	assert.deepEqual(await page.evaluate(() => window.sent.filter(m=>['send','verify','queue','steer'].includes(m.type))), []);
+	await load('Transient');
+	await page.locator('#incoming').waitFor();
+	await receive({ ...state, id:'next' });
+	assert.equal(await page.inputValue('#incoming'), '');
+	assert.equal(await page.locator('#webReturn').isHidden(), true);
+	assert.deepEqual(errors, []);
+});

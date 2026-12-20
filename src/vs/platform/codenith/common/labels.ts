@@ -640,6 +640,14 @@ const labels = new Map<string, string>([
 	["Attach screenshot", localize('codenith.631', "Attach screenshot")],
 	["Screenshot", localize('codenith.632', "Screenshot")],
 	["Expected a PNG from the local image service on port 7860.", localize('codenith.633', "Expected a PNG from the local image service on port 7860.")],
+	["Choose a prompt JSON file saved with Save prompt in Codenith Web.", localize('codenith.634', "Choose a prompt JSON file saved with Save prompt in Codenith Web.")],
+	["Shorten the combined prompt to 16,000 characters.", localize('codenith.635', "Shorten the combined prompt to 16,000 characters.")],
+	["Import web prompt", localize('codenith.636', "Import web prompt")],
+	["Review web prompt", localize('codenith.637', "Review web prompt")],
+	["Discard web prompt", localize('codenith.638', "Discard web prompt")],
+	["Imported draft", localize('codenith.639', "Imported draft")],
+	["Review before sending.", localize('codenith.640', "Review before sending.")],
+	["Append to draft", localize('codenith.641', "Append to draft")],
 ]);
 
 export function t(message: string, ...values: (string | number)[]): string {

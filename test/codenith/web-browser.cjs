@@ -54,3 +54,65 @@ test('desktop export opens in offline web, hides metadata, saves drafts and rest
 	await page.waitForFunction(() => /Copied|selected prompt/.test(document.getElementById('note').textContent));
 	assert.deepEqual(errors, []);
 });
+
+test('mobile voice drafts require on-device recognition, review, and explicit prompt-only export', async ctx => {
+	const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+	ctx.after(() => browser.close());
+	const page = await browser.newPage({ offline: true, viewport: { width: 375, height: 760 } });
+	const errors = [];
+	page.on('pageerror', error => errors.push(error.message));
+	page.on('request', req => { if (/^https?:/.test(req.url())) { errors.push(req.url()); } });
+	page.setDefaultTimeout(5000);
+	await page.addInitScript(() => {
+		window.started = 0;
+		window.SpeechRecognition = class {
+			processLocally = false;
+			static async available({ langs, processLocally }) {
+				return processLocally && langs[0] === 'en-IN' ? 'available' : 'unavailable';
+			}
+			start() {
+				if (!this.processLocally) { throw Error('Network speech is disabled'); }
+				window.started++;
+				window.currentSpeech = this;
+				this.onstart();
+			}
+			stop() { this.onend(); }
+			abort() { window.aborted = true; }
+		};
+	});
+	await page.goto(pathToFileURL(join(__dirname, '../../codenith-web/index.html')).href);
+	await page.click('#blankDraft');
+	await page.fill('#draft', 'Build a form.');
+	await page.click('#voice');
+	await page.locator('#speechStatus').filter({hasText:'unavailable'}).waitFor();
+	assert.equal(await page.evaluate(() => window.started), 0);
+	await page.selectOption('#language', 'en-IN');
+	await page.click('#voice');
+	await page.locator('#speechStatus').filter({hasText:'Listening'}).waitFor();
+	await page.evaluate(() => {
+		const result = Object.assign([{ transcript: 'Add validation' }], { isFinal: true });
+		window.currentSpeech.onresult({ resultIndex: 0, results: [result] });
+	});
+	await page.click('#voice');
+	assert.equal(await page.inputValue('#draft'), 'Build a form.');
+	assert.equal(await page.inputValue('#heard'), 'Add validation');
+	await page.fill('#heard', 'Add email validation.');
+	await page.click('#insert');
+	const draft = 'Build a form.\nAdd email validation.';
+	assert.equal(await page.inputValue('#draft'), draft);
+	const download = page.waitForEvent('download');
+	await page.click('#exportDraft');
+	const saved = await readFile(await (await download).path(), 'utf8');
+	assert.deepEqual(JSON.parse(saved), { format: 'codenith.draft.v1', draft });
+	await page.click('#voice');
+	await page.click('#menu');
+	await page.click('#new');
+	assert.equal(await page.evaluate(() => window.aborted), true);
+	await page.evaluate(() => window.currentSpeech.onresult({ resultIndex: 0, results: [Object.assign([{transcript:'stale'}], {isFinal:true})] }));
+	await page.fill('#paste', saved);
+	await page.click('#import');
+	assert.equal(await page.inputValue('#draft'), draft);
+	assert.equal(await page.inputValue('#heard'), '');
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+	assert.deepEqual(errors, []);
+});

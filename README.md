@@ -8,6 +8,16 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 5 in development
+
+### Voice drafts and mobile handoff
+
+Open Codenith Web on a phone or desktop. Choose **Start a new draft** or import an existing thread. Select a language, tap **Dictate**, and review the transcript. **Add to draft** appends the reviewed words. **Discard** clears the transcript. Leaving the tab stops the microphone. Switching threads discards uninserted speech.
+
+Dictation requires a browser with on-device recognition, microphone permission and an installed local language pack. There is no fallback to a remote recognition service. Type in the draft if local recognition is unavailable. Speech stays in the browser and does not trigger commands.
+
+Choose **Save prompt** to export a JSON file with only the draft. Transfer the file privately. In desktop Agent, open **Projects and cloud → Import web prompt** in a trusted project. Review the text and select **Append to draft**. The existing draft is preserved. Sending is a separate action. **Save thread** still includes the conversation and is intended for reopening in Web.
+
 ## 1.0.0 Preview 4
 
 [Preview 4 downloads and checksums](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.4)

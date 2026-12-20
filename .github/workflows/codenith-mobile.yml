@@ -1,0 +1,35 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith mobile companion
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codenith-mobile.yml'
+      - 'src/vs/platform/codenith/common/webHandoff.ts'
+      - 'test/codenith/web-browser.cjs'
+      - 'codenith-web/index.html'
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            codenith-web
+            src/vs/platform/codenith/common
+            test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check mobile handoff and local speech events in Chrome
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          npm install --prefix "$tools" --ignore-scripts --no-fund --no-audit playwright-core@1.56.1 esbuild@0.27.2
+          "$tools/node_modules/.bin/esbuild" src/vs/platform/codenith/common/webHandoff.ts --platform=node --format=esm --outfile=out/vs/platform/codenith/common/webHandoff.js
+          echo '{"type":"module"}' > out/package.json
+          NODE_PATH="$tools/node_modules" CHROME_PATH="$(command -v google-chrome)" node --test test/codenith/web-browser.cjs

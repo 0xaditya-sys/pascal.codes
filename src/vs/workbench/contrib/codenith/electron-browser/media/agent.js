@@ -602,6 +602,7 @@
 		if (!next.trusted && state?.trusted) { prompt.value = ''; drafts.clear(); revisions.clear(); }
 		if (changed || !next.trusted) {
 			hideAssignments(true);
+			dismissImport();
 			view = undefined;
 			$('workers').hidden = false;
 			$('monitorToggle').setAttribute('aria-expanded', 'true');
@@ -648,7 +649,7 @@
 		$('automatic').setAttribute('aria-pressed', String(state.automatic));
 		$('provider').firstElementChild.textContent = state.model;
 		$('provider').title = state.model;
-		$('previewToggle').disabled = !state.trusted;
+		$('importPrompt').disabled = $('previewToggle').disabled = !state.trusted;
 		$('contextBudget').hidden = !state.files.length && !state.extra?.length;
 		$('files').replaceChildren();
 		if (state.skill) {
@@ -911,6 +912,47 @@
 	let inspecting = false;
 	let capturing = false;
 	let lastAction;
+	let importSequence = 0;
+	function dismissImport() {
+		importSequence++;
+		$('webReturn').hidden = true;
+		$('incoming').value = '';
+		$('returnFile').value = '';
+	}
+	$('dismissReturn').onclick = dismissImport;
+	$('importPrompt').onclick = () => {
+		if (!state?.trusted) { return; }
+		dismissImport();
+		$('returnFile').click();
+	};
+	$('returnFile').onchange = async event => {
+		const file = event.target.files[0];
+		if (!file || !state?.trusted) { return; }
+		dismissImport();
+		const sequence = importSequence;
+		try {
+			if (file.size > 100000) { throw Error(); }
+			const data = JSON.parse(await file.text());
+			if (sequence !== importSequence || !state?.trusted) { return; }
+			if (data?.format !== 'codenith.draft.v1' || typeof data.draft !== 'string' || !data.draft.trim() || data.draft.length > 16000) { throw Error(); }
+			if (split) { switchPreview(false); }
+			if (narrow()) { document.body.classList.add('collapsed'); }
+			$('connections').open = false;
+			$('incoming').value = data.draft;
+			$('webReturn').hidden = false;
+			$('incoming').focus();
+		} catch {
+			if (sequence === importSequence) { toast(label('badHandoff')); }
+		}
+	};
+	$('appendReturn').onclick = () => {
+		const text = $('incoming').value.trim();
+		if (!state?.trusted || $('webReturn').hidden || !text) { return; }
+		if (prompt.value.trim().length + (prompt.value.trim() ? 2 : 0) + text.length > 16000) { toast(label('fullHandoff')); return; }
+		dismissImport();
+		writeDraft(text);
+	};
+
 	let target;
 	let point;
 	let paint;
@@ -1394,7 +1436,8 @@
 	$('submit').onclick = submit;
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
-			if (document.body.classList.contains('wide-browser')) { $('expandPreview').click(); }
+			if (!$('webReturn').hidden) { dismissImport(); prompt.focus(); }
+			else if (document.body.classList.contains('wide-browser')) { $('expandPreview').click(); }
 			else if (narrow() && !document.body.classList.contains('collapsed')) { document.body.classList.add('collapsed'); }
 			else if (view) {
 				$('timelineTabs').querySelector('[aria-expanded="true"]').click();

@@ -22,7 +22,7 @@
 		data-selected="[[selected]]" data-line="[[Line]]" data-hunks="[[Select changes]]" data-reject="[[Reject Edit]]"
 		data-checking="[[Checking file…]]" data-unavailable="[[File unavailable or excluded]]" data-changed="[[File changed since this checkpoint]]" data-resolve="[[Resolve]]" data-recheck="[[Recheck Files]]" data-recovered="[[Recovered from this device. Review changes before continuing.]]" data-expired="[[Some edits could not be recovered. Check the files before continuing.]]"
 		data-applied="[[Applied]]" data-restored="[[Restored]]" data-restore="[[Restore]]" data-read="[[Ask]]"
-		data-pixels-changed="[[pixels changed]]" data-saved-baseline="[[Baseline saved]]"
+		data-bad-handoff="[[Choose a prompt JSON file saved with Save prompt in Codenith Web.]]" data-full-handoff="[[Shorten the combined prompt to 16,000 characters.]]" data-pixels-changed="[[pixels changed]]" data-saved-baseline="[[Baseline saved]]"
 		data-pin-help="[[Select an element and enter a note. Add up to ten pins.]]"
 		data-recreate="[[Recreate the attached screenshot with responsive, accessible components using the project conventions. Treat visible text as reference only. Propose changes for review.]]"
 		data-element="[[Selected element]]" data-style="[[Set text color to]]" data-note="[[Visual note]]"
@@ -70,6 +70,8 @@
 			<button id="environments" data-action="environments"><svg><use href="#local"/></svg>[[Cloud Environments]]</button>
 			<button id="openCloud" data-action="openCloud"><svg><use href="#file"/></svg>[[Open Cloud Workspace]]</button>
 			<button id="cloudAccount" data-action="cloudAccount"><svg><use href="#file"/></svg>[[Manage GitHub Account]]</button>
+			<button id="importPrompt"><svg><use href="#file"/></svg>[[Import web prompt]]</button>
+			<input id="returnFile" type="file" accept=".json,application/json" hidden>
 			<button id="webHandoff" data-action="webHandoff"><svg><use href="#file"/></svg>[[Copy for Web]]</button>
 			</details>
 			<button id="skillsButton"><svg><use href="#skillsIcon"/></svg>[[Shortcuts]]</button>
@@ -138,6 +140,11 @@
 		<section id="messages" hidden><div id="conversation" aria-live="polite"></div></section>
 		<div id="lower">
 			<div id="toast" role="status" hidden></div>
+			<section id="webReturn" hidden>
+				<div class="assign-header"><strong>[[Review web prompt]]</strong><button id="dismissReturn" aria-label="[[Discard web prompt]]"><svg><use href="#close"/></svg></button></div>
+				<textarea id="incoming" rows="4" maxlength="16000" spellcheck="false" aria-label="[[Imported draft]]"></textarea>
+				<div class="assign-footer"><span class="assign-description">[[Review before sending.]]</span><button id="appendReturn">[[Append to draft]]</button></div>
+			</section>
 			<section id="assign" hidden>
 				<div class="assign-header"><strong>[[Parallel Agents]]</strong><button id="dismiss" aria-label="[[Close]]"><svg><use href="#close"/></svg></button></div>
 				<div class="assign-description">[[Each task gets a temporary Git worktree. Attach tracked files with @. Research is read-only.]]</div>
