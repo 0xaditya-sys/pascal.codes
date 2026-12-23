@@ -88,6 +88,15 @@ async function run(start) {
 		const initialDock=await surface('dock');
 		await initialDock.locator('#dockNew').waitFor();
 		await capture('editor-empty');
+		const inspect = () => {
+			const nodes = document.querySelectorAll('iframe, #lower, #mode, #dockNew, .codenith-assistant');
+			return [document.visibilityState,document.body.className,...Array.from(nodes).map(el=>{
+				const box=el.getBoundingClientRect();
+				return [el.id,el.className,box.x,box.y,box.width,box.height,getComputedStyle(el).visibility,el.style.cssText];
+			})];
+		};
+		for(const frame of page.frames()) { console.log('PANE', JSON.stringify(await frame.evaluate(inspect).catch(()=>[]))); }
+		console.log('COMPOSER',await initialDock.locator('#mode').isVisible());
 		await initialDock.locator('#mode').click();
 		await initialDock.locator('#choices [aria-label="Plan"]').click();
 		await initialDock.locator('#mode span').filter({hasText:'Plan'}).waitFor();
