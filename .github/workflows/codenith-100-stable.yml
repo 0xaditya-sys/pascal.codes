@@ -1436,7 +1436,7 @@ jobs:
 
   publish:
     needs: [build, windows, launch, setup, benchmark, automation]
-    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/main' && github.event.before == '5dedbebfbe98e973b7c685042b85e9a9eef0a650'
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/main' && github.event.before == '9446529eae44962b152a2ee0df810c52088cc758'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

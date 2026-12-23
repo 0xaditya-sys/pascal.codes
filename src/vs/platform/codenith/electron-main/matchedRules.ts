@@ -52,7 +52,7 @@ function parseRule(path: string, raw: string) {
 }
 
 export async function ruleMatcher(root: string, signal: AbortSignal, t: Translate) {
-	const rules = [];
+	const rules: NonNullable<ReturnType<typeof parseRule>>[] = [];
 	const files = await projectPrompts(root, true, signal).catch(() => []);
 	let scanned = 0;
 	for (const path of files) {
