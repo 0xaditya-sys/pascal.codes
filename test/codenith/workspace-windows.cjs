@@ -110,6 +110,15 @@ async function run(start) {
 		await capture('agent-dark');
 		await theme('paper','forest');
 		await capture('agent-light');
+		await mode('editor');
+		const lightDock=await surface('dock');
+		await lightDock.locator('body[data-theme=paper][data-accent=forest]').waitFor();
+		await page.locator('.codenith-shortcuts button').filter({hasText:'Show Terminal'}).click();
+		await page.locator('.part.panel:visible').first().waitFor();
+		await page.locator('.part.sidebar .monaco-list-row').filter({hasText:'index.html'}).first().dblclick();
+		await page.locator('.part.editor .tab.active').filter({hasText:'index.html'}).first().waitFor();
+		await capture('editor-light');
+		await mode('agent');
 		await agent.locator('#prompt').fill('Find TODOs');
 		await agent.locator('#submit').click();
 		await agent.locator('.answer').first().waitFor();

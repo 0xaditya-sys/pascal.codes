@@ -55,10 +55,11 @@ export function installOnExit({ file, update, current }, root, launch = spawn) {
 	const args = ['/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART','/NOCLOSEAPPLICATIONS',
 		'/UPDATEPID=' + process.pid,'/FROMVERSION=' + current,'/DIR=' + root];
 	const child = launch(file, args, { cwd:dirname(file), detached:true, windowsHide:true, stdio:'ignore', shell:false });
+	child.once?.('error', () => { /* Retry discovery on the next launch. */ });
 	child.unref();
 }
 
-export async function createUpdater({ current, cache, request = fetch, onQuit, install }) {
+export async function createUpdater({ current, cache, request = fetch, onQuit, install, notify }) {
 	await mkdir(cache, { recursive:true, mode:0o700 });
 	const marker = join(cache, 'disabled');
 	const channel = current.includes('-preview.') ? 'preview' : 'stable';
@@ -87,6 +88,7 @@ export async function createUpdater({ current, cache, request = fetch, onQuit, i
 			return status();
 		}
 		staged = { ...candidate, current };
+		try { notify?.(ready()); } catch { /* Notification support is optional. */ }
 		return ready();
 	}
 	return async action => {
@@ -113,7 +115,7 @@ export async function createUpdater({ current, cache, request = fetch, onQuit, i
 }
 
 export async function startUpdates() {
-	const { app } = await import('electron');
+	const { app, Notification } = await import('electron');
 	const root = dirname(process.execPath);
 	const product = JSON.parse(readFileSync(join(root,'resources','app','product.json'),'utf8'));
 	if (product.applicationName !== 'codenith') { throw Error('Unexpected product'); }
@@ -121,6 +123,11 @@ export async function startUpdates() {
 		current:product.codenithVersion,
 		cache:join(app.getPath('userData'),'windows-updates'),
 		onQuit:callback=>app.once('quit',callback),
+		notify:body=>{
+			if (Notification.isSupported()) {
+				new Notification({ title:'Codenith update ready', body, silent:true }).show();
+			}
+		},
 		install:candidate=>installOnExit(candidate,root)
 	});
 	const automatic = () => updater('automatic').catch(()=>{});

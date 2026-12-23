@@ -195,3 +195,7 @@
 }
 .monaco-workbench.codenith-in-agent > .codenith-agent-workspace,
 .monaco-workbench.codenith-starting > .codenith-launcher { z-index:40; }
+/* Use the chat tab strip as the dock header. Preserve the workbench's exact
+   pixel height on .content so nested webviews receive paint and pointer events. */
+.monaco-workbench .part.auxiliarybar:has(.codenith-assistant) > :is(.title,.header-or-footer) { display:none !important; }
+.monaco-workbench .part.auxiliarybar:has(.codenith-assistant) { background-color:var(--vscode-editor-background) !important; }

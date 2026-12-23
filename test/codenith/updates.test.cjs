@@ -70,11 +70,11 @@ async function fixture(ctx, responder, current='1.0.0-preview.6') {
 	const {createUpdater}=await service;
 	const cache=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'update test '));
 	ctx.after(()=>fs.rmSync(cache,{recursive:true,force:true}));
-	const calls=[], installed=[];
+	const calls=[], installed=[], notifications=[];
 	const row=setupRelease('1.0.0-preview.7');
 	const critical={};
 	const options={
-		cache,current,
+		cache,current,notify:text=>notifications.push(text),
 		onQuit:fn=>{critical.quit=fn;}, install:stage=>installed.push(stage),
 		request:async(url,options)=>{
 			calls.push(url);
@@ -83,7 +83,7 @@ async function fixture(ctx, responder, current='1.0.0-preview.6') {
 		}
 	};
 	const update=await createUpdater(options);
-	return {calls,cache,update,installed,row,options,quit:()=>critical.quit()};
+	return {calls,cache,update,installed,notifications,row,options,quit:()=>critical.quit()};
 }
 
 test('setup follows preview channel and stages once, deferring installation until normal exit',async ctx=>{
@@ -93,6 +93,7 @@ test('setup follows preview channel and stages once, deferring installation unti
 	assert.equal(f.calls[1],f.row.assets[0].browser_download_url);
 	assert.match(await f.update('status'),/ready/);
 	assert.equal(f.installed.length,0);
+	assert.deepEqual(f.notifications,['Codenith 1.0.0-preview.7 is ready and will install on exit.']);
 	f.quit();
 	const [stage]=f.installed;
 	assert.deepEqual(fs.readFileSync(stage.file),sample);
@@ -126,6 +127,7 @@ test('ignore preview on stable, reject wrong CDN, length, digest or asset kind a
 		await assert.rejects(f.update('automatic'));
 		f.quit();
 		assert.deepEqual(f.installed,[]);
+		assert.deepEqual(f.notifications,[]);
 		assert.deepEqual(fs.readdirSync(f.cache),[]);
 	}
 });

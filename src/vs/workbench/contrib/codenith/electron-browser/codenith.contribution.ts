@@ -932,21 +932,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.newDrafts.delete(this.root); this.select(); return;
 			case 'configure': await this.configure(); return;
-			case 'updates': {
-					const status = await this.channel.call<string>('windowsUpdate', { action: 'status' }).catch(() => '');
-					if (!status) {
-						await this.opener.open(URI.parse('https://github.com/0xaditya-sys/pascal.codes/releases'), { openExternal: true });
-						break;
-					}
-					const choice = await this.quick.pick([
-						{ label: t("Check now"), action: 'check' },
-						{ label: t("Enable automatic updates"), action: 'enable' },
-						{ label: t("Disable automatic updates"), action: 'disable' }
-					], { title: status });
-					if (choice) { this.notifications.info(await this.channel.call<string>('windowsUpdate', { action: choice.action })); }
-					break;
-				}
-				case 'threadSync': await this.cloudMenu(); return;
+			case 'threadSync': await this.cloudMenu(); return;
 			case 'runCloudAgent': await this.openCloudAgent(); return;
 			case 'environments': await this.cloudEnvironments(); return;
 			case 'cloudAccount': await this.openCloud(true); return;
