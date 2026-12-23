@@ -74,6 +74,9 @@
 	margin: 0 6px 2px 0;
 }
 /* The split view leaves the explorer and code tabs in the workbench grid. */
+/* Keep focus and scrollIntoView inside individual panes. A hidden overflow
+   root can still scroll horizontally when a webview dialog returns focus. */
+.monaco-workbench.codenith-split { overflow:clip; }
 .monaco-workbench.codenith-split > .codenith-agent-workspace {
 	right:auto;
 	width:var(--codenith-inset,100%);
@@ -120,6 +123,11 @@
 	--vscode-tab-activeBorderTop:var(--codenith-accent);
 	--vscode-textLink-foreground:var(--codenith-accent);
 	--vscode-list-highlightForeground:var(--codenith-accent);
+	--vscode-list-activeSelectionBackground:color-mix(in srgb,var(--codenith-accent) 20%,var(--vscode-sideBar-background));
+	--vscode-list-activeSelectionForeground:var(--vscode-foreground);
+	--vscode-list-inactiveSelectionBackground:color-mix(in srgb,var(--codenith-accent) 12%,var(--vscode-sideBar-background));
+	--vscode-list-focusOutline:var(--codenith-accent);
+	--vscode-editor-selectionBackground:color-mix(in srgb,var(--codenith-accent) 24%,transparent);
 	--vscode-activityBar-activeBorder:var(--codenith-accent);
 	--vscode-panelTitle-activeBorder:var(--codenith-accent);
 	--vscode-terminalCursor-foreground:var(--codenith-accent);
@@ -136,4 +144,9 @@
 @media(max-width:959px) {
 	.monaco-workbench.codenith-split::before { display:none; }
 	.codenith-modes button { padding-inline:5px; }
+}
+
+.monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) .part.activitybar .action-item.checked .active-item-indicator::before {
+	border-left-color:var(--codenith-accent) !important;
+	border-right-color:var(--codenith-accent) !important;
 }

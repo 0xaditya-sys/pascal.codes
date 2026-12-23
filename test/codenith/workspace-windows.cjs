@@ -65,6 +65,7 @@ async function run() {
 			await agent.locator('#openLook').click();
 			await agent.locator('#palettes [value='+palette+']').check();
 			await agent.locator('#accents [value='+accent+']').check();
+			if (palette==='paper') { await capture('appearance'); }
 			await agent.locator('#saveLook').click();
 			await page.locator('.monaco-workbench[data-codenith-theme='+palette+']').waitFor();
 			await page.locator(palette==='paper'?'.monaco-workbench.vs':'.monaco-workbench.vs-dark').first().waitFor();
@@ -72,6 +73,11 @@ async function run() {
 		await capture('agent-dark');
 		await theme('paper','forest');
 		await capture('agent-light');
+		await agent.locator('#prompt').fill('Find TODOs');
+		await agent.locator('#submit').click();
+		await agent.locator('.answer').first().waitFor();
+		await agent.locator('.wordmark [data-action=new]').click();
+		await agent.locator('body.home').waitFor();
 		await agent.locator('#prompt').fill('Explore project');
 		await agent.locator('#submit').click();
 		await agent.locator('.answer').first().waitFor();
@@ -86,9 +92,14 @@ async function run() {
 		const tree=await page.locator('.part.sidebar').first().boundingBox();
 		const code=await page.locator('.part.editor').first().boundingBox();
 		assert.ok(left.width>=320 && tree.x>=left.x+left.width-2 && code.x>=tree.x+tree.width-2,JSON.stringify({left,tree,code}));
+		const recent=agent.locator('#taskGroups .recentTask');
+		if (!(await recent.evaluate(el=>el.open))) { await recent.locator('summary').click(); }
+		await recent.locator('.task-entry').filter({hasText:'Find TODOs'}).first().waitFor();
 		await capture('workspace-light');
 		await theme('graphite','violet');
 		await capture('workspace-dark');
+		const bounds=await page.locator('.codenith-agent-workspace').boundingBox();
+		assert.ok(Math.abs(bounds.x)<2 && Math.abs(bounds.width-left.width)<2,JSON.stringify({left,bounds}));
 		await mode('editor');
 		const dock=await surface('dock');
 		await dock.locator('body[data-accent=violet]').waitFor();

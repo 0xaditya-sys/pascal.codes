@@ -544,9 +544,9 @@ body[data-theme] #appearancePanel {
 #palettes label:has(:checked) { background: var(--tint); border-color: var(--accent); }
 .swatch { width: 100%; height: 36px; order: -1; border-radius: 5px; background: linear-gradient(90deg,var(--rail) 24%,var(--page) 24%); position: relative; border: 1px solid #7f7f7f66; }
 .swatch::after { content: ''; position: absolute; left: 32%; top: 9px; background: var(--highlight); width: 40%; height: 4px; border-radius: 2px; box-shadow: 0 10px 0 #8888; }
-.graphite { --rail:#101215; --page:#202429; --highlight:#91ddcf; }
-.midnight { --rail:#0a1020; --page:#1b2440; --highlight:#c3b4ff; }
-.paper { --rail:#e2e7e3; --page:#fff; --highlight:#006456; }
+.graphite { --rail:#202320; --page:#191b19; --highlight:var(--dark-accent); }
+.midnight { --rail:#0a1020; --page:#1b2440; --highlight:var(--dark-accent); }
+.paper { --rail:#eff1ed; --page:#fff; --highlight:var(--light-accent); }
 .contrast { --rail:#333; --page:#000; --highlight:#ffed57; }
 #saveLook,body[data-theme=paper] #bar #submit { background: var(--accent); color: var(--nav); }
 body.dock[data-theme] { font-size: 1rem; }
@@ -598,7 +598,7 @@ h1 { text-align:center; font-weight:560; font-size:clamp(1.45rem,3cqw,2.25rem); 
 .welcome button small { font-size:.86rem; color:var(--muted); }
 .welcome button svg { width:21px; height:21px; margin-bottom:11px; }
 .welcome button:hover:not(:disabled) { border-color:var(--accent); background:var(--tint); }
-#firstSteps { margin:6px auto; font-size:.9rem; color:var(--muted); }
+#firstSteps { margin:0; font-size:.9rem; color:var(--muted); }
 #project { background:transparent; border:0; padding:6px 10px; }
 body.dock #tools h2 { display:flex; gap:8px; align-items:center; margin-inline:0; }
 body.dock #tools svg { color:var(--accent); }
@@ -844,7 +844,7 @@ body[data-theme=contrast] #bar #submit,body[data-theme=contrast] #saveLook { bac
 	body[data-theme] #bar { gap:2px; }
 	body[data-theme] #bar #mode svg:first-child { display:none; }
 	body[data-theme] #bar #mode { padding-inline:4px; }
-	body[data-theme] #bar #provider { min-width:38px; flex:1; padding-inline:2px; }
+	body[data-theme] #bar #provider { min-width:38px; flex:1; max-width:none; justify-content:flex-start; padding-inline:2px; }
 	body[data-theme] #bar .spacer { display:none; }
 	body[data-theme] #bar #voiceToggle { padding-inline:7px; }
 	body[data-theme] #bar #voiceToggle span { display:none; }
