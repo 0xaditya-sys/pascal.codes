@@ -181,3 +181,25 @@ test('review strips only the matching numbered gutter and preserves original ind
 		assert.equal((await check(text)).failed,1);
 	}
 });
+
+test('review supplies measured numeric boundary cases without executing changes', async()=>{
+	const prompts=[];
+	const lines=[
+		['+',5,'return Math.min(amount, 23);'],
+		['+',8,'return Math.max(42, n);'],
+		['+',9,'return score <= 7 ? 99 : -1;'],
+		['+',10,'return Math.max(10, process.exit(1));'],
+		['old','return Math.min(2, amount);']
+	];
+	await infer(JSON.stringify({file:'a.ts',lines}),async(_,init)=>{
+		const body=JSON.parse(init.body);
+		prompts.push(body.messages[1].content);
+		return Response.json({message:{content:body.format?'{"findings":[]}':'PASS'}});
+	});
+	for(const prompt of prompts){
+		assert.match(prompt,/amount=22 returns 22, amount=23 returns 23, amount=24 returns 23/);
+		assert.match(prompt,/n=41 returns 42, n=42 returns 42, n=43 returns 43/);
+		assert.match(prompt,/score=6 returns 99, score=7 returns 99, score=8 returns -1/);
+		assert.doesNotMatch(prompt,/Line 10 numeric behavior/);
+	}
+});

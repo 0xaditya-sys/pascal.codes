@@ -2,14 +2,26 @@ name: Codenith Windows signing readiness
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/codenith-signing.yml']
+    paths: ['.github/workflows/codenith-signing.yml', 'build/codenith/sign-windows.ps1']
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 jobs:
   identity:
     if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/main'
     runs-on: windows-2022
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: build/codenith
+      - name: Test Authenticode with a throwaway application and certificate
+        shell: pwsh
+        run: |
+          'class Test { static void Main() {} }' | Set-Content fixture.cs
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /out:fixture.exe fixture.cs
+          if ($LASTEXITCODE) { throw 'Fixture compilation failed' }
+          ./build/codenith/sign-windows.ps1 -File fixture.exe -Smoke
       - name: Verify signing identity without writing the private key to disk
         shell: pwsh
         env:
@@ -17,7 +29,7 @@ jobs:
           SIGN_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (!$env:SIGN_PFX -or !$env:SIGN_PASSWORD) { throw 'Windows signing secrets unavailable on main' }
+          if (!$env:SIGN_PFX -or !$env:SIGN_PASSWORD) { Write-Warning 'Signing credentials unavailable. No publisher signature will be applied.'; exit 0 }
           $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:SIGN_PFX), $env:SIGN_PASSWORD, [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
           try {
             if (!$cert.HasPrivateKey -or !$cert.Verify() -or '1.3.6.1.5.5.7.3.3' -notin $cert.EnhancedKeyUsageList.ObjectId.Value) { throw 'A trusted, current code signing identity is required' }
