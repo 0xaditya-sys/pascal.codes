@@ -18,7 +18,7 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { decodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
-import { byRelevance, changedIdentifier, Destination, destinations, Rename } from '../../../../platform/codenith/common/nextEdit.js';
+import { byRelevance, Destination, destinations, Rename, RenameTracker } from '../../../../platform/codenith/common/nextEdit.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { Disposable, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -368,24 +368,23 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			const active = this.activeFile();
 			if (!active || !this.trust.isWorkspaceTrusted()) { return; }
 			const { editor, doc } = active;
+			const renames = new RenameTracker();
 			let previous = doc.getValueLength() <= 262144 ? doc.getValue() : '';
 			const listener = doc.onDidChangeContent(event => {
 				this.nextHint.clear();
 				this.prediction = undefined;
-				const prior = this.rename;
 				this.rename = undefined;
-				if (doc.getValueLength() > 262144) { previous = ''; return; }
+				if (doc.getValueLength() > 262144) { previous = ''; renames.clear(); return; }
 				const edit = event.changes[0];
 				const now = doc.getValue(), old = previous;
 				previous = now;
 				if (!old || event.isUndoing || event.isRedoing || event.isFlush || event.changes.length !== 1 ||
-					edit.range.startLineNumber !== edit.range.endLineNumber || /[\r\n]/.test(edit.text)) { return; }
+					edit.range.startLineNumber !== edit.range.endLineNumber || /[\r\n]/.test(edit.text)) { renames.clear(); return; }
 				const line = edit.range.startLineNumber;
 				const start = old.lastIndexOf('\n', edit.rangeOffset - 1) + 1;
 				const before = old.slice(start, start + 2001).split(/\r?\n/, 1)[0];
-				const change = changedIdentifier(before, doc.getLineContent(line));
+				const change = renames.update(line, before, doc.getLineContent(line), Date.now());
 				if (!change) { return; }
-				if (prior?.doc === doc && prior.change.to === change.from) { change.from = prior.change.from; }
 				if (change.from === change.to) { return; }
 				const record = this.rename = { doc, version: doc.getVersionId(), change };
 				if (!this.automatic || !before.includes(change.from + '(')) { return; }
@@ -888,7 +887,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				picks.push(...destinations(change, target.path, open.getValue(), path, 0));
 			}
 		}
-		if (!picks.length) { this.notifications.info(t("No related edit found.")); return; }
+		if (!picks.length) { this.notifications.info(t("No related edit found for {0} → {1}.", change.from, change.to)); return; }
 		const picked = await this.quick.pick(picks.sort(byRelevance).slice(0, 32).map(target => ({
 			label: target.path + ':' + target.line, description: target.original.trim().slice(0, 180), target
 		})), { title: t("Predict edit · {0} → {1}", change.from, change.to), placeHolder: t("Enter to jump. Tab to accept the rewrite in the editor.") });

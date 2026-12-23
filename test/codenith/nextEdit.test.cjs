@@ -2,7 +2,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {byRelevance,changedIdentifier,destinations,rewritePrefix} = require('../../out/vs/platform/codenith/common/nextEdit.js');
+const {byRelevance,changedIdentifier,destinations,rewritePrefix,RenameTracker} = require('../../out/vs/platform/codenith/common/nextEdit.js');
 
 test('Cross-file replay across five languages and both line endings', () => {
 	for (const ext of ['ts','js','py','rs','go']) {
@@ -22,6 +22,24 @@ test('Cross-file replay across five languages and both line endings', () => {
 			}
 		}
 	}
+});
+
+test('Windows composition retains the selected symbol through deletion and each typed character',()=>{
+	const tracker=new RenameTracker();
+	const line=name=>'export function '+name+'() {}';
+	let before=line('oldApi'),when=100;
+	for(const fragment of ['','n','ne','nex','next','nextA','nextAp','nextApi']){
+		const after=line(fragment);
+		const rename=tracker.update(1,before,after,when++);
+		if(fragment.length>1){
+			assert.deepEqual(rename,{from:'oldApi',to:fragment});
+			assert.equal(destinations(rename,'a.ts','oldApi();\r\n','api.ts',0)[0].column,1);
+		} else assert.equal(rename,undefined);
+		before=after;
+	}
+	assert.deepEqual(tracker.update(1,before,line('finalApi'),4000),{from:'nextApi',to:'finalApi'});
+	tracker.clear();
+	assert.deepEqual(tracker.update(2,line('second'),line('third'),4100),{from:'second',to:'third'});
 });
 
 test('Reject unrelated, ambiguous and stale edits',()=>{
