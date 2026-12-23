@@ -330,6 +330,8 @@ jobs:
   launch:
     needs: windows
     runs-on: windows-2022
+    env:
+      PREVIEW: ${{ inputs.preview }}
     timeout-minutes: 20
     steps:
       - uses: actions/download-artifact@v4
@@ -781,7 +783,7 @@ jobs:
               console.log('PASS - Windows Editor replay',JSON.stringify({actions:100,matched:20,undo:40,staleVisible:0,fixtureMedianMs:timings[9],fixtureP95Ms:timings[18]}));
               await page.locator('button[data-mode="agent"]').click();
               agent=await surface('full');
-              if (${{ inputs.preview }} > 1) {
+              if (Number(process.env.PREVIEW) > 1) {
                 await ask('/regex old[A]pi');
               await agent.locator('.answer').filter({hasText:'a.ts:1'}).last().waitFor();
                 console.log('PASS - Windows local regex worker returned a caller citation');
@@ -1464,7 +1466,7 @@ jobs:
 
   publish:
     needs: [build, windows, launch, setup, benchmark, automation]
-    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/main' && github.event.before == '25a1903d51387776d014c2c659a4aa43b1f44598'
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/main' && github.event.before == '0b28f10444bbc472fa0cf1f66c35a5e8a6697a42'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

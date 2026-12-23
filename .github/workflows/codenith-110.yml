@@ -9,7 +9,7 @@ on:
 permissions: {}
 jobs:
   preview:
-    if: github.repository == '0xaditya-sys/pascal.codes' && github.event.before == '25a1903d51387776d014c2c659a4aa43b1f44598'
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.event.before == '0b28f10444bbc472fa0cf1f66c35a5e8a6697a42'
     strategy:
       fail-fast: false
       matrix:
