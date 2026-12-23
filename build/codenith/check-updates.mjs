@@ -1,5 +1,5 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
-// An explicit, read-only update check for the Windows portable build.
+// Shared release discovery. Only the per-user updater requests setup executables.
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -22,9 +22,9 @@ function newer(left, right) {
 	return false;
 }
 
-export function selectUpdate(releases, current, channel = 'stable') {
+export function selectUpdate(releases, current, channel = 'stable', kind = 'portable') {
 	const installed = parseVersion(current);
-	if (!installed || !['stable', 'preview'].includes(channel)) { throw new Error('Use a valid Codenith version and stable or preview channel.'); }
+	if (!['portable', 'setup'].includes(kind) || !installed || !['stable', 'preview'].includes(channel)) { throw new Error('Use a valid Codenith version and stable or preview channel.'); }
 	if (!Array.isArray(releases)) { throw new Error('Unexpected GitHub release response.'); }
 	let best = installed.numbers;
 	let result;
@@ -33,7 +33,7 @@ export function selectUpdate(releases, current, channel = 'stable') {
 		const version = row.tag_name.slice(1);
 		const parsed = parseVersion(version);
 		if (!parsed || row.prerelease !== parsed.preview || (parsed.preview && channel !== 'preview') || !newer(parsed.numbers, best)) { continue; }
-		const name = 'Codenith-' + version + '-windows-x64.zip';
+		const name = 'Codenith-' + version + (kind === 'setup' ? '-user-setup-x64.exe' : '-windows-x64.zip');
 		const matches = row.assets.filter(item => item?.name === name);
 		if (matches.length !== 1) { continue; }
 		const [asset] = matches;
@@ -46,8 +46,8 @@ export function selectUpdate(releases, current, channel = 'stable') {
 	return result ?? null;
 }
 
-export async function checkUpdates(current, channel = 'stable', request = fetch) {
-	selectUpdate([], current, channel);
+export async function checkUpdates(current, channel = 'stable', request = fetch, kind = 'portable') {
+	selectUpdate([], current, channel, kind);
 	const rows = [];
 	const signal = AbortSignal.timeout(20000);
 	for (let page = 1; page <= 5; page++) {
@@ -59,7 +59,7 @@ export async function checkUpdates(current, channel = 'stable', request = fetch)
 		const batch = await response.json();
 		if (!Array.isArray(batch) || batch.length > 100) { throw new Error('Unexpected GitHub release response.'); }
 		rows.push(...batch);
-		if (batch.length < 100) { return selectUpdate(rows, current, channel); }
+		if (batch.length < 100) { return selectUpdate(rows, current, channel, kind); }
 	}
 	throw new Error('Release history exceeds the check limit. View GitHub Releases directly.');
 }

@@ -34,6 +34,9 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "\data\*"
 
+Source: "check-updates.mjs"; DestDir: "{app}\resources\app"; Flags: ignoreversion
+Source: "windows-updates.mjs"; DestDir: "{app}\resources\app"; Flags: ignoreversion
+
 [Icons]
 Name: "{userprograms}\Codenith"; Filename: "{app}\Codenith.exe"; WorkingDir: "{app}"; AppUserModelID: "Codenith.Desktop"
 Name: "{userdesktop}\Codenith"; Filename: "{app}\Codenith.exe"; WorkingDir: "{app}"; AppUserModelID: "Codenith.Desktop"; Tasks: desktopicon
@@ -61,13 +64,41 @@ begin
   end;
 end;
 
+function OpenProcess(Access: LongWord; Inherit: Boolean; Pid: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(ProcessHandle: THandle; Milliseconds: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Destination: String;
   Existing: String;
+  Pid: Integer;
+  ParentHandle: THandle;
+  Version: String;
 begin
   Result := '';
   Destination := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  Pid := StrToIntDef(ExpandConstant('{param:UPDATEPID|0}'), 0);
+  if Pid > 0 then
+  begin
+    ParentHandle := OpenProcess($00100000, False, Pid);
+    if ParentHandle <> 0 then
+    begin
+      if WaitForSingleObject(ParentHandle, 30000) <> 0 then Result := 'Codenith is still running.';
+      CloseHandle(ParentHandle);
+      if Result <> '' then Exit;
+    end;
+    if (not FileExists(Destination + '\Codenith.exe')) or
+       (not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{23C578D7-BF31-53DB-A78A-106650429038}_is1', 'DisplayVersion', Version)) or
+       (Version <> ExpandConstant('{param:FROMVERSION|}')) then
+    begin
+      Result := 'The installation has changed since this update was downloaded.';
+      Exit;
+    end;
+  end;
   if DirExists(Destination) and HasFiles(Destination) then
   begin
     if (not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{23C578D7-BF31-53DB-A78A-106650429038}_is1', 'InstallLocation', Existing))

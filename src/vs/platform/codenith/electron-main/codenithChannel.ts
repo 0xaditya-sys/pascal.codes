@@ -4,7 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { execFile } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { CancellationToken } from '../../../base/common/cancellation.js';
@@ -37,9 +39,18 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 	private readonly browsers = new Map<string, PreviewBrowser>();
 
 	private readonly ledger: BudgetLedger;
+	private readonly updates?: Promise<(action: string) => Promise<string>>;
 	constructor(private readonly createBrowser?: () => PreviewBrowser, ledgerPath?: string) {
 		super();
 		this.ledger = new BudgetLedger(ledgerPath);
+		// Only Inno Setup installs this module. Never load code from the project,
+		// user profile, a downloaded manifest or a path supplied by the renderer.
+		const root = dirname(process.execPath);
+		const service = join(root, 'resources', 'app', 'windows-updates.mjs');
+		if (process.platform === 'win32' && process.versions.electron && existsSync(service) &&
+			existsSync(join(root, 'unins000.exe')) && !existsSync(join(root, 'data')) && !process.env['VSCODE_PORTABLE']) {
+			this.updates = import(pathToFileURL(service).href).then(module => module.startUpdates()).catch(() => async () => 'The Windows update service could not start. Reinstall Codenith to repair it.');
+		}
 	}
 
 	override dispose(): void {
@@ -73,13 +84,16 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		return Event.filter(this.progress.event, update => update.requestId === requestId) as Event<T>;
 	}
 
-	async call<T>(_ctx: string, command: string, data: { root: string; voice: true } | SyncRequest | SshRequest | { root: string; imagePrompt: string } | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string } | { root: string; symbolQuery: string }, token = CancellationToken.None): Promise<T> {
+	async call<T>(_ctx: string, command: string, data: { action: string } | { root: string; voice: true } | SyncRequest | SshRequest | { root: string; imagePrompt: string } | { root: string; preview: PreviewAction } | AgentRequest | InlineRequest | PlanningRequest | PluginRequest | BudgetChange | ToolReply | { root: string; steerId: string; note: string } | { root: string; command: string; progressId?: string; trial?: Edit[] } | { root: string; path: string } | { root: string; symbolQuery: string }, token = CancellationToken.None): Promise<T> {
 		const controller = new AbortController();
 		const signal = controller.signal;
 		const cancellation = token.onCancellationRequested(() => controller.abort());
 		try {
 			if (token.isCancellationRequested) { controller.abort(); }
 			signal.throwIfAborted();
+			if (command === 'windowsUpdate' && 'action' in data && typeof data.action === 'string' && ['status', 'check', 'enable', 'disable'].includes(data.action)) {
+				return (this.updates ? await (await this.updates)(data.action) : '') as T;
+			}
 			if (command === 'dictate' && 'voice' in data && data.voice === true) { return await listenOnce(signal) as T; }
 			if (command === 'threadSync' && 'relay' in data) { return await this.threadRelay.call(_ctx, data) as T; }
 			if (command === 'ssh' && 'ssh' in data) { return await sshProject(data, signal) as T; }
