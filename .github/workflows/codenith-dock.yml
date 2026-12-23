@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   workspace:
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
         with:
           name: workbench-bundle
           github-token: ${{ github.token }}
-          run-id: 51263237425
+          run-id: 51263666307
       - name: Exercise native layout and theme switching on Windows
         shell: pwsh
         run: |

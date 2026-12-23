@@ -90,8 +90,24 @@ async function run(start) {
 		await initialDock.locator('#dockNew').waitFor();
 		await capture('editor-native');
 		console.log('TOP',await page.evaluate(()=>document.elementsFromPoint(innerWidth-85,150).slice(0,4).map(el=>el.className)));
+		console.log('PANES',await page.evaluate(()=>{
+			let el=document.querySelector('.codenith-assistant iframe');
+			const result=[];
+			while(el) {
+				const style=getComputedStyle(el);
+				result.push([el.className,style.opacity,style.zIndex,style.position,style.transform,style.clipPath,style.contentVisibility].join(' '));
+				el=el.parentElement;
+			}
+			return result.join(' | ');
+		}));
 		await page.setViewportSize({width:1440,height:940});
 		await capture('editor-empty');
+		console.log('RAF',await initialDock.evaluate(()=>Promise.race([new Promise(r=>setTimeout(()=>r('timeout'),500)),new Promise(r=>requestAnimationFrame(()=>r('paint')))])));
+		await page.bringToFront();
+		await page.mouse.click(1050,110);
+		await capture('editor-click');
+		await page.setViewportSize({width:1060,height:740});
+		await capture('editor-resize');
 		const inspect = () => {
 			const nodes = document.querySelectorAll('iframe, #lower, #mode, #dockNew, .codenith-assistant');
 			return [document.visibilityState,document.body.className,...Array.from(nodes).map(el=>{
