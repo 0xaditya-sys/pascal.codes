@@ -16,7 +16,7 @@ async function until(fn, label) {
 }
 async function run() {
 	const profile = path.resolve('workspace-profile');
-	const root = path.resolve('Atlas');
+	const root = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'workspace-')), 'Atlas');
 	fs.mkdirSync(path.join(profile, 'User'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'src'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'public'));
@@ -45,6 +45,7 @@ async function run() {
 		browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:9331',{timeout:800}),'desktop');
 		page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')),'workbench');
 		page.setDefaultTimeout(14000);
+		await page.setViewportSize({width:1440,height:940});
 		const mode = name=>page.locator('.codenith-modes [data-mode="'+name+'"]').click();
 		const surface = name=>until(async()=>{
 			for(const frame of page.frames()){
@@ -60,7 +61,7 @@ async function run() {
 		const agent = await surface('full');
 		await agent.locator('#workspacePicker strong').filter({hasText:'Atlas'}).waitFor();
 		const theme = async (palette,accent)=>{
-			await agent.locator('#preferences:visible,#quickSettings:visible').first().click();
+			await agent.locator('#preferences:visible,#quickSettings:visible,#projectPrefs:visible').first().click();
 			await agent.locator('#openLook').click();
 			await agent.locator('#palettes [value='+palette+']').check();
 			await agent.locator('#accents [value='+accent+']').check();
@@ -93,12 +94,22 @@ async function run() {
 		await dock.locator('body[data-accent=violet]').waitFor();
 		await until(async()=>await dock.locator('#prompt').inputValue()==='Add a filter for recent changes.','unsent draft');
 		await capture('editor-dark');
+		await dock.locator('#prompt').fill('Keep the latest changes.');
+		await mode('split');
+		await agent.locator('#projectPanel').waitFor();
+		await until(async()=>await agent.locator('#prompt').inputValue()==='Keep the latest changes.','draft from dock');
+		await mode('editor');
+		const reopened=await surface('dock');
+		await until(async()=>await reopened.locator('#prompt').inputValue()==='Keep the latest changes.','reopened dock draft');
 		await mode('agent');
 		await agent.locator('#prompt').waitFor();
 		assert.ok(await page.locator('.monaco-workbench.codenith-split').count()===0);
 		console.log('PASS - native three-column workspace, file editing surface, theme changes, dock and drafts');
 	} catch(error) {
-		if(page){ await page.screenshot({path:'workspace-shots/failure.png'}).catch(()=>{}); }
+		if(page){
+			console.error('Frames',page.frames().map(frame=>frame.url().split('?')[0].slice(0,105)));
+			console.error('Dock structure',await page.locator('.codenith-assistant').evaluateAll(panes=>panes.map(pane=>[pane.offsetWidth,pane.offsetHeight,pane.querySelectorAll('iframe').length])));
+			await page.screenshot({path:'workspace-shots/failure.png'}).catch(()=>{}); }
 		throw error;
 	} finally {
 		await browser?.close().catch(()=>{});

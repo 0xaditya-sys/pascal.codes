@@ -20,7 +20,7 @@ import { Codicon } from '../../../../base/common/codicons.js';
 import { decodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
-import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../../base/common/network.js';
 import { basename, relativePath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -155,7 +155,20 @@ class AssistantPane extends ViewPane {
 	protected override renderBody(parent: HTMLElement): void {
 		super.renderBody(parent);
 		parent.classList.add('codenith-assistant');
-		this._register(getWorkbenchContribution<CodenithWorkbench>(agentId).mount(parent, true));
+		// Detaching a pane tears down its iframe. Create the webview only once
+		// the dock is attached, and restore its state from the workbench on return.
+		const dock = this._register(new MutableDisposable<IDisposable>());
+		const update = () => {
+			if (!this.isBodyVisible() || !parent.isConnected) {
+				dock.clear();
+			} else if (!dock.value && parent.clientWidth && parent.clientHeight) {
+				dock.value = getWorkbenchContribution<CodenithWorkbench>(agentId).mount(parent, true);
+			}
+		};
+		this._register(this.onDidChangeBodyVisibility(update));
+		const size = new ResizeObserver(update);
+		size.observe(parent);
+		this._register(toDisposable(() => size.disconnect()));
 	}
 }
 
@@ -418,8 +431,10 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.overlay.hidden = true;
 		this.layout.mainContainer.append(this.overlay);
 		const resize = () => {
+			const hidden = this.overlay.style.top === '0px';
 			this.overlay.style.top = this.layout.mainContainerOffset.top + 'px';
 			this.layout.mainContainer.style.setProperty('--codenith-title-height', this.overlay.style.top);
+			if (this.agent && hidden !== (this.overlay.style.top === '0px')) { this.publish(); }
 		};
 		this._register(this.layout.onDidLayoutMainContainer(resize));
 		this._register(this.layout.onDidChangePartVisibility(resize));

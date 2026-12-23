@@ -857,3 +857,14 @@ body[data-theme=contrast] #bar #submit,body[data-theme=contrast] #saveLook { bac
 	body.home #empty h1 span { display:none; }
 	body #projectPanel { max-height:24vh; }
 }
+
+body.coding header:has(#switchViews[hidden]) #title { display:block; flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+body.coding header:has(#switchViews[hidden]) #quickSettings,
+body.dock header [data-action=new] { display:none; }
+@media(max-width:320px) {
+	body.dock header #title { display:none; }
+	body.dock header { justify-content:space-between; padding-inline:6px; gap:1px; }
+	body.dock header button { padding:4px; }
+	body.dock .project-links { flex-wrap:wrap; }
+	body.dock .project-links button { padding:5px; }
+}
