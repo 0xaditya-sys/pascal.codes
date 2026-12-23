@@ -168,6 +168,28 @@ async function run(start) {
 		await mode('agent');
 		await agent.locator('#prompt').waitFor();
 		assert.ok(await page.locator('.monaco-workbench.codenith-split').count()===0);
+		await agent.locator('#moreChat').click();
+		await agent.locator('[data-chat=history]').click();
+		await agent.locator('#chatQuery').fill('Find TODOs');
+		await agent.locator('.chat-match').filter({hasText:'Find TODOs'}).first().waitFor();
+		await capture('history');
+		await agent.locator('#chatQuery').press('Enter');
+		await agent.locator('#conversation .turn.chat-found').filter({hasText:'Find TODOs'}).first().waitFor();
+		await agent.locator('#conversation .fork-chat').first().click();
+		await agent.locator('#title').filter({hasText:'Fork · Find TODOs'}).waitFor({state:'attached'});
+		assert.equal(await agent.locator('.accept').count(),0);
+		await agent.locator('#moreChat').click();
+		await agent.locator('[data-chat=renameChat]').click();
+		const name=page.locator('.quick-input-widget:visible input').first();
+		await name.fill('Atlas review');
+		await name.press('Enter');
+		await agent.locator('#title').filter({hasText:'Atlas review'}).waitFor({state:'attached'});
+		await agent.locator('#moreChat').click();
+		await agent.locator('[data-chat=exportChat]').click();
+		await page.locator('.part.editor .monaco-editor:visible .view-line').filter({hasText:/Atlas\s+review/}).first().waitFor();
+		assert.ok(!fs.existsSync(path.join(root,'Atlas review.md')));
+		await capture('export-markdown');
+		console.log('PASS - native chat history, message jump, fork, rename and unsaved Markdown export');
 		console.log('PASS - native three-column workspace, file editing surface, theme changes, dock and drafts');
 	} catch(error) {
 		if(page){

@@ -21,6 +21,7 @@
 	let state;
 	const dock = document.body.classList.contains('dock');
 	if (/Mac/.test(navigator.platform)) {
+		$('chatActions').querySelector('kbd').textContent = '⌘ ⌥ H';
 		$('useFile').querySelector('kbd').textContent = '⌘ L';
 		$('editFile').querySelector('kbd').textContent = '⌘ ⌥ K';
 	}
@@ -137,7 +138,113 @@
 		$('chatList').hidden = !$('chatList').hidden;
 		$('foldChats').setAttribute('aria-expanded', String(!$('chatList').hidden));
 	};
-	$('allChats').onclick = () => { document.body.classList.remove('collapsed'); $('find').focus(); };
+	const actions = $('chatActions');
+	const searchChats = $('chatSearch');
+	const query = $('chatQuery');
+	let searchSerial = 0, searchDelay, resultIndex = 0;
+	function requestMatches() {
+		const key = String(++searchSerial);
+		clearTimeout(searchDelay);
+		$('chatResults').replaceChildren();
+		$('matchStatus').textContent = label('loading');
+		searchDelay = setTimeout(() => {
+			if (searchChats.open && state?.trusted && key === String(searchSerial)) {
+				send('searchChats', { key, prompt:query.value });
+			}
+		}, 100);
+	}
+	function openHistory() {
+		if (!state?.trusted || !state.root || document.querySelector('dialog[open]')) { return; }
+		actions.hidePopover();
+		closeMenu();
+		query.value = '';
+		searchChats.showModal();
+		query.focus();
+		requestMatches();
+	}
+	function selectMatch(index) {
+		const rows = Array.from($('chatResults').children);
+		if (!rows.length) { query.removeAttribute('aria-activedescendant'); return; }
+		resultIndex = (index + rows.length) % rows.length;
+		rows.forEach((row,i) => row.setAttribute('aria-selected', String(i === resultIndex)));
+		query.setAttribute('aria-activedescendant',rows[resultIndex].id);
+		rows[resultIndex].scrollIntoView({block:'nearest'});
+	}
+	function showMatches(data) {
+		if (!searchChats.open || !state?.trusted || data.key !== String(searchSerial)) { return; }
+		const list = $('chatResults');
+		list.replaceChildren();
+		$('matchStatus').textContent = data.matches.length ? String(data.matches.length) + (data.matches.length === 80 ? '+' : '') : label('noMatches');
+		for (const hit of data.matches) {
+			const row = button(hit.label, 'chat-match', () => {
+				searchChats.close();
+				document.body.classList.toggle('collapsed', narrow() || state.coding);
+				send('revealChat', {id:hit.id, index:hit.index});
+			});
+			row.id = 'hit-' + list.children.length;
+			row.setAttribute('role','option');
+			row.append(node('strong','',hit.label), node('small','',hit.description), node('span','',hit.detail));
+			list.append(row);
+		}
+		selectMatch(0);
+	}
+	query.oninput = requestMatches;
+	query.onkeydown = event => {
+		if (event.isComposing) { return; }
+		if (event.key === 'Enter') { $('chatResults').children[resultIndex]?.click(); }
+		else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { selectMatch(resultIndex + (event.key === 'ArrowDown' ? 1 : -1)); }
+		else { return; }
+		event.preventDefault();
+	};
+	$('closeSearch').onclick = () => searchChats.close();
+	searchChats.onclose = () => {
+		clearTimeout(searchDelay);
+		searchSerial++;
+		query.value = '';
+		$('chatResults').replaceChildren();
+	};
+	$('allChats').onclick = openHistory;
+	$('moreChat').onclick = () => {
+		if (actions.matches(':popover-open')) { actions.hidePopover(); return; }
+		closeMenu();
+		const box = $('moreChat').getBoundingClientRect();
+		actions.style.right = Math.max(6,innerWidth-box.right) + 'px';
+		actions.style.top = (box.bottom+4) + 'px';
+		actions.showPopover();
+		actions.querySelector('button:not(:disabled)')?.focus();
+	};
+	actions.ontoggle = () => $('moreChat').setAttribute('aria-expanded',String(actions.matches(':popover-open')));
+	actions.onclick = event => {
+		const item = event.target.closest('button');
+		if (!item || item.disabled) { return; }
+		actions.hidePopover();
+		if (item.dataset.chat === 'history') { openHistory(); }
+		else if (item.dataset.tool) { $(item.dataset.tool).click(); }
+		else { send(item.dataset.chat, { id:state.id }); }
+	};
+	function currentFile(path) {
+		state.activeFile = path;
+		$('context').hidden = !path || state.files.includes(path);
+		$('context').querySelector('span').textContent = path || '';
+		$('useFile').disabled = $('editFile').disabled = !path;
+		$('useFile').title = path || '';
+	}
+	document.addEventListener('keydown',event=>{
+		if (event.isComposing || !state || document.querySelector('dialog[open]') || !(event.ctrlKey || event.metaKey)) { return; }
+		if (event.altKey && event.key.toLowerCase()==='h') { event.preventDefault(); openHistory(); }
+		else if (event.key==='.' && !state.busy && !event.altKey && !event.shiftKey) {
+			event.preventDefault();
+			const order = Object.keys(modes);
+			send('mode',{mode:order[(order.indexOf(state.mode)+1)%order.length]});
+		} else if (dock && event.altKey && ['ArrowLeft','ArrowRight'].includes(event.key)) {
+			const tabs=Array.from($('chatTabs').children);
+			if (tabs.length<2) { return; }
+			event.preventDefault();
+			const selected=tabs.findIndex(tab=>tab.getAttribute('aria-pressed')==='true');
+			tabs[(selected+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length].click();
+		}
+	});
+
 	$('mentionButton').onclick = () => {
 		prompt.focus();
 		const separator = /\S$/.test(prompt.value.slice(0, prompt.selectionStart)) ? ' ' : '';
@@ -911,10 +1018,14 @@
 		$('mode').querySelector('span').textContent = label(modes[state.mode]);
 		$('checks').disabled = !state.trusted || !state.root || state.busy;
 		$('checks').hidden = !['agent', 'debug'].includes(state.mode);
-		$('context').hidden = !state.activeFile || state.files.includes(state.activeFile);
-		$('context').querySelector('span').textContent = state.activeFile || '';
-		$('useFile').disabled = $('editFile').disabled = !state.activeFile;
-		$('useFile').title = state.activeFile || '';
+		currentFile(state.activeFile);
+		if ((changed || !state.trusted) && searchChats.open) { searchChats.close(); }
+		if ((changed || !state.trusted) && actions.matches(':popover-open')) { actions.hidePopover(); }
+		$('moreChat').disabled = !state.trusted || !state.root;
+		for (const item of actions.querySelectorAll('[data-chat]')) {
+			item.disabled = !state.trusted || (item.dataset.chat !== 'history' && (!state.id || state.busy));
+		}
+		for (const item of actions.querySelectorAll('[data-tool]')) { item.disabled = $(item.dataset.tool).disabled; }
 		const active = Boolean(state.id);
 		const project = state.root || label('open');
 		$('title').textContent = state.title || label('new');
@@ -974,6 +1085,8 @@
 			if (turn.checkpoint) { checkpoint.append(icon('restore'), node('strong', '', turn.checkpoint)); }
 			if (!state.busy) {
 				checkpoint.append(button(label('checkpoint'), 'save-point', () => send('checkpoint', { id: state.id, index }), 'restore'));
+				const fork = button(label('fork'), 'fork-chat', () => send('forkChat', { id:state.id, index }), 'parallelIcon');
+				checkpoint.append(fork);
 				if (turn.checkpoint) {
 					const branch = button(label('branch'), 'branch', () => send('branch', { id: state.id, index }));
 					branch.textContent = label('branch');
@@ -1061,6 +1174,16 @@
 		if (!state.trusted) { send('trust'); return; }
 		if (!prompt.value.trim() || submitting) { return; }
 		closeMenu();
+		const action = new Map([['/history','history'],['/fork','forkChat'],['/rename','renameChat'],['/export','exportChat'],['/new','new']]).get(prompt.value.trim());
+		if (action) {
+			if (!state.id && action !== 'history' && action !== 'new') { toast(label('noMatches')); return; }
+			prompt.value = '';
+			send('cloudDraft', { id:state.id, prompt:'' });
+			resize();
+			if (action === 'history') { openHistory(); }
+			else { send(action, {id:state.id}); }
+			return;
+		}
 		const test = prompt.value.trim().match(/^\/(test|isolate)(?:\s+(.+))?$/);
 		if (test) {
 			if (!['agent', 'debug'].includes(state.mode)) { toast(label('checkHint')); return; }
@@ -1814,6 +1937,7 @@
 	$('submit').onclick = submit;
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
+			if (actions.matches(':popover-open')) { return; }
 			if (document.querySelector('dialog[open]')) { return; }
 			if (!$('voiceBox').hidden) { resetVoice(); prompt.focus(); }
 			else if (!$('webReturn').hidden) { dismissImport(); prompt.focus(); }
@@ -1890,6 +2014,17 @@
 		if (event.data?.type === 'captureDone') { capturing = false; $('inspector').setAttribute('aria-busy', 'false'); }
 		if (event.data?.type === 'settings' && !hub.open) { openHub(); }
 		if (event.data?.type === 'browser' && !dock && state?.trusted) { switchPreview(true); address.focus(); }
+		if (event.data?.type === 'history') { openHistory(); }
+		if (event.data?.type === 'activeFile' && state?.trusted) { currentFile(event.data.path); }
+		if (event.data?.type === 'chatResults') { showMatches(event.data); }
+		if (event.data?.type === 'revealChat' && state?.trusted && state.id === event.data.id) {
+			const section = $('conversation').querySelectorAll('.turn')[event.data.index];
+			if (section) {
+				section.scrollIntoView({block:'center'});
+				section.classList.add('chat-found');
+				setTimeout(()=>section.classList.remove('chat-found'),2500);
+			}
+		}
 		if (event.data?.type === 'focus') { prompt.focus(); }
 		if (event.data?.type === 'cloudDraft' && state?.trusted && state.id === event.data.id) {
 			prompt.value = event.data.text;

@@ -17,7 +17,7 @@
 		data-queued="[[Queued]]" data-paused="[[Paused]]" data-resume="[[Resume queue]]" data-blocked="[[Review edits and clear attachments before resuming in Agent mode.]]"
 		data-beside="[[Open beside]]" data-unpin="[[Close side conversation]]" data-activate="[[Continue here]]" data-side-draft="[[Draft a follow-up]]" data-older="[[Earlier turns]]"
 		data-monitor="[[Agents]]" data-running="[[Running]]" data-completed="[[Completed]]" data-stopped="[[Stopped]]" data-steps="[[steps]]" data-calls="[[requests]]"
-		data-checkpoint="[[Name conversation checkpoint]]" data-branch="[[Restore in new thread]]" data-diff="[[Inspect changes]]" data-no-diff="[[No selected changes]]"
+		data-checkpoint="[[Name conversation checkpoint]]" data-fork="[[Fork chat here]]" data-branch="[[Restore in new thread]]" data-diff="[[Inspect changes]]" data-no-diff="[[No selected changes]]"
 		data-working="[[Working…]]" data-delete="[[Delete Thread]]" data-no-matches="[[No matching threads]]" data-open="[[Open Folder]]"
 		data-remove="[[Remove]]" data-selection="[[selection]]" data-review-file="[[Review File]]" data-git="[[Git Changes]]" data-docs="[[Project Docs]]" data-problems="[[Problems]]" data-folder="[[Folder]]" data-thread="[[Thread]]" data-image="[[Image]]"
 		data-health="[[Index]]" data-file-count="[[files]]" data-symbols="[[symbols]]" data-skipped="[[skipped]]" data-limited="[[limited]]" data-updated="[[refreshed]]" data-sources="[[Sources]]" data-budget="[[Extra context]]" data-dense="[[Ollama embeddings]]" data-offline="[[Local]]"
@@ -110,6 +110,7 @@
 			<button class="only-dock" id="dockNew" data-action="new" title="[[New Chat]]" aria-label="[[New Chat]]"><svg><use href="#plus"/></svg></button>
 			<button id="collapse" aria-controls="sidebar" title="[[Toggle Threads]]" aria-label="[[Toggle Threads]]"><svg class="reverse"><use href="#panel"/></svg></button>
 			<button id="quickSettings" aria-label="[[Settings]]" title="[[Settings]]" aria-haspopup="dialog" aria-controls="settingsHub"><svg><use href="#settingsIcon"/></svg></button>
+			<button id="moreChat" title="[[Chat actions]]" aria-label="[[Chat actions]]" aria-controls="chatActions" aria-expanded="false">•••</button>
 			<button id="parent" hidden title="[[Back to parent thread]]" aria-label="[[Back to parent thread]]"><svg><use href="#arrow"/></svg></button>
 			<strong id="title">[[New thread]]</strong>
 			<button class="only-dock" data-action="new" title="[[New Thread]]"><svg><use href="#plus"/></svg></button>
@@ -350,6 +351,25 @@
 		<div id="blank"><svg><use href="#local"/></svg><h2>[[Local preview]]</h2><p>[[Start your development server in the editor. Enter its localhost URL above and press Enter.]]</p></div>
 		<div id="stage"><iframe title="[[Local Development Preview]]" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" hidden></iframe></div>
 	</section>
+	<div id="chatActions" popover="auto" role="group" aria-label="[[Chat actions]]">
+		<button data-chat="history">[[Search chats]]<kbd>Ctrl Alt H</kbd></button>
+		<button data-chat="renameChat">[[Rename chat]]</button>
+		<button data-chat="forkChat">[[Fork chat]]</button>
+		<button data-chat="copyChat">[[Copy as Markdown]]</button>
+		<button data-chat="exportChat">[[Export to Markdown]]</button>
+		<hr class="only-dock">
+		<button class="only-dock" data-tool="skills">[[Skills and plugins]]</button>
+		<button class="only-dock" data-tool="mcp">[[MCP tools]]</button>
+		<button class="only-dock" data-tool="parallel">[[Parallel agents]]</button>
+	</div>
+	<dialog id="chatSearch" class="sheet" aria-label="[[Search chat history]]">
+		<div class="chat-search-row">
+			<input id="chatQuery" type="search" maxlength="250" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="chatResults" aria-label="[[Search chats]]" placeholder="[[Search messages and checkpoints]]">
+			<small id="matchStatus" role="status"></small>
+			<button id="closeSearch" aria-label="[[Close search]]">×</button>
+		</div>
+		<div id="chatResults" role="listbox" aria-label="[[Matching messages]]"></div>
+	</dialog>
 	<dialog id="settingsHub" class="sheet" aria-labelledby="hubTitle">
 		<div class="sheet-head"><h2 id="hubTitle">[[Settings]]</h2><button data-close aria-label="[[Close]]"><svg><use href="#close"/></svg></button></div>
 		<input type="search" id="searchSettings" aria-label="[[Search settings]]" placeholder="[[Search settings…]]" autocomplete="off" autofocus>

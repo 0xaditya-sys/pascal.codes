@@ -47,6 +47,7 @@ import { SshProject, SshReview, SshSync, sshArgs, validDirectory, validHost } fr
 import { runApplyHook } from '../../../../platform/codenith/common/applyHook.js';
 import { checkImage } from '../../../../platform/codenith/common/checkImage.js';
 import { FollowUps } from '../../../../platform/codenith/common/followUps.js';
+import { chatMatches, chatMarkdown, chatTitle, forkChat } from '../../../../platform/codenith/common/chatActions.js';
 import { checkpointBranch, loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
@@ -195,6 +196,12 @@ Registry.as<IViewsRegistry>(Extensions.ViewsRegistry).registerViews([{
 
 for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
+	['focusChat', t("Focus Chat"), KeyMod.CtrlCmd | KeyCode.KeyI, false],
+	['chatHistory', t("Search Chat History"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyH, false],
+	['forkChat', t("Fork Chat"), 0, false],
+	['renameChat', t("Rename Chat"), 0, false],
+	['exportChat', t("Export Chat as Markdown"), 0, false],
+	['copyChat', t("Copy Chat as Markdown"), 0, false],
 	['newThread', t("New Thread"), 0, false],
 	['editorChat', t("New Chat"), KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL, false],
 	['browser', t("Open Browser"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyB, false],
@@ -371,7 +378,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.publish();
 		}));
 		this._register(this.themes.onDidColorThemeChange(() => this.publish()));
-		this._register(this.editors.onDidActiveEditorChange(() => { this.completion?.cancel(); this.publish(); }));
+		this._register(this.editors.onDidActiveEditorChange(() => {
+			this.completion?.cancel();
+			const path = this.trust.isWorkspaceTrusted() ? this.activeFile()?.path : undefined;
+			this.surfaces.forEach(panel => void panel.postMessage({ type: 'activeFile', path }));
+		}));
 		this._register(languages.inlineCompletionsProvider.register({ scheme: 'file' }, {
 			displayName: 'Codenith', debounceDelayMs: 160,
 			provideInlineCompletions: async (doc, position, _context, token) => {
@@ -438,6 +449,61 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private readonly shortcuts = dom.$('section.codenith-shortcuts');
 	private pendingBrowser = false;
 	private pendingSettings = false;
+	private readyDock?: IWebviewElement;
+	private pendingDockAction?: 'focus' | 'history';
+
+	private focusChat(action: 'focus' | 'history'): void {
+		if (action === 'history' && !this.overlay.hidden) {
+			void this.agent?.postMessage({ type: action });
+			return;
+		}
+		this.pendingDockAction = action;
+		this.switchMode(false);
+		if (this.sidebar && this.readyDock === this.sidebar && this.pendingDockAction) {
+			this.pendingDockAction = undefined;
+			this.sidebar.focus();
+			void this.sidebar.postMessage({ type: action });
+		}
+	}
+
+	private async chatAction(action: string, id?: string, index?: number): Promise<void> {
+		this.checkWorkspace();
+		const session = this.current;
+		if (!session || session.id !== id || session.root !== this.root || !session.turns.length) {
+			this.notifications.info(t("Open a chat first."));
+			return;
+		}
+		if (this.running === session || this.delegates.has(session) || this.applying) {
+			this.warn(t("Wait for the current request or stop it first."));
+			return;
+		}
+		switch (action) {
+			case 'forkChat': {
+				const copy = forkChat(session, index ?? session.turns.length - 1, generateUuid(), Date.now());
+				if (!copy) { return; }
+				this.threads.unshift(copy);
+				this.select(copy);
+				break;
+			}
+			case 'renameChat': {
+				const name = await this.quick.input({ title: t("Rename Chat"), value: session.title,
+					validateInput: async value => chatTitle(value) && value.trim().length <= 100 ? undefined : t("Enter a name up to 100 characters.") });
+				if (!name || this.current !== session || !this.trust.isWorkspaceTrusted() || !this.threads.includes(session)) { return; }
+				session.title = chatTitle(name);
+				this.saveHistory();
+				this.publish();
+				break;
+			}
+			case 'copyChat':
+				await this.clipboard.writeText(chatMarkdown(session));
+				this.notifications.info(t("Copied chat as Markdown."));
+				break;
+			case 'exportChat':
+				this.switchMode(false);
+				await this.editors.openEditor({ resource: undefined, contents: chatMarkdown(session), languageId: 'markdown', options: { pinned: true } });
+				break;
+		}
+	}
 
 	private makeStartViews(): void {
 		const shell = this.layout.mainContainer;
@@ -626,7 +692,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}, error => this.notifications.error(error));
 		return toDisposable(() => {
 			if (this.speech?.sender === webview) { this.speech.source.cancel(); }
-			if (this.sidebar === webview) { this.sidebar = undefined; }
+			if (this.sidebar === webview) { this.sidebar = undefined; this.readyDock = undefined; }
 			this.surfaces.delete(webview);
 			listener.dispose();
 			webview.dispose();
@@ -671,11 +737,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				case 'webHandoff': await this.copyForWeb(); break;
 				case 'ssh': await this.sshProjects(); break;
 				case 'toggle': this.switchMode(this.overlay.hidden); break;
+				case 'chatHistory': this.focusChat('history'); break;
+				case 'focusChat': this.focusChat('focus'); break;
+				case 'forkChat': case 'renameChat': case 'copyChat': case 'exportChat':
+					await this.chatAction(name, this.current?.id);
+					break;
 				case 'editorChat':
 					this.select();
-					this.switchMode(false);
-					this.sidebar?.focus();
-					void this.sidebar?.postMessage({ type: 'focus' });
+					this.focusChat('focus');
 					break;
 				case 'browser':
 					this.pendingBrowser = !this.agent;
@@ -837,7 +906,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			}) : [],
 			parentId: this.current?.parentId && this.threads.find(item => item.id === this.current?.parentId && item.root === this.root)?.id,
 			mode: this.mode, checks, trusted: this.trust.isWorkspaceTrusted(), model: this.autoRoutes ? t("Auto · {0} models", this.autoRoutes.length) : this.model.name, files: [...this.files], extra: [...this.extra.keys()], earlier: this.threads.filter(item => item.root === this.root && item !== this.current).slice(0, 30).map(item => ({ id: item.id, title: item.title })), selection: this.selection?.path ?? '',
-			activeFile: this.activeFile()?.path, automatic: this.automatic && this.model.provider !== 'local'
+			activeFile: trusted ? this.activeFile()?.path : undefined, automatic: this.automatic && this.model.provider !== 'local'
 		};
 		this.surfaces.forEach(panel => void panel.postMessage(state));
 	}
@@ -898,6 +967,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'previousEdit': await this.nextEdit(-1); return;
 			case 'ready':
 				this.publish();
+				if (sender && sender === this.sidebar) { this.readyDock = sender; }
+				if (sender && sender === this.sidebar && this.pendingDockAction) {
+					void sender.postMessage({ type: this.pendingDockAction });
+					this.pendingDockAction = undefined;
+				}
 				if (sender && sender === this.agent) {
 					if (this.pendingBrowser) { this.pendingBrowser = false; void sender.postMessage({ type: 'browser' }); }
 					if (this.pendingSettings) { this.pendingSettings = false; void sender.postMessage({ type: 'settings' }); }
@@ -975,6 +1049,23 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		this.checkWorkspace();
 		switch (request.type) {
+			case 'searchChats': {
+				if (!sender || !this.surfaces.has(sender) || typeof request.prompt !== 'string' || typeof request.key !== 'string') { return; }
+				const sessions = this.threads.filter(thread => thread.root === this.root);
+				const matches = chatMatches(sessions, request.prompt.slice(0, 250));
+				void sender.postMessage({ type: 'chatResults', key: request.key, matches });
+				return;
+			}
+			case 'revealChat': {
+				const target = this.threads.find(thread => thread.id === request.id && thread.root === this.root);
+				if (!target || !Number.isInteger(request.index) || !target.turns[request.index ?? -1]) { return; }
+				if (target !== this.current) { this.select(target); }
+				void sender?.postMessage({ type: 'revealChat', id: target.id, index: request.index });
+				return;
+			}
+			case 'forkChat': case 'renameChat': case 'copyChat': case 'exportChat':
+				await this.chatAction(request.type, request.id, request.index);
+				return;
 			case 'beside': {
 				const session = this.threads.find(item => item.id === request.id && item.root === this.root);
 				if (!session) { return; }
@@ -2696,8 +2787,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.selection = selected ? {
 			path: active.path, text: active.doc.getValueInRange(selected).slice(0, 8000), document: active.doc, version
 		} : undefined;
-		this.switchMode(false);
 		if (edit && prompt) {
+			this.switchMode(false);
 			this.mode = 'agent';
 			const offset = selected ? active.doc.getOffsetAt(selected.getStartPosition()) : undefined;
 			const task = this.send(prompt.trim().slice(0, 16000), undefined, offset, offset === undefined);
@@ -2706,8 +2797,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			const first = started === this.current && this.current?.turns.at(-1)?.edits[0];
 			if (first) { await this.review(first); }
 		} else {
-			this.sidebar?.focus();
-			void this.sidebar?.postMessage({ type: 'focus' });
+			this.focusChat('focus');
 		}
 	}
 
