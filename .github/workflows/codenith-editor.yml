@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
     paths:
+      - 'test/codenith/workspace-windows.cjs'
+      - 'src/vs/workbench/contrib/codenith/electron-browser/media/agent.*'
+      - 'src/vs/workbench/contrib/codenith/electron-browser/codenith.css'
+      - 'src/vs/platform/codenith/common/preferences.ts'
       - '.github/workflows/codenith-editor.yml'
       - 'src/vs/platform/codenith/common/tabPrediction.ts'
       - 'src/vs/platform/codenith/electron-main/codenithChannel.ts'
@@ -15,7 +19,6 @@ on:
       - 'src/vs/platform/codenith/electron-main/semanticIndex.ts'
       - 'src/vs/platform/codenith/electron-main/workspaceFiles.ts'
       - 'src/vs/platform/codenith/electron-main/context.ts'
-      - 'src/vs/workbench/contrib/codenith/electron-browser/media/agent.js'
 permissions:
   contents: read
 jobs:
@@ -38,3 +41,53 @@ jobs:
           npm run gulp compile-client
       - name: Test Tab suggestions, cancellation and diff review
         run: node --test test/codenith/{tabPrediction,editorActions,channel,review,conflicts,context}.test.cjs
+      - name: Bundle current desktop workbench for the Windows layout test
+        run: |
+          mv out out-build
+          echo '[]' > out-build/nls.messages.json
+          echo '[]' > out-build/nls.keys.json
+          npm run gulp bundle-vscode
+          find out-vscode -type f -name '*.map' -delete
+          tar czf client.tgz -C out-vscode .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workbench-bundle
+          path: client.tgz
+          retention-days: 1
+  workspace:
+    runs-on: windows-2025
+    needs: editor
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: workbench-bundle
+      - name: Exercise native layout and theme switching on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe --retry 3 -fsSL https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.6/Codenith-1.0.0-preview.6-windows-x64.zip -o runtime.zip
+          if ($LASTEXITCODE -or (Get-FileHash runtime.zip).Hash -ne '29a5672a495a93b85e9a7797ab15539267e008e8946722162cd6387c27ff68e3') { throw 'Runtime checksum mismatch' }
+          tar.exe -xf runtime.zip --exclude 'Codenith/resources/app/out/*'
+          if ($LASTEXITCODE) { throw 'Cannot extract runtime' }
+          New-Item -Force -ItemType Directory -Path Codenith/resources/app/out | Out-Null
+          tar.exe -xzf client.tgz -C Codenith/resources/app/out
+          if ($LASTEXITCODE) { throw 'Cannot extract workbench' }
+          npm install --prefix "$env:RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          if ($LASTEXITCODE) { throw 'Cannot install test driver' }
+          $env:NODE_PATH = "$env:RUNNER_TEMP/browser/node_modules"
+          node test/codenith/workspace-windows.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Codenith-Windows-workspace
+          path: workspace-shots/*.png
+          retention-days: 14
+          if-no-files-found: warn

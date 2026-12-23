@@ -1,0 +1,108 @@
+// Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+'use strict';
+const { chromium } = require('playwright-core');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(fn, label) {
+	for (let i = 0; i < 100; i++) {
+		const result = await fn().catch(() => undefined);
+		if (result) { return result; }
+		await sleep(250);
+	}
+	throw Error('Timed out waiting for ' + label);
+}
+async function run() {
+	const profile = path.resolve('workspace-profile');
+	const root = path.resolve('Atlas');
+	fs.mkdirSync(path.join(profile, 'User'), {recursive:true});
+	fs.mkdirSync(path.join(root, 'src'), {recursive:true});
+	fs.mkdirSync(path.join(root, 'public'));
+	fs.mkdirSync('workspace-shots');
+	fs.writeFileSync(path.join(profile, 'User/settings.json'), JSON.stringify({
+		'workbench.startupEditor':'none','workbench.tips.enabled':false,'window.restoreWindows':'none',
+		'window.dialogStyle':'custom','window.titleBarStyle':'custom','editor.minimap.enabled':false
+	}));
+	fs.writeFileSync(path.join(root,'README.md'),'# Atlas\n\nA small dashboard for reviewing team activity.');
+	fs.writeFileSync(path.join(root,'package.json'),'{"name":"atlas","private":true}');
+	fs.writeFileSync(path.join(root,'src','activity.ts'),'export type Activity = { name: string; href: string };\n');
+	const file = path.join(root,'index.html');
+	fs.writeFileSync(file,[
+		'<!doctype html>','<html lang="en">','  <head>','    <meta charset="UTF-8">',
+		'    <meta name="viewport" content="width=device-width, initial-scale=1">',
+		'    <title>Atlas · Team activity</title>','  </head>','  <body>',
+		'    <header>','      <h1>Team activity</h1>','      <a href="/projects">All projects</a>','    </header>',
+		'    <main id="dashboard">','      <section aria-label="Recent changes">',
+		'        <h2>Recent changes</h2>','        <ol id="activity"></ol>','      </section>','    </main>',
+		'    <script type="module" src="/src/activity.ts"></script>','  </body>','</html>',''
+	].join('\n'));
+	const app = path.resolve('Codenith/Codenith.exe');
+	const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9331',root],{cwd:path.dirname(app),stdio:'ignore'});
+	let browser, page;
+	try {
+		browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:9331',{timeout:800}),'desktop');
+		page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')),'workbench');
+		page.setDefaultTimeout(14000);
+		const mode = name=>page.locator('.codenith-modes [data-mode="'+name+'"]').click();
+		const surface = name=>until(async()=>{
+			for(const frame of page.frames()){
+				if(await frame.locator('body.'+name+' #prompt').count().catch(()=>0)) { return frame; }
+			}
+		},name);
+		const capture = async name=>{
+			await page.mouse.move(2,2);
+			await sleep(600);
+			await page.screenshot({path:'workspace-shots/'+name+'.png'});
+		};
+		await mode('agent');
+		const agent = await surface('full');
+		await agent.locator('#workspacePicker strong').filter({hasText:'Atlas'}).waitFor();
+		const theme = async (palette,accent)=>{
+			await agent.locator('#preferences:visible,#quickSettings:visible').first().click();
+			await agent.locator('#openLook').click();
+			await agent.locator('#palettes [value='+palette+']').check();
+			await agent.locator('#accents [value='+accent+']').check();
+			await agent.locator('#saveLook').click();
+			await page.locator('.monaco-workbench[data-codenith-theme='+palette+']').waitFor();
+			await page.locator(palette==='paper'?'.monaco-workbench.vs':'.monaco-workbench.vs-dark').first().waitFor();
+		};
+		await capture('agent-dark');
+		await theme('paper','forest');
+		await capture('agent-light');
+		await agent.locator('#prompt').fill('Explore project');
+		await agent.locator('#submit').click();
+		await agent.locator('.answer').first().waitFor();
+		await agent.locator('#prompt').fill('Add a filter for recent changes.');
+		await mode('split');
+		await page.locator('.monaco-workbench.codenith-split').waitFor();
+		await page.locator('.part.sidebar .monaco-list-row').filter({hasText:'index.html'}).first().dblclick();
+		await page.locator('.part.editor .tab.active').filter({hasText:'index.html'}).first().waitFor();
+		await agent.locator('#projectPanel').waitFor();
+		assert.equal(await agent.locator('#prompt').inputValue(),'Add a filter for recent changes.');
+		const left=await page.locator('.codenith-agent-workspace').boundingBox();
+		const tree=await page.locator('.part.sidebar').first().boundingBox();
+		const code=await page.locator('.part.editor').first().boundingBox();
+		assert.ok(left.width>=320 && tree.x>=left.x+left.width-2 && code.x>=tree.x+tree.width-2,JSON.stringify({left,tree,code}));
+		await capture('workspace-light');
+		await theme('graphite','violet');
+		await capture('workspace-dark');
+		await mode('editor');
+		const dock=await surface('dock');
+		await dock.locator('body[data-accent=violet]').waitFor();
+		await until(async()=>await dock.locator('#prompt').inputValue()==='Add a filter for recent changes.','unsent draft');
+		await capture('editor-dark');
+		await mode('agent');
+		await agent.locator('#prompt').waitFor();
+		assert.ok(await page.locator('.monaco-workbench.codenith-split').count()===0);
+		console.log('PASS - native three-column workspace, file editing surface, theme changes, dock and drafts');
+	} catch(error) {
+		if(page){ await page.screenshot({path:'workspace-shots/failure.png'}).catch(()=>{}); }
+		throw error;
+	} finally {
+		await browser?.close().catch(()=>{});
+		proc.kill();
+	}
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

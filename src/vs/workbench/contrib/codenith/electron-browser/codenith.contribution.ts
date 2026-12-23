@@ -12,7 +12,8 @@ import { webHandoff } from '../../../../platform/codenith/common/webHandoff.js';
 import { ITerminalService } from '../../terminal/browser/terminal.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
 import { parse, ParseError } from '../../../../base/common/json.js';
-import { Appearance, editorPreferences, normalizeAppearance } from '../../../../platform/codenith/common/preferences.js';
+import { IWorkbenchThemeService } from '../../../services/themes/common/workbenchThemeService.js';
+import { accentColors, Appearance, editorPreferences, lightAppearance, normalizeAppearance } from '../../../../platform/codenith/common/preferences.js';
 import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
@@ -85,18 +86,18 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		'workbench.tree.indent': 14, 'workbench.editor.tabSizing': 'shrink',
 		'workbench.colorCustomizations': {
 			'[Default Dark Modern]': {
-				'editor.background': '#15171a', 'sideBar.background': '#101215', 'activityBar.background': '#101215',
-				'titleBar.activeBackground': '#101215', 'editorGroupHeader.tabsBackground': '#101215',
-				'tab.activeBackground': '#15171a', 'tab.activeBorderTop': '#91ddcf',
-				'focusBorder': '#91ddcf', 'list.activeSelectionBackground': '#243d3c',
-				'statusBar.background': '#101215', 'panel.background': '#15171a'
+				'editor.background': '#191b19', 'sideBar.background': '#202320', 'activityBar.background': '#202320',
+				'titleBar.activeBackground': '#202320', 'editorGroupHeader.tabsBackground': '#202320',
+				'tab.activeBackground': '#191b19', 'tab.activeBorderTop': '#a5d995',
+				'focusBorder': '#a5d995', 'list.activeSelectionBackground': '#304131',
+				'statusBar.background': '#202320', 'panel.background': '#191b19'
 			},
 			'[Default Light Modern]': {
-				'editor.background': '#fafaf8', 'sideBar.background': '#f0f2ee', 'activityBar.background': '#f0f2ee',
-				'titleBar.activeBackground': '#f0f2ee', 'editorGroupHeader.tabsBackground': '#f0f2ee',
-				'tab.activeBackground': '#fafaf8', 'tab.activeBorderTop': '#006456',
-				'focusBorder': '#006456', 'list.activeSelectionBackground': '#cce7e1',
-				'statusBar.background': '#f0f2ee', 'panel.background': '#fafaf8'
+				'editor.background': '#fafbf8', 'sideBar.background': '#eff1ed', 'activityBar.background': '#eff1ed',
+				'titleBar.activeBackground': '#eff1ed', 'editorGroupHeader.tabsBackground': '#eff1ed',
+				'tab.activeBackground': '#fafbf8', 'tab.activeBorderTop': '#416b32',
+				'focusBorder': '#416b32', 'list.activeSelectionBackground': '#dce9d6',
+				'statusBar.background': '#eff1ed', 'panel.background': '#fafbf8'
 			}
 		} }
 }]);
@@ -220,6 +221,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private lastReviewed: Edit | undefined;
 	private reviewIndex = 0;
 	private readonly reviews = new Map<string, string>();
+	private coding = false;
+	private previousBars?: { auxiliary: boolean; sidebar: boolean };
 	private readonly overlay = dom.$('.codenith-agent-workspace');
 	private readonly switcher = dom.$('.codenith-modes');
 	private readonly files = new Set<string>();
@@ -271,6 +274,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@IDialogService private readonly dialogs: IDialogService,
 		@IMarkerService private readonly markers: IMarkerService,
 		@INotificationService private readonly notifications: INotificationService,
+		@IWorkbenchThemeService private readonly themes: IWorkbenchThemeService,
 		@IConfigurationService private readonly configuration: IConfigurationService,
 		@ICommandService private readonly commands: ICommandService,
 		@IMcpService private readonly mcp: IMcpService,
@@ -337,11 +341,12 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			} else { void this.validateRecovery(); }
 			this.publish();
 		}));
+		this._register(this.themes.onDidColorThemeChange(() => this.publish()));
 		this._register(this.editors.onDidActiveEditorChange(() => { this.completion?.cancel(); this.publish(); }));
 		this._register(languages.inlineCompletionsProvider.register({ scheme: 'file' }, {
 			displayName: 'Codenith', debounceDelayMs: 160,
 			provideInlineCompletions: async (doc, position, _context, token) => {
-				if ((!this.inlineRequested && !this.automatic) || !this.overlay.hidden || !this.trust.isWorkspaceTrusted() || this.model.provider === 'local') { return; }
+				if ((!this.inlineRequested && !this.automatic) || (!this.overlay.hidden && !this.coding) || !this.trust.isWorkspaceTrusted() || this.model.provider === 'local') { return; }
 				const folder = this.workspace.getWorkspaceFolder(doc.uri);
 				const path = folder && relativePath(folder.uri, doc.uri);
 				if (!path || !allowed(path) || !folder) { return; }
@@ -368,7 +373,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 						before: text.slice(Math.max(0, offset - (fast ? 1800 : 4500)), offset), after: text.slice(offset, offset + (fast ? 500 : 1600))
 					}, source.token);
 					if (suggestion && !source.token.isCancellationRequested && !doc.isDisposed() && version === doc.getVersionId() &&
-						this.overlay.hidden && this.trust.isWorkspaceTrusted() && this.model === model && editor === getCodeEditor(this.editors.activeTextEditorControl) && doc === editor.getModel() && atCursor()) {
+						(this.overlay.hidden || this.coding) && this.trust.isWorkspaceTrusted() && this.model === model && editor === getCodeEditor(this.editors.activeTextEditorControl) && doc === editor.getModel() && atCursor()) {
 						if (typeof suggestion === 'string') {
 							return { items: [{ insertText: suggestion, range: Range.fromPositions(position) }] };
 						}
@@ -405,14 +410,17 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		title?.prepend(this.switcher);
 		this.switcher.setAttribute('role', 'group');
 		this.switcher.setAttribute('aria-label', t("Workspace mode"));
-		for (const name of ['agent', 'editor']) {
-			const button = dom.append(this.switcher, dom.$('button', { type: 'button' }, name === 'agent' ? t("Agent") : t("Editor")));
+		for (const name of ['agent', 'split', 'editor']) {
+			const button = dom.append(this.switcher, dom.$('button', { type: 'button' }, name === 'agent' ? t("Agent") : name === 'split' ? t("Split") : t("Editor")));
 			button.dataset.mode = name;
-			this._register(dom.addDisposableListener(button, 'click', () => this.switchMode(name === 'agent')));
+			this._register(dom.addDisposableListener(button, 'click', () => this.switchMode(name !== 'editor', true, name === 'split')));
 		}
 		this.overlay.hidden = true;
 		this.layout.mainContainer.append(this.overlay);
-		const resize = () => this.overlay.style.top = this.layout.mainContainerOffset.top + 'px';
+		const resize = () => {
+			this.overlay.style.top = this.layout.mainContainerOffset.top + 'px';
+			this.layout.mainContainer.style.setProperty('--codenith-title-height', this.overlay.style.top);
+		};
 		this._register(this.layout.onDidLayoutMainContainer(resize));
 		this._register(this.layout.onDidChangePartVisibility(resize));
 		this._register(toDisposable(() => {
@@ -421,22 +429,42 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.closePreview();
 			for (const controller of this.delegates.values()) { controller.cancel(); }
 			this.switcher.remove();
+			this.layout.mainContainer.classList.remove('codenith-split');
 			this.toolRequest?.cancel();
 			this.overlay.remove();
 		}));
 		resize();
 		void this.validateRecovery();
 		const saved = this.storage.get(modeKey, StorageScope.WORKSPACE);
-		this.switchMode(saved === 'agent' || (saved === undefined && !this.editors.activeTextEditorControl), false);
+		this.switchMode(saved === 'split' || saved === 'agent' || (saved === undefined && !this.editors.activeTextEditorControl), false, saved === 'split');
 	}
 
-	private switchMode(agent: boolean, persist = true): void {
-		if (persist) { this.speech?.source.cancel(); this.storage.store(modeKey, agent ? 'agent' : 'editor', StorageScope.WORKSPACE, StorageTarget.MACHINE); }
+	private switchMode(agent: boolean, persist = true, coding = false): void {
+		const mode = coding ? 'split' : agent ? 'agent' : 'editor';
+		if (persist) {
+			this.speech?.source.cancel();
+			this.storage.store(modeKey, mode, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		}
 		for (const button of this.switcher.querySelectorAll('button')) {
-			button.setAttribute('aria-pressed', String(button.dataset.mode === (agent ? 'agent' : 'editor')));
+			button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
 		}
 		this.overlay.hidden = !agent;
-		this.layout.mainContainer.classList.toggle('codenith-in-agent', agent);
+		this.layout.mainContainer.classList.toggle('codenith-in-agent', agent && !coding);
+		if (coding !== this.coding) {
+			this.coding = coding;
+			this.layout.mainContainer.classList.toggle('codenith-split', coding);
+			if (coding) {
+				this.previousBars = { auxiliary: this.layout.isVisible(Parts.AUXILIARYBAR_PART), sidebar: this.layout.isVisible(Parts.SIDEBAR_PART) };
+				this.layout.setPartHidden(true, Parts.AUXILIARYBAR_PART);
+				this.layout.setPartHidden(false, Parts.SIDEBAR_PART);
+				void this.commands.executeCommand('workbench.view.explorer');
+			} else if (this.previousBars) {
+				this.layout.setPartHidden(!this.previousBars.sidebar, Parts.SIDEBAR_PART);
+				this.layout.setPartHidden(!this.previousBars.auxiliary, Parts.AUXILIARYBAR_PART);
+				this.previousBars = undefined;
+			}
+			this.layout.layout();
+		}
 		if (agent) {
 			this.completion?.cancel();
 			if (!this.agent) { this._register(this.mount(this.overlay, false)); }
@@ -625,11 +653,16 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			})
 		})) : [];
 		const appearance = normalizeAppearance(this.storage.getObject<Appearance>(appearanceKey, StorageScope.PROFILE));
-		this.layout.mainContainer.dataset.codenithTheme = appearance.theme;
+		const container = this.layout.mainContainer;
+		container.dataset.codenithTheme = appearance.theme;
+		const colors = accentColors[appearance.accent ?? 'forest'];
+		const nativeLight = this.themes.getColorTheme().type === 'light' || this.themes.getColorTheme().type === 'hcLight';
+		container.style.setProperty('--codenith-accent', nativeLight ? colors.light : colors.dark);
+		container.style.setProperty('--codenith-agent-accent', appearance.theme === 'custom' ? appearance.colors!.accent : lightAppearance(appearance) ? colors.light : colors.dark);
 		this.layout.mainContainer.style.setProperty('--codenith-chrome', appearance.colors?.background ?? '');
 		this.layout.mainContainer.style.setProperty('--codenith-text', appearance.colors?.foreground ?? '');
 		const state = {
-			type: 'state', appearance, folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			type: 'state', nativeModes: this.switcher.isConnected && this.layout.mainContainerOffset.top > 0, coding: this.coding, appearance, folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			followUps: this.current && this.trust.isWorkspaceTrusted() ? this.followUps.list(this.current) : [],
 			queueToken: this.current && this.current === this.running && this.canContinue(this.current) ? this.followUps.token(this.current) : undefined,
@@ -670,7 +703,15 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				return;
 			case 'appearance':
 				if (sender && this.surfaces.has(sender) && request.appearance) {
-					this.storage.store(appearanceKey, normalizeAppearance(request.appearance), StorageScope.PROFILE, StorageTarget.MACHINE);
+					const appearance = normalizeAppearance(request.appearance);
+					if (!appearance.separateEditor) {
+						const id = appearance.theme === 'contrast' ? 'Default High Contrast' : lightAppearance(appearance) ? 'Default Light Modern' : 'Default Dark Modern';
+						const target = (await this.themes.getColorThemes()).find(theme => theme.settingsId === id);
+						if (target && target.id !== this.themes.getColorTheme().id) {
+							await this.themes.setColorTheme(target, 'auto');
+						}
+					}
+					this.storage.store(appearanceKey, appearance, StorageScope.PROFILE, StorageTarget.MACHINE);
 					this.publish();
 				}
 				return;
@@ -700,6 +741,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'nextEdit': await this.nextEdit(); return;
 			case 'previousEdit': await this.nextEdit(-1); return;
 			case 'ready': this.publish(); return;
+			case 'codeSearch':
+				if (!this.coding) { this.switchMode(false); }
+				await this.commands.executeCommand('workbench.action.quickOpen');
+				return;
+			case 'splitWorkspace': this.switchMode(true, true, true); return;
 			case 'editor': this.switchMode(false); return;
 			case 'agent': this.switchMode(true); return;
 			case 'automatic': {
@@ -2786,7 +2832,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.proposals.delete(edit);
 		this.recovered.delete(edit);
 		this.saveHistory();
-		if (this.overlay.hidden) { await this.editors.openEditor({ resource: uri, options: { pinned: true } }); }
+		if (this.overlay.hidden || this.coding) { await this.editors.openEditor({ resource: uri, options: { pinned: true } }); }
 	}
 }
 

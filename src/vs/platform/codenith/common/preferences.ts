@@ -9,7 +9,18 @@ export interface Palette {
 	accent: string;
 }
 
+export const accentColors = {
+	forest: { light: '#416b32', dark: '#a5d995' },
+	teal: { light: '#00736d', dark: '#71d7c9' },
+	blue: { light: '#245fbe', dark: '#91baff' },
+	violet: { light: '#7142ac', dark: '#c6a6ff' },
+	rose: { light: '#ac365e', dark: '#ff9fbb' },
+	amber: { light: '#93550b', dark: '#ffc273' }
+} as const;
+
 export interface Appearance {
+	accent?: keyof typeof accentColors;
+	separateEditor?: boolean;
 	theme: 'graphite' | 'midnight' | 'paper' | 'contrast' | 'custom';
 	size: number;
 	compact: boolean;
@@ -24,6 +35,10 @@ function luminance(hex: string): number {
 	const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
 		.map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
 	return .2126 * r + .7152 * g + .0722 * b + .05;
+}
+
+export function lightAppearance(look: Appearance): boolean {
+	return look.theme === 'paper' || (look.theme === 'custom' && !!look.colors && luminance(look.colors.background) > luminance(look.colors.foreground));
 }
 
 function safePalette(value?: Palette): Palette | undefined {
@@ -47,6 +62,8 @@ export function normalizeAppearance(input?: Partial<Appearance>): Appearance {
 		compact: input?.compact === true,
 		reducedMotion: input?.reducedMotion === true
 	};
+	if (typeof input?.accent === 'string' && Object.hasOwn(accentColors, input.accent)) { look.accent = input.accent; }
+	if (input?.separateEditor === true) { look.separateEditor = true; }
 	if (colors) { look.colors = colors; }
 	if (input?.wide === true) { look.wide = true; }
 	if (input?.chord === true) { look.chord = true; }

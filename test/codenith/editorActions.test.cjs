@@ -168,3 +168,17 @@ test('VS Code settings migration ignores executable, private and malformed prefe
 	for (const value of [null, [], 1, 'bad', forbidden]) { assert.deepEqual(editorPreferences(value),[]); }
 	assert.deepEqual(editorPreferences({...settings,'git.path':'path'}),Object.entries(settings).map(([label,value])=>({label,value})));
 });
+
+test('appearance migration bounds accents and keeps custom colors independent', () => {
+	for (const accent of ['forest','blue','teal','violet','amber','rose']) {
+		assert.equal(normalizeAppearance({accent}).accent, accent);
+	}
+	for (const accent of ['constructor','__proto__','violet;url(x)',true,null]) {
+		assert.equal(normalizeAppearance({accent}).accent, undefined);
+	}
+	assert.equal(normalizeAppearance({separateEditor:true}).separateEditor,true);
+	const {lightAppearance} = require('../../out/vs/platform/codenith/common/preferences.js');
+	assert.equal(lightAppearance(normalizeAppearance({theme:'paper'})),true);
+	assert.equal(lightAppearance(normalizeAppearance({theme:'custom',colors:{background:'#ffffff',foreground:'#242424',accent:'#442288'}})),true);
+	assert.equal(lightAppearance(normalizeAppearance({theme:'midnight'})),false);
+});

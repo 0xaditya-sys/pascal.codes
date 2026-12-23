@@ -1640,7 +1640,14 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			size(this.mainContainer, this._mainContainerDimension.width, this._mainContainerDimension.height);
 
 			// Layout the grid widget
-			this.workbenchGrid.layout(this._mainContainerDimension.width, this._mainContainerDimension.height);
+			// Reserve a column for the Agent only in the side-by-side workspace. Keep the
+			// native grid (including sash coordinates) aligned with its rendered position.
+			const width = this._mainContainerDimension.width;
+			const inset = this.mainContainer.classList.contains('codenith-split') && width >= 960
+				? Math.max(328, Math.min(520, Math.round(width * .32))) : 0;
+			this.mainContainer.style.setProperty('--codenith-inset', inset ? inset + 'px' : '100%');
+			this.workbenchGrid.element.style.marginLeft = inset ? inset + 'px' : '';
+			this.workbenchGrid.layout(width - inset, this._mainContainerDimension.height, 0, inset);
 			this.initialized = true;
 
 			// Emit as event

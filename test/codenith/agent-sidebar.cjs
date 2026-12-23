@@ -523,6 +523,53 @@ test('narrow Editor and short Agent windows keep settings, focus and the toolbar
 	}
 });
 
+test('home, split workspace and accent changes preserve the thread and draft',async ctx=>{
+	const {page,errors}=await openAgent(ctx);
+	await publishState(page);
+	await page.fill('#prompt','Keep this draft');
+	await page.click('#appearance');
+	await page.check('[value=paper]');
+	await page.check('#accents [value=violet]');
+	await page.uncheck('#matchEditor');
+	const color=()=>page.locator('body').evaluate(el=>getComputedStyle(el).getPropertyValue('--accent').trim());
+	assert.equal(await color(),'#7142ac');
+	await page.click('#saveLook');
+	const appearance=await page.evaluate(()=>window.sent.at(-1).appearance);
+	assert.equal(appearance.accent,'violet');
+	assert.equal(appearance.separateEditor,true);
+	await page.click('#splitTab');
+	assert.equal(await page.evaluate(()=>window.sent.at(-1).type),'splitWorkspace');
+	await page.setViewportSize({width:400,height:780});
+	await publishState(page,{...sampleState,coding:true,appearance});
+	assert.equal(await page.inputValue('#prompt'),'Keep this draft');
+	assert.ok(await page.isVisible('#projectPanel'));
+	await page.click('#taskGroups .readyTask button');
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'thread',id:'one'});
+	await page.setViewportSize({width:1240,height:780});
+	await publishState(page,{...sampleState,coding:false,appearance:{...appearance,theme:'graphite'}});
+	assert.equal(await color(),'#c6a6ff');
+	await page.click('#inbox');
+	assert.deepEqual(await page.locator('#threads .info span').allTextContents(),['Fix keyboard navigation']);
+	assert.deepEqual(errors,[]);
+});
+
+test('composer and settings stay reachable across compact, full and light or dark layouts',async ctx=>{
+	const {page,errors}=await openAgent(ctx);
+	for(const [width,height] of [[360,640],[500,460],[960,620],[1440,900]]) {
+		await page.setViewportSize({width,height});
+		for(const theme of ['paper','graphite','midnight','contrast']) {
+			await publishState(page,{...sampleState,appearance:{theme,size:16,accent:'teal'}});
+			await page.fill('#prompt','Test');
+			for(const selector of ['#prompt','#submit','#voiceToggle','#mode']) {
+				const rect=await page.locator(selector).boundingBox();
+				assert.ok(rect && rect.x>=0 && rect.y>=0 && rect.x+rect.width<=width+1 && rect.y+rect.height<=height+1,JSON.stringify({theme,width,selector,rect}));
+			}
+			await page.fill('#prompt','');
+		}
+	}
+	assert.deepEqual(errors,[]);
+});
+
 if(process.env.DESIGN_REFERENCE) {
 	test('compare the same synthetic workspace before and after at desktop and Editor widths',async ctx=>{
 		const {mkdirSync,writeFileSync}=require('node:fs');
@@ -534,12 +581,12 @@ if(process.env.DESIGN_REFERENCE) {
 				const capture=async label=>{
 					const file=surface+'-'+label;
 					await page.screenshot({path:'design-check/'+file+'.png',animations:'disabled'});
-					const jpeg=await page.screenshot({type:'jpeg',quality:55,animations:'disabled'});
-					for(const chunk of jpeg.toString('base64').match(/.{1,4500}/g)) { console.log('AUDIT-JPEG '+file+' '+chunk); }
+
 				};
 				await capture(name);
 				if(name==='after') {
 					await publishState(page,{...sampleState,appearance:{theme:'paper',size:14}});
+					await capture('light');
 					await page.click(surface==='full'?'#preferences':'#quickSettings');
 					await capture('settings');
 					await page.click('#openLook');

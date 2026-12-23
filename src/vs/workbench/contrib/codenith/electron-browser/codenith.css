@@ -73,3 +73,67 @@
 	border-radius: 50%;
 	margin: 0 6px 2px 0;
 }
+/* The split view leaves the explorer and code tabs in the workbench grid. */
+.monaco-workbench.codenith-split > .codenith-agent-workspace {
+	right:auto;
+	width:var(--codenith-inset,100%);
+	box-sizing:border-box;
+	border-right:1px solid var(--vscode-sideBar-border,var(--vscode-widget-border));
+	background:var(--vscode-sideBar-background);
+}
+.monaco-workbench.codenith-split::before {
+	content:'Codenith';
+	position:absolute;
+	left:0;
+	top:0;
+	height:var(--codenith-title-height);
+	width:min(45%,var(--codenith-inset));
+	box-sizing:border-box;
+	display:flex;
+	align-items:center;
+	padding-left:15px;
+	font-weight:650;
+	font-size:15px;
+	letter-spacing:-.4px;
+	color:var(--vscode-foreground);
+	background:var(--vscode-titleBar-activeBackground);
+	-webkit-app-region:drag;
+}
+.monaco-workbench .titlebar-right > .codenith-modes {
+	border-radius:9px;
+	border:1px solid color-mix(in srgb,currentColor 12%,transparent);
+	background:color-mix(in srgb,currentColor 5%,transparent);
+	padding:2px;
+}
+.codenith-modes button { font-size:12px; padding:3px 10px; border-radius:6px; }
+.codenith-modes button[aria-pressed=true] {
+	background:var(--vscode-editor-background);
+	color:var(--codenith-accent);
+	box-shadow:0 1px 3px #0001;
+}
+.codenith-in-agent .codenith-modes button[aria-pressed=true] { background:var(--codenith-bar,#202320); color:var(--codenith-agent-accent); }
+.monaco-workbench.codenith-in-agent[data-codenith-theme=graphite] { --codenith-bar:#202320; --codenith-ink:#f0f3ef; }
+.monaco-workbench.codenith-in-agent[data-codenith-theme=paper] { --codenith-bar:#eff1ed; --codenith-ink:#202c1d; }
+.monaco-workbench.codenith-in-agent .titlebar-container.has-center>.titlebar-center::before { letter-spacing:-.3px; font-size:13px; }
+.monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) > .monaco-grid-view {
+	--vscode-focusBorder:var(--codenith-accent);
+	--vscode-tab-activeBorderTop:var(--codenith-accent);
+	--vscode-textLink-foreground:var(--codenith-accent);
+	--vscode-list-highlightForeground:var(--codenith-accent);
+	--vscode-activityBar-activeBorder:var(--codenith-accent);
+	--vscode-panelTitle-activeBorder:var(--codenith-accent);
+	--vscode-terminalCursor-foreground:var(--codenith-accent);
+	--vscode-button-background:var(--codenith-accent);
+	--vscode-button-hoverBackground:color-mix(in srgb,var(--codenith-accent) 92%,var(--vscode-editor-background));
+	--vscode-button-foreground:var(--vscode-editor-background);
+	--vscode-inputOption-activeBorder:var(--codenith-accent);
+}
+.monaco-workbench[data-codenith-theme] .part.sidebar>.content .monaco-list-row { border-radius:5px; }
+.monaco-workbench[data-codenith-theme] .part.sidebar>.title>.title-label h2 { font-size:12px; text-transform:none; font-weight:550; }
+.monaco-workbench[data-codenith-theme] .part.editor>.content .editor-group-container>.title .tabs-container>.tab.active { box-shadow:inset 0 2px var(--codenith-accent); }
+.monaco-workbench[data-codenith-theme] .quick-input-widget { border-radius:14px; }
+.monaco-workbench[data-codenith-theme] .monaco-inputbox,.monaco-workbench[data-codenith-theme] .monaco-button { border-radius:7px; }
+@media(max-width:959px) {
+	.monaco-workbench.codenith-split::before { display:none; }
+	.codenith-modes button { padding-inline:5px; }
+}
