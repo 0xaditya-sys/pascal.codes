@@ -876,7 +876,7 @@ body[data-theme=graphite] {
 }
 body.dock main { display:flex; flex-direction:column; background:var(--canvas); }
 body.dock main>header { order:-3; flex:none; padding:0 7px; height:35px; min-height:35px; background:var(--canvas); gap:2px; }
-body.dock header>:not(#chatTabs,#dockNew,#collapse,#quickSettings) { display:none; }
+body.dock header>:not(#chatTabs,#dockNew,#collapse,#quickSettings,#parent,#previousEdit,#nextEdit) { display:none; }
 body.dock header :is(#dockNew,#collapse,#quickSettings) { display:flex; flex:none; justify-content:center; width:25px; padding:4px; color:var(--muted); }
 body.dock #chatTabs { display:flex; align-items:center; min-width:0; flex:1; overflow:auto; gap:0; scrollbar-width:none; }
 body.dock #chatTabs .chat-tab { display:block; padding:6px 9px; color:var(--muted); background:none; font-size:.87rem; max-width:124px; flex:0 0 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -914,4 +914,11 @@ body.dock #lower #bar #checks { order:2; }
 	body.dock #lower #bar button { font-size:.8rem; }
 	body.dock #lower #bar :is(#attach,#mentionButton,#dockBrowser,#checks,#voiceToggle,#submit) { width:21px; height:23px; }
 	body.dock #lower #bar #mode svg:first-child { display:none; }
+}
+body.dock header :is(#parent,#previousEdit,#nextEdit) {
+	flex:none;
+	white-space:nowrap;
+	font-size:.85rem;
+	padding:4px;
+	color:var(--accent);
 }

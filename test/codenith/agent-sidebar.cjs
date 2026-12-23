@@ -623,3 +623,20 @@ test('editor dock starts with tabs and composer above past chats, modes open bel
 	assert.equal(await page.evaluate(()=>window.sent.at(-1).type),'new');
 	assert.deepEqual(errors,[]);
 });
+
+test('previous and next review controls stay accessible in a narrow editor dock',async ctx=>{
+	const {page,errors}=await openAgent(ctx,'dock',288);
+	const edits=['api.ts','main.ts'].map(path=>({path,state:'pending',added:1,removed:1,version:1}));
+	const turn={prompt:'Rename',steps:[],answer:'Ready',edits};
+	await publishState(page,{...sampleState,id:'one',title:'Rename',turns:[turn]});
+	for (const id of ['nextEdit','previousEdit']) {
+		const control=page.locator('#'+id);
+		const bounds=await control.boundingBox();
+		assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=288);
+		await control.click();
+		assert.equal(await page.evaluate(()=>window.sent.at(-1).type),id);
+	}
+	await publishState(page,{...sampleState,id:'one',title:'Rename',turns:[{...turn,edits:edits.slice(0,1)}]});
+	assert.ok(await page.locator('#nextEdit').isHidden());
+	assert.deepEqual(errors,[]);
+});
