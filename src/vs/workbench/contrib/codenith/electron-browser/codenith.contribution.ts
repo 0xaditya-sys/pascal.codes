@@ -67,6 +67,9 @@ import { IMcpServer, IMcpService, IMcpTool, McpConnectionState, McpServerCacheSt
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { ISecretStorageService } from '../../../../platform/secrets/common/secrets.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { IWorkspacesService, isRecentFolder } from '../../../../platform/workspaces/common/workspaces.js';
+import { IHostService } from '../../../services/host/browser/host.js';
+import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { ViewPane } from '../../../browser/parts/views/viewPane.js';
@@ -82,15 +85,22 @@ import { IWebviewElement, IWebviewService } from '../../webview/browser/webview.
 // Codenith supplies the desktop AI surface. Users can still opt into upstream chat in settings.
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerDefaultConfigurations([{
 	overrides: { 'chat.disableAIFeatures': true, 'chat.commandCenter.enabled': false, 'workbench.startupEditor': 'none',
+		'window.restoreWindows': 'none', 'window.menuBarVisibility': 'compact', 'workbench.activityBar.location': 'top',
+		'workbench.editor.empty.hint': 'hidden', 'workbench.layoutControl.enabled': true, 'window.commandCenter': true,
 		'editor.fontSize': 14, 'editor.lineHeight': 1.55, 'editor.minimap.enabled': false,
 		'workbench.tree.indent': 14, 'workbench.editor.tabSizing': 'shrink',
 		'workbench.colorCustomizations': {
 			'[Default Dark Modern]': {
-				'editor.background': '#191b19', 'sideBar.background': '#202320', 'activityBar.background': '#202320',
-				'titleBar.activeBackground': '#202320', 'editorGroupHeader.tabsBackground': '#202320',
-				'tab.activeBackground': '#191b19', 'tab.activeBorderTop': '#a5d995',
+				'editor.foreground': '#dedbd1', 'foreground': '#d5d2c7', 'descriptionForeground': '#999789',
+				'input.background': '#222117', 'input.border': '#353327', 'editorGroup.border': '#2b2a21',
+				'sideBar.border': '#29281f', 'sideBarSectionHeader.background': '#181810', 'sideBar.foreground': '#c9c6b9',
+				'titleBar.inactiveBackground': '#181810', 'titleBar.border': '#29281f', 'panel.border': '#2b2b20',
+				'terminal.background': '#14140e', 'tab.inactiveBackground': '#181810', 'tab.border': '#2b2a20',
+				'editor.lineHighlightBackground': '#1c1b13', 'editor.background': '#14140e', 'sideBar.background': '#181810', 'activityBar.background': '#181810',
+				'titleBar.activeBackground': '#181810', 'editorGroupHeader.tabsBackground': '#181810',
+				'tab.activeBackground': '#14140e', 'tab.activeBorderTop': '#a5d995',
 				'focusBorder': '#a5d995', 'list.activeSelectionBackground': '#304131',
-				'statusBar.background': '#202320', 'panel.background': '#191b19'
+				'statusBar.background': '#181810', 'panel.background': '#14140e'
 			},
 			'[Default Light Modern]': {
 				'editor.background': '#fafbf8', 'sideBar.background': '#eff1ed', 'activityBar.background': '#eff1ed',
@@ -186,6 +196,9 @@ Registry.as<IViewsRegistry>(Extensions.ViewsRegistry).registerViews([{
 for (const [name, label, keybinding, editor] of [
 	['toggle', t("Switch Between Agent and Editor"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyA, false],
 	['newThread', t("New Thread"), 0, false],
+	['editorChat', t("New Chat"), KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL, false],
+	['browser', t("Open Browser"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyB, false],
+	['updates', t("Check for Updates"), 0, false],
 	['ssh', t("SSH Projects"), 0, false],
 	['threadSync', t("Thread Sync"), 0, false],
 	['runCloudAgent', t("Run Autonomous Cloud Agent"), 0, false],
@@ -267,6 +280,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	constructor(
 		@IMainProcessService main: IMainProcessService,
 		@IWorkbenchLayoutService private readonly layout: IWorkbenchLayoutService,
+		@IHostService private readonly host: IHostService,
+		@IWorkspacesService private readonly recents: IWorkspacesService,
+		@IKeybindingService private readonly keys: IKeybindingService,
 		@IWorkspaceContextService private readonly workspace: IWorkspaceContextService,
 		@IWorkspaceTrustManagementService private readonly trust: IWorkspaceTrustManagementService,
 		@IEditorService private readonly editors: IEditorService,
@@ -418,16 +434,108 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return this.workspace.getWorkspace().folders.filter(folder => folder.uri.scheme === 'file');
 	}
 
+	private readonly launcher = dom.$('section.codenith-launcher');
+	private readonly shortcuts = dom.$('section.codenith-shortcuts');
+	private pendingBrowser = false;
+	private pendingSettings = false;
+
+	private makeStartViews(): void {
+		const shell = this.layout.mainContainer;
+		const launcher = this.launcher;
+		launcher.hidden = true;
+		launcher.setAttribute('aria-label', t("Start"));
+		shell.append(launcher);
+		const content = dom.append(launcher, dom.$('.launch-content'));
+		const heading = dom.append(content, dom.$('h1'));
+		dom.append(heading, dom.$('.codenith-mark'));
+		heading.append('Codenith');
+		const action = (parent: HTMLElement, title: string, run: () => Promise<unknown>, icon?: string) => {
+			const item = dom.append(parent, dom.$('button', { type: 'button' }));
+			if (icon) { dom.append(item, dom.$('span.codicon.codicon-' + icon, { 'aria-hidden': 'true' })); }
+			item.append(title);
+			this._register(dom.addDisposableListener(item, 'click', () => run().catch(error => this.notifications.error(error))));
+			return item;
+		};
+		action(content, t("Sign in"), () => this.openCloud(true)).className = 'launch-signin';
+		const actions = dom.append(content, dom.$('.launch-actions'));
+		action(actions, t("Open project"), () => this.commands.executeCommand('workbench.action.files.openFolder'), 'folder-opened');
+		action(actions, t("Clone repo"), () => this.commands.executeCommand('git.clone'), 'repo-clone');
+		action(actions, t("Connect via SSH"), () => this.sshProjects(), 'terminal');
+		const recent = dom.append(content, dom.$('.launch-recent'));
+		dom.append(recent, dom.$('h2', {}, t("Recent projects")));
+		const list = dom.append(recent, dom.$('.launch-list'));
+		void this.recents.getRecentlyOpened().then(({ workspaces }) => {
+			if (!launcher.isConnected) { return; }
+			for (const item of workspaces.slice(0, 8)) {
+				const folder = isRecentFolder(item);
+				const uri = folder ? item.folderUri : item.workspace.configPath;
+				const row = action(list, item.label || basename(uri), () => this.host.openWindow(
+					[folder ? { folderUri: uri } : { workspaceUri: uri }], { remoteAuthority: item.remoteAuthority }));
+				row.title = uri.fsPath;
+				dom.append(row, dom.$('span', {}, uri.fsPath));
+			}
+			if (!list.childElementCount) { dom.append(list, dom.$('small', {}, t("No recent projects"))); }
+		}, () => { recent.hidden = true; });
+
+		this.layout.getContainer(mainWindow, Parts.EDITOR_PART)?.append(this.shortcuts);
+		dom.append(this.shortcuts, dom.$('.codenith-mark'));
+		const entries = [
+			[t("New Agent"), 'codenith.editorChat'],
+			[t("Show Terminal"), 'workbench.action.terminal.toggleTerminal'],
+			[t("Toggle Files"), 'workbench.action.toggleSidebarVisibility'],
+			[t("Search Files"), 'workbench.action.quickOpen'],
+			[t("Open Browser"), 'codenith.browser']
+		];
+		for (const [label, id] of entries) {
+			const row = action(this.shortcuts, label, () => this.commands.executeCommand(id));
+			const chord = this.keys.lookupKeybinding(id)?.getLabel();
+			const badge = dom.append(row, dom.$('span'));
+			for (const key of chord?.split('+') ?? []) { dom.append(badge, dom.$('kbd', {}, key)); }
+		}
+		const update = () => {
+			this.shortcuts.hidden = this.editors.count !== 0 || !this.workspace.getWorkspace().folders.length;
+			if (!launcher.hidden && (this.editors.count || this.workspace.getWorkspace().folders.length)) {
+				this.switchMode(false, false);
+			}
+		};
+		this._register(this.editors.onDidVisibleEditorsChange(update));
+		this._register(this.workspace.onDidChangeWorkspaceFolders(update));
+		this._register(toDisposable(() => { launcher.remove(); this.shortcuts.remove(); }));
+		update();
+	}
+
+	private async openDock(): Promise<void> {
+		await this.views.openView(assistantId + '.chat', false);
+		if (!this.overlay.hidden || !this.layout.isVisible(Parts.AUXILIARYBAR_PART)) { return; }
+		if (!this.storage.getBoolean('codenith.editor.sized', StorageScope.WORKSPACE, false) && this.layout.mainContainer.clientWidth > 960) {
+			const width = this.layout.mainContainer.clientWidth;
+			for (const [part, fraction] of [[Parts.AUXILIARYBAR_PART, .285], [Parts.SIDEBAR_PART, .17]] as const) {
+				this.layout.setSize(part, { ...this.layout.getSize(part), width: Math.round(width * fraction) });
+			}
+			this.storage.store('codenith.editor.sized', true, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		}
+	}
+
 	start(): void {
 		const title = this.layout.getContainer(mainWindow, Parts.TITLEBAR_PART)?.querySelector('.titlebar-right');
 		title?.prepend(this.switcher);
+		this.makeStartViews();
 		this.switcher.setAttribute('role', 'group');
 		this.switcher.setAttribute('aria-label', t("Workspace mode"));
 		for (const name of ['agent', 'split', 'editor']) {
 			const button = dom.append(this.switcher, dom.$('button', { type: 'button' }, name === 'agent' ? t("Agent") : name === 'split' ? t("Split") : t("Editor")));
 			button.dataset.mode = name;
+			button.title = button.textContent || name;
+			button.setAttribute('aria-label', button.title);
+			button.className = 'codicon codicon-' + (name === 'agent' ? 'sparkle' : name === 'split' ? 'layout-sidebar-left' : 'code');
 			this._register(dom.addDisposableListener(button, 'click', () => this.switchMode(name !== 'editor', true, name === 'split')));
 		}
+		const settings = dom.append(this.switcher, dom.$('button.codicon.codicon-settings-gear', { type: 'button', title: t("Settings"), 'aria-label': t("Settings") }));
+		this._register(dom.addDisposableListener(settings, 'click', () => {
+			this.pendingSettings = !this.agent;
+			this.switchMode(true);
+			if (!this.pendingSettings) { void this.agent?.postMessage({ type: 'settings' }); }
+		}));
 		this.overlay.hidden = true;
 		this.layout.mainContainer.append(this.overlay);
 		const resize = () => {
@@ -451,10 +559,18 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		resize();
 		void this.validateRecovery();
 		const saved = this.storage.get(modeKey, StorageScope.WORKSPACE);
-		this.switchMode(saved === 'split' || saved === 'agent' || (saved === undefined && !this.editors.activeTextEditorControl), false, saved === 'split');
+		if (!this.workspace.getWorkspace().folders.length && !this.editors.count) {
+			this.launcher.hidden = false;
+			this.layout.mainContainer.classList.add('codenith-starting');
+			this.publish();
+		} else {
+			this.switchMode(saved === 'split' || saved === 'agent', false, saved === 'split');
+		}
 	}
 
 	private switchMode(agent: boolean, persist = true, coding = false): void {
+		this.launcher.hidden = true;
+		this.layout.mainContainer.classList.remove('codenith-starting');
 		const mode = coding ? 'split' : agent ? 'agent' : 'editor';
 		if (persist) {
 			this.speech?.source.cancel();
@@ -485,7 +601,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (!this.agent) { this._register(this.mount(this.overlay, false)); }
 			this.agent?.focus();
 		} else {
-			void this.views.openView(assistantId + '.chat', false);
+			void this.openDock();
 			getCodeEditor(this.editors.activeTextEditorControl)?.focus();
 		}
 		this.publish();
@@ -533,6 +649,20 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	async run(name: string): Promise<void> {
 		try {
 			switch (name) {
+				case 'updates': {
+					const status = await this.channel.call<string>('windowsUpdate', { action: 'status' }).catch(() => '');
+					if (!status) {
+						await this.opener.open(URI.parse('https://github.com/0xaditya-sys/pascal.codes/releases'), { openExternal: true });
+						break;
+					}
+					const choice = await this.quick.pick([
+						{ label: t("Check now"), action: 'check' },
+						{ label: t("Enable automatic updates"), action: 'enable' },
+						{ label: t("Disable automatic updates"), action: 'disable' }
+					], { title: status });
+					if (choice) { this.notifications.info(await this.channel.call<string>('windowsUpdate', { action: choice.action })); }
+					break;
+				}
 				case 'threadSync': await this.cloudMenu(); break;
 				case 'runCloudAgent': await this.openCloudAgent(); break;
 				case 'environments': await this.cloudEnvironments(); break;
@@ -541,6 +671,17 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				case 'webHandoff': await this.copyForWeb(); break;
 				case 'ssh': await this.sshProjects(); break;
 				case 'toggle': this.switchMode(this.overlay.hidden); break;
+				case 'editorChat':
+					this.select();
+					this.switchMode(false);
+					this.sidebar?.focus();
+					void this.sidebar?.postMessage({ type: 'focus' });
+					break;
+				case 'browser':
+					this.pendingBrowser = !this.agent;
+					this.switchMode(true);
+					if (!this.pendingBrowser) { void this.agent?.postMessage({ type: 'browser' }); }
+					break;
 				case 'newThread': this.select(); this.switchMode(true); break;
 				case 'nextEdit': await this.nextEdit(); break;
 				case 'previousEdit': await this.nextEdit(-1); break;
@@ -626,7 +767,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private publish(): void {
 		if (this.cloudLink && (this.current !== this.cloudLink.session || this.root !== this.cloudLink.session.root || !this.trust.isWorkspaceTrusted())) { this.stopCloud(); }
 		if (this.sync && this.sync.root !== this.root) { this.stopSync(); }
-		if (!this.surfaces.size) { return; }
+		
 		const trusted = this.trust.isWorkspaceTrusted();
 		for (let i = this.beside.length - 1; i >= 0; i--) {
 			const item = this.beside[i];
@@ -755,7 +896,15 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				return;
 			case 'nextEdit': await this.nextEdit(); return;
 			case 'previousEdit': await this.nextEdit(-1); return;
-			case 'ready': this.publish(); return;
+			case 'ready':
+				this.publish();
+				if (sender && sender === this.agent) {
+					if (this.pendingBrowser) { this.pendingBrowser = false; void sender.postMessage({ type: 'browser' }); }
+					if (this.pendingSettings) { this.pendingSettings = false; void sender.postMessage({ type: 'settings' }); }
+				}
+				return;
+			case 'updates': await this.run('updates'); return;
+			case 'browser': await this.run('browser'); return;
 			case 'codeSearch':
 				if (!this.coding) { this.switchMode(false); }
 				await this.commands.executeCommand('workbench.action.quickOpen');
@@ -783,7 +932,21 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			case 'openFile': await this.commands.executeCommand('workbench.action.files.openFile'); return;
 			case 'new': this.newDrafts.delete(this.root); this.select(); return;
 			case 'configure': await this.configure(); return;
-			case 'threadSync': await this.cloudMenu(); return;
+			case 'updates': {
+					const status = await this.channel.call<string>('windowsUpdate', { action: 'status' }).catch(() => '');
+					if (!status) {
+						await this.opener.open(URI.parse('https://github.com/0xaditya-sys/pascal.codes/releases'), { openExternal: true });
+						break;
+					}
+					const choice = await this.quick.pick([
+						{ label: t("Check now"), action: 'check' },
+						{ label: t("Enable automatic updates"), action: 'enable' },
+						{ label: t("Disable automatic updates"), action: 'disable' }
+					], { title: status });
+					if (choice) { this.notifications.info(await this.channel.call<string>('windowsUpdate', { action: choice.action })); }
+					break;
+				}
+				case 'threadSync': await this.cloudMenu(); return;
 			case 'runCloudAgent': await this.openCloudAgent(); return;
 			case 'environments': await this.cloudEnvironments(); return;
 			case 'cloudAccount': await this.openCloud(true); return;

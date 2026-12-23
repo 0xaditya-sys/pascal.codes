@@ -101,6 +101,54 @@
 	};
 	const foldedTasks = new Set();
 	let taskSnapshot = '';
+	let chatSnapshot;
+	function renderChatTabs() {
+		const folder = state.folders.find(item => item.selected) || state.folders.find(item => item.name === state.root);
+		const history = state.trusted && folder ? [...folder.threads].sort((a,b) => b.when - a.when) : [];
+		const snapshot = JSON.stringify([state.root, state.id, state.title, history.map(t => [t.id,t.title,t.when,t.busy])]);
+		if (snapshot === chatSnapshot) { return; }
+		chatSnapshot = snapshot;
+		const tabs = $('chatTabs'), list = $('chatList');
+		tabs.replaceChildren();
+		list.replaceChildren();
+		const others = history.filter(t => t.id !== state.id);
+		const activate = thread => {
+			if (thread.id !== state.id) { send('thread', { id:thread.id }); }
+			prompt.focus();
+		};
+		const current = { id:state.id, title:state.title || label('chat') };
+		const recent = others.slice(0, 3);
+		recent.splice(Math.min(1, recent.length), 0, current);
+		for (const thread of recent) {
+			const tab = button(thread.title, 'chat-tab', () => activate(thread));
+			tab.textContent = thread.title;
+			tab.setAttribute('aria-pressed', String(thread.id === state.id));
+			tabs.append(tab);
+			if (thread.id === state.id) { tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - 40; }
+		}
+		for (const thread of others.slice(0, 4)) {
+			const row = button(thread.title, 'past-chat', () => activate(thread));
+			row.append(node('span', '', thread.title), node('time', '', thread.busy ? label('working') : since(thread.when)));
+			list.append(row);
+		}
+		$('pastChats').hidden = !!state.id || !others.length;
+	}
+	$('foldChats').onclick = () => {
+		$('chatList').hidden = !$('chatList').hidden;
+		$('foldChats').setAttribute('aria-expanded', String(!$('chatList').hidden));
+	};
+	$('allChats').onclick = () => { document.body.classList.remove('collapsed'); $('find').focus(); };
+	$('mentionButton').onclick = () => {
+		prompt.focus();
+		const separator = /\S$/.test(prompt.value.slice(0, prompt.selectionStart)) ? ' ' : '';
+		prompt.setRangeText(separator + '@', prompt.selectionStart, prompt.selectionEnd, 'end');
+		prompt.dispatchEvent(new Event('input'));
+	};
+	if (dock) {
+		$('collapse').replaceChildren(icon('restore'));
+		$('attach').replaceChildren(icon('file'));
+		$('submit').querySelector('svg').setAttribute('class','dock-send');
+	}
 	function renderTaskGroups() {
 		const group = state.folders.find(folder => folder.selected || folder.name === state.root);
 		const threads = state.trusted && group ? [...group.threads].sort((a,b) => b.when - a.when) : [];
@@ -884,11 +932,12 @@
 			document.body.classList.toggle('collapsed', coding || narrow());
 		}
 		document.body.classList.toggle('home', !active && !coding && !dock);
-		$('projectPanel').hidden = !coding && !dock;
+		$('projectPanel').hidden = !coding;
 		$('projectStatus').hidden = !state.root || !state.trusted;
 		$('agentTab').setAttribute('aria-pressed', String(!coding));
 		$('splitTab').setAttribute('aria-pressed', String(coding));
-		if (coding || dock) { renderTaskGroups(); }
+		if (coding) { renderTaskGroups(); }
+		if (dock) { renderChatTabs(); $('dockBrowser').disabled = !state.trusted; }
 		$('folderName').textContent = project;
 		$('trust').hidden = state.trusted;
 		$('automatic').setAttribute('aria-pressed', String(state.automatic));
@@ -980,7 +1029,7 @@
 		renderTimeline();
 		renderFollowUps();
 		if (atEnd) { messages.scrollTop = messages.scrollHeight; }
-		prompt.placeholder = state.mode === 'agent' ? (active ? label('prompt') : label('ask')) : label(modes[state.mode] + 'Hint');
+		prompt.placeholder = dock && !active ? label('chatPrompt') : state.mode === 'agent' ? (active ? label('prompt') : label('ask')) : label(modes[state.mode] + 'Hint');
 		const elsewhere = state.busy && state.running !== state.id;
 		$('submit').firstElementChild.firstElementChild.setAttribute('href', elsewhere ? '#restore' : state.busy ? '#stop' : '#send');
 		$('submit').title = label(elsewhere ? 'runningThread' : state.busy ? 'stop' : 'send');
@@ -1617,7 +1666,7 @@
 	let symbolTimer;
 	let symbolTerm;
 	let paths;
-	const modes = { agent: 'agent', plan: 'plan', ask: 'read', debug: 'debug' };
+	const modes = { agent: 'agent', plan: 'plan', debug: 'debug', ask: 'read' };
 	function closeMenu() {
 		clearTimeout(symbolTimer);
 		symbolTerm = undefined;
@@ -1708,6 +1757,7 @@
 			}
 		})));
 	}
+	$('updateButton').onclick = () => { hub.close(); send('updates'); };
 	$('mode').onclick = () => {
 		if (menuKind === 'mode') { closeMenu(); return; }
 		choices('mode', label('modeTitle'), Object.entries(modes).map(([mode, name]) => ({
@@ -1838,6 +1888,8 @@
 		}
 		if (event.data?.type === 'capture') { showCapture(event.data); }
 		if (event.data?.type === 'captureDone') { capturing = false; $('inspector').setAttribute('aria-busy', 'false'); }
+		if (event.data?.type === 'settings' && !hub.open) { openHub(); }
+		if (event.data?.type === 'browser' && !dock && state?.trusted) { switchPreview(true); address.focus(); }
 		if (event.data?.type === 'focus') { prompt.focus(); }
 		if (event.data?.type === 'cloudDraft' && state?.trusted && state.id === event.data.id) {
 			prompt.value = event.data.text;

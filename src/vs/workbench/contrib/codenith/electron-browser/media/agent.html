@@ -9,7 +9,7 @@
 	<title>Codenith</title>
 </head>
 <body class="{{surface}}">
-	<div id="labels" hidden data-new="[[New thread]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
+	<div id="labels" hidden data-new="[[New thread]]" data-chat="[[New Chat]]" data-chat-prompt="[[Plan, @ for context, / for commands]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
 		data-invalid-palette="[[Use six-digit hex colors with at least 4.5 to 1 contrast for text and accent against the background.]]"
 		data-invalid-import="[[Choose a valid JSON theme up to 1 MB with background, foreground and accent colors.]]"
 		data-invalid-size="[[Choose a settings file smaller than 1 MB.]]" data-progress="[[In progress]]" data-ready-task="[[Ready]]" data-recent-task="[[Recent]]"
@@ -106,6 +106,8 @@
 	</aside>
 	<main>
 		<header>
+			<nav class="only-dock" id="chatTabs" aria-label="[[Chat tabs]]"></nav>
+			<button class="only-dock" id="dockNew" data-action="new" title="[[New Chat]]" aria-label="[[New Chat]]"><svg><use href="#plus"/></svg></button>
 			<button id="collapse" aria-controls="sidebar" title="[[Toggle Threads]]" aria-label="[[Toggle Threads]]"><svg class="reverse"><use href="#panel"/></svg></button>
 			<button id="quickSettings" aria-label="[[Settings]]" title="[[Settings]]" aria-haspopup="dialog" aria-controls="settingsHub"><svg><use href="#settingsIcon"/></svg></button>
 			<button id="parent" hidden title="[[Back to parent thread]]" aria-label="[[Back to parent thread]]"><svg><use href="#arrow"/></svg></button>
@@ -125,6 +127,10 @@
 				<button data-action="editor" title="[[Return to Editor]]"><svg><use href="#code"/></svg>[[Editor]]</button>
 			</div>
 		</header>
+		<section id="pastChats" hidden>
+			<div><button id="foldChats" aria-expanded="true" aria-controls="chatList">[[Past Chats]]<svg class="tiny"><use href="#down"/></svg></button><button id="allChats">[[View All]]</button></div>
+			<div id="chatList"></div>
+		</section>
 		<section id="projectPanel" hidden>
 			<div class="project-line"><button id="projectSwitch" data-action="choose"><span class="avatar"></span><strong></strong></button><span id="projectStatus">[[Active]]</span><button data-action="new" aria-label="[[New thread]]"><svg><use href="#plus"/></svg></button></div>
 			<div class="project-links"><button id="projectPrefs"><svg><use href="#settingsIcon"/></svg>[[Settings]]</button><button data-action="codeSearch"><svg><use href="#search"/></svg>[[Search code]]</button><button data-action="openCloud"><svg><use href="#local"/></svg>[[Cloud]]</button></div>
@@ -209,6 +215,8 @@
 				<div id="contextBudget" hidden>[[8 files · 4,000 characters each · 16,000 extra context characters · 2 images]]</div>
 				<textarea id="prompt" rows="1" aria-controls="choices" aria-autocomplete="list" title="[[Type @ for files, folders, Git, problems, images or threads]]" placeholder="[[Ask anything]]" aria-label="[[Message Codenith]]"></textarea>
 				<div id="bar">
+					<button class="only-dock" id="mentionButton" title="[[Add context]]" aria-label="[[Add context]]">@</button>
+					<button class="only-dock" id="dockBrowser" data-action="browser" title="[[Open Browser]]" aria-label="[[Open Browser]]"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></button>
 					<button id="attach" data-action="attach" title="[[Attach Files]]" aria-label="[[Attach Files]]"><svg><use href="#plus"/></svg></button>
 					<button id="provider" data-action="configure"><span>[[Local Tools]]</span><svg class="tiny"><use href="#down"/></svg></button>
 					<div class="spacer"></div>
@@ -349,6 +357,7 @@
 			<p id="noSettings" role="status" hidden>[[No matching settings. Try a different search.]]</p>
 			<section>
 				<h3>[[Workspace]]</h3>
+				<button id="updateButton">[[Windows updates]]<small>[[Check for updates or change automatic updates]]</small></button>
 				<button id="openLook">[[Appearance]]<small>[[Light, dark, accent colors, themes, fonts, spacing, motion, layout and send shortcut]]</small></button>
 				<button id="openGuide">[[Getting started]]<small>[[Set up a folder, trust and model]]</small></button>
 			</section>

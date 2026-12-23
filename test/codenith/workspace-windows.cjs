@@ -14,13 +14,13 @@ async function until(fn, label) {
 	}
 	throw Error('Timed out waiting for ' + label);
 }
-async function run() {
-	const profile = path.resolve('workspace-profile');
+async function run(start) {
+	const profile = path.resolve(start?'start-profile':'workspace-profile');
 	const root = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'workspace-')), 'Atlas');
 	fs.mkdirSync(path.join(profile, 'User'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'src'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'public'));
-	fs.mkdirSync('workspace-shots');
+	fs.mkdirSync('workspace-shots',{recursive:true});
 	fs.writeFileSync(path.join(profile, 'User/settings.json'), JSON.stringify({
 		'workbench.startupEditor':'none','workbench.tips.enabled':false,'window.restoreWindows':'none',
 		'window.dialogStyle':'custom','window.titleBarStyle':'custom','editor.minimap.enabled':false
@@ -39,10 +39,10 @@ async function run() {
 		'    <script type="module" src="/src/activity.ts"></script>','  </body>','</html>',''
 	].join('\n'));
 	const app = path.resolve('Codenith/Codenith.exe');
-	const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9331',root],{cwd:path.dirname(app),stdio:'ignore'});
+	const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--remote-debugging-address=127.0.0.1','--remote-debugging-port='+(start?9333:9331),...(start?[]:[root])],{cwd:path.dirname(app),stdio:'ignore'});
 	let browser, page;
 	try {
-		browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:9331',{timeout:800}),'desktop');
+		browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:'+(start?9333:9331),{timeout:800}),'desktop');
 		page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')),'workbench');
 		page.setDefaultTimeout(14000);
 		await page.setViewportSize({width:1440,height:940});
@@ -57,6 +57,28 @@ async function run() {
 			await sleep(600);
 			await page.screenshot({path:'workspace-shots/'+name+'.png'});
 		};
+		if(start){
+			const launcher=page.locator('.codenith-launcher');
+			await launcher.waitFor();
+			assert.deepEqual(await launcher.locator('.launch-actions button').allTextContents(),['Open project','Clone repo','Connect via SSH']);
+			await launcher.locator('h2').waitFor();
+			await capture('launch');
+			await mode('agent');
+			await launcher.waitFor({state:'hidden'});
+			await surface('full');
+			console.log('PASS - empty launch offers project, clone, SSH and recent projects');
+			return;
+		}
+		await page.locator('.codenith-shortcuts').waitFor();
+		const initialDock=await surface('dock');
+		await initialDock.locator('#dockNew').waitFor();
+		await capture('editor-empty');
+		await initialDock.locator('#mode').click();
+		await initialDock.locator('#choices [aria-label="Plan"]').click();
+		await initialDock.locator('#mode span').filter({hasText:'Plan'}).waitFor();
+		await initialDock.locator('#mode').click();
+		await initialDock.locator('#choices [aria-label="Agent"]').click();
+		await initialDock.locator('#mode span').filter({hasText:'Agent'}).waitFor();
 		await mode('agent');
 		const agent = await surface('full');
 		await agent.locator('#workspacePicker strong').filter({hasText:'Atlas'}).waitFor();
@@ -105,6 +127,13 @@ async function run() {
 		await dock.locator('body[data-accent=violet]').waitFor();
 		await until(async()=>await dock.locator('#prompt').inputValue()==='Add a filter for recent changes.','unsent draft');
 		await capture('editor-dark');
+		await dock.locator('#dockNew').click();
+		await dock.locator('#pastChats').waitFor();
+		await dock.locator('#mode').click();
+		await capture('editor-modes');
+		await dock.locator('#mode').click();
+		await dock.locator('.past-chat').filter({hasText:'Explore project'}).first().click();
+		await until(async()=>await dock.locator('#prompt').inputValue()==='Add a filter for recent changes.','return from Past Chats');
 		await dock.locator('#prompt').fill('Keep the latest changes.');
 		await mode('split');
 		await agent.locator('#projectPanel').waitFor();
@@ -127,4 +156,4 @@ async function run() {
 		proc.kill();
 	}
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+run(true).then(()=>run(false)).catch(error=>{console.error(error);process.exitCode=1;});

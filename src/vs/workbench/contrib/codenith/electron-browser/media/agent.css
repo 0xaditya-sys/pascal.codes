@@ -868,3 +868,50 @@ body.dock header [data-action=new] { display:none; }
 	body.dock .project-links { flex-wrap:wrap; }
 	body.dock .project-links button { padding:5px; }
 }
+
+/* The editor dock keeps its composer above the transcript and history. */
+body[data-theme=graphite] {
+	--canvas:#14140e; --surface:#1e1e15; --nav:#181810; --edge:#302f24;
+	--ink:#e5e2d7; --soft:#c0bfae; --muted:#a4a191; --hover:#dfd7b410;
+}
+body.dock main { display:flex; flex-direction:column; background:var(--canvas); }
+body.dock main>header { order:-3; flex:none; padding:0 7px; height:35px; min-height:35px; background:var(--canvas); gap:2px; }
+body.dock header>:not(#chatTabs,#dockNew,#collapse,#quickSettings) { display:none; }
+body.dock header :is(#dockNew,#collapse,#quickSettings) { display:flex; flex:none; justify-content:center; width:25px; padding:4px; color:var(--muted); }
+body.dock #chatTabs { display:flex; align-items:center; min-width:0; flex:1; overflow:auto; gap:0; scrollbar-width:none; }
+body.dock #chatTabs .chat-tab { display:block; padding:6px 9px; color:var(--muted); background:none; font-size:.87rem; max-width:124px; flex:0 0 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+body.dock #chatTabs .chat-tab[aria-pressed=true] { color:var(--ink); font-weight:600; }
+body.dock #chatTabs .chat-tab:hover { background:var(--hover); }
+body.dock #lower { order:-2; flex:none; width:calc(100% - 18px); padding:0; margin:6px auto 0; }
+body.dock #lower #composer { padding:7px 8px; border-radius:10px; box-shadow:none; }
+body.dock #lower #prompt { min-height:30px; max-height:18vh; font-size:.94rem; padding:2px; }
+body.dock #lower #bar { margin-top:4px; gap:2px; flex-wrap:wrap; }
+body.dock #lower #bar button { font-size:.86rem; padding:3px 4px; border:none; gap:3px; background:none; min-width:0; }
+body.dock #lower #bar #mode { order:-4; border-radius:12px; background:var(--hover); color:var(--ink); padding:4px 7px; }
+body.dock #lower #bar #mode svg:first-child { display:block; }
+body.dock #lower #bar #provider { order:-3; max-width:35%; flex:1; min-width:40px; }
+body.dock #lower #bar :is(#attach,#mentionButton,#dockBrowser,#checks,#voiceToggle,#submit) { width:24px; height:24px; justify-content:center; color:var(--soft); }
+body.dock #lower #bar svg { width:15px; height:15px; }
+body.dock #lower #bar .tiny { width:10px; height:10px; }
+body.dock #lower #bar button:hover { background:var(--hover); color:var(--ink); }
+body.dock #lower #bar :is(#voiceToggle,#submit) { background:var(--accent); color:var(--canvas); border-radius:50%; }
+body.dock.drafting #lower #bar #voiceToggle,body.dock:not(.drafting) #lower #bar #submit:disabled { display:none; }
+body.dock #lower #bar #mentionButton { font-size:15px; }
+body.dock #lower #choices { bottom:auto; top:calc(100% - 25px); left:0; max-height:min(43vh,324px); width:min(285px,100%); }
+body.dock #lower #choices[aria-label] button { padding:6px 9px; }
+body.dock #lower footer { font-size:.83rem; color:var(--muted); min-height:30px; padding:0 4px; }
+body.dock #tools,body.dock #empty { display:none; }
+body.dock #pastChats { margin-top:auto; max-height:36vh; overflow:auto; padding:8px 12px 15px; }
+#pastChats>div:first-child,.past-chat { display:flex; justify-content:space-between; width:100%; }
+#pastChats button { font-size:.91rem; padding:5px; color:var(--muted); }
+#pastChats .past-chat span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--soft); }
+#pastChats time { flex:none; color:var(--muted); font-size:.88em; }
+body.dock #lower:has(#voiceBox:not([hidden]),#assign:not([hidden]),#webReturn:not([hidden])) { max-height:74vh; overflow:auto; }
+body.dock #lower:has(#voiceBox:not([hidden])) #bar #voiceToggle { display:flex; }
+body.dock #lower #context { margin:0 0 5px; max-width:100%; font-size:.8rem; }
+body.dock #lower #bar #checks { order:2; }
+@media(max-width:355px) {
+	body.dock #lower #bar button { font-size:.8rem; }
+	body.dock #lower #bar :is(#attach,#mentionButton,#dockBrowser,#checks,#voiceToggle,#submit) { width:21px; height:23px; }
+	body.dock #lower #bar #mode svg:first-child { display:none; }
+}

@@ -598,3 +598,24 @@ if(process.env.DESIGN_REFERENCE) {
 		}
 	});
 }
+
+test('editor dock starts with tabs and composer above past chats, modes open below the field',async ctx=>{
+	const {page,errors}=await openAgent(ctx,'dock',408);
+	await publishState(page);
+	const box=id=>page.locator(id).boundingBox();
+	assert.equal(await page.locator('.chat-tab').count(),3);
+	assert.ok((await box('#chatTabs')).y<(await box('#prompt')).y);
+	assert.ok((await box('#prompt')).y<(await box('#pastChats')).y);
+	await page.click('#mode');
+	assert.ok((await box('#choices')).y>(await box('#prompt')).y);
+	await page.click('#choices [aria-label="Debug"]');
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'mode',mode:'debug'});
+	await page.locator('.past-chat').first().click();
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'thread',id:'one'});
+	await page.click('#mentionButton');
+	assert.equal(await page.inputValue('#prompt'),'@');
+	await page.keyboard.press('Escape');
+	await page.click('#dockNew');
+	assert.equal(await page.evaluate(()=>window.sent.at(-1).type),'new');
+	assert.deepEqual(errors,[]);
+});
