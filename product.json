@@ -1,6 +1,7 @@
 {
 	"nameShort": "Codenith",
-	"codenithVersion": "1.0.0-preview.8",
+	"codenithVersion": "1.0.0",
+	"codenithStage": "development",
 	"nameLong": "Codenith",
 	"applicationName": "codenith",
 	"dataFolderName": ".codenith",

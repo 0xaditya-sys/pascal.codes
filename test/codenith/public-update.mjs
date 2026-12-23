@@ -10,7 +10,7 @@ const cache = await mkdtemp(join(tmpdir(), 'Codenith update smoke '));
 try {
 	let quit, staged;
 	const update = await createUpdater({
-		current:'1.0.0-preview.6', cache, onQuit:fn=>{ quit=fn; },
+		current:'1.0.0-preview.7', cache, onQuit:fn=>{ quit=fn; },
 		install:release=>{ staged=release; }
 	});
 	const status = await update('automatic');
@@ -28,7 +28,7 @@ try {
 	installOnExit(staged,cache,(file,args,options)=>{
 		assert.equal(file,staged.file);
 		assert.equal(options.shell,false);
-		assert.ok(args.includes('/FROMVERSION=1.0.0-preview.6'));
+		assert.ok(args.includes('/FROMVERSION=1.0.0-preview.7'));
 		return { unref:()=>{ verified=true; } };
 	});
 	assert.ok(verified);

@@ -1,6 +1,6 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, createWriteStream, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -47,10 +47,27 @@ async function stage(update, cache, request) {
 
 export function installOnExit({ file, update, current }, root, launch = spawn) {
 	// Revalidate staged bytes on the synchronous shutdown path before executing.
-	const stat = statSync(file);
-	if (!stat.isFile() || stat.size !== update.size || stat.size > maximum ||
-		createHash('sha256').update(readFileSync(file)).digest('hex') !== update.sha256) {
-		throw Error('Setup changed after verification');
+	// Keep shutdown memory bounded even when setup is hundreds of MiB.
+	const fd = openSync(file, 'r');
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size !== update.size || !stat.size || stat.size > maximum) {
+			throw Error('Setup changed after verification');
+		}
+		const chunk = Buffer.allocUnsafe(Math.min(stat.size, 1024 * 1024));
+		const hash = createHash('sha256');
+		let left = stat.size;
+		while (left > 0) {
+			const count = readSync(fd, chunk, 0, Math.min(left, chunk.length), null);
+			if (!count) { throw Error('Setup changed after verification'); }
+			hash.update(chunk.subarray(0, count));
+			left -= count;
+		}
+		if (fstatSync(fd).size !== stat.size || hash.digest('hex') !== update.sha256) {
+			throw Error('Setup changed after verification');
+		}
+	} finally {
+		closeSync(fd);
 	}
 	const args = ['/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART','/NOCLOSEAPPLICATIONS',
 		'/UPDATEPID=' + process.pid,'/FROMVERSION=' + current,'/DIR=' + root];

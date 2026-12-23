@@ -163,3 +163,52 @@ test('an official asset redirect may be followed once and a staged update can be
 	assert.deepEqual(f.installed,[]);
 	assert.deepEqual(fs.readdirSync(f.cache),['disabled']);
 });
+
+test('Preview 8 graduates to stable setup and stable stays off the preview feed', async ctx => {
+	const {createUpdater,installOnExit} = await service;
+	const cache = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'codenith stable '));
+	ctx.after(()=>fs.rmSync(cache,{recursive:true,force:true}));
+	const bytes = Buffer.alloc(2 * 1024 * 1024 + 3, 37);
+	const stable = setupRelease('1.0.0',bytes);
+	let quit, staged;
+	const notifications = [];
+	const options = {
+		cache, onQuit:fn=>{quit=fn;}, install:stage=>{staged=stage;},
+		notify:text=>notifications.push(text),
+		request:async url=>{
+			if (url.startsWith('https://api.github.com/')) {
+				return Response.json([setupRelease('1.0.0-preview.8'),stable]);
+			}
+			assert.equal(url,stable.assets[0].browser_download_url);
+			return new Response(bytes);
+		}
+	};
+	const preview = await createUpdater({...options,current:'1.0.0-preview.8'});
+	await preview('automatic');
+	assert.deepEqual(notifications,['Codenith 1.0.0 is ready and will install on exit.']);
+	assert.equal(staged,undefined);
+	quit();
+	assert.equal(staged.update.version,'1.0.0');
+	let launched=0;
+	const launch = (file,args)=>{
+		assert.ok(args.includes('/FROMVERSION=1.0.0-preview.8'));
+		assert.equal(file,staged.file);
+		return {unref:()=>launched++};
+	};
+	installOnExit(staged,cache,launch);
+	// Preserve size, change the last partial block, then check truncation.
+	bytes[bytes.length-1] ^= 1;
+	fs.writeFileSync(staged.file,bytes);
+	assert.throws(()=>installOnExit(staged,cache,launch),/verification/);
+	fs.truncateSync(staged.file,128);
+	assert.throws(()=>installOnExit(staged,cache,launch),/verification/);
+	assert.equal(launched,1);
+	staged=undefined;
+	const final = await createUpdater({...options,current:'1.0.0',request:async url=>{
+		assert.ok(url.startsWith('https://api.github.com/'));
+		return Response.json([setupRelease('1.1.0-preview.1'),stable]);
+	}});
+	assert.match(await final('automatic'),/up to date/);
+	quit();
+	assert.equal(staged,undefined);
+});

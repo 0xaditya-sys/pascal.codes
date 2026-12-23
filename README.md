@@ -8,6 +8,18 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 stable in development
+
+Preview 8 remains the downloadable prerelease. The development branch targets 1.0.0. No stable 1.0.0 installer has been published.
+
+The Windows updater on main rechecks downloaded setup files in 1 MiB chunks at shutdown. Run `node --test test/codenith/updates.test.cjs` to check the simulated Preview 8 to stable transition, stable channel filtering, truncation and changes in the final partial block. The separate public Windows check starts from Preview 7 and verifies a real release download without running the installer.
+
+### Release readiness
+
+- Repeat the Windows installer, desktop integration and public download checks using the published Preview 8 installer as the starting point for the next upgrade.
+- Review the missed cap regression and the false alarm on the clean shipping example from the [Preview 8 model evaluation](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51277871553). The local 7B reviewer detected five of six regressions and correctly accepted five of six clean examples.
+- Check nested project command discovery, rule matching, extension compatibility, signing and recovery before making broader compatibility claims. Test real provider credentials and payment flows separately from local fixtures.
+
 ## 1.0.0 Preview 8
 
 [Windows user setup](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.8/Codenith-1.0.0-preview.8-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.8/Codenith-1.0.0-preview.8-windows-x64.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.8/SHA256SUMS.txt)
@@ -36,10 +48,10 @@ After compiling the client, run `node build/codenith/index-benchmark.mjs`. The [
 
 | Runner | Scan | Cold symbol lookup | Warm median | Warm p95 | Correct first result |
 |---|---:|---:|---:|---:|---:|
-| Windows Server 2025 | 62 ms | 462 ms | 205 ms | 236 ms | 20/20 |
-| Ubuntu 24.04 | 28 ms | 168 ms | 55 ms | 64 ms | 20/20 |
+| Windows Server 2025 | 51 ms | 270 ms | 113 ms | 121 ms | 20/20 |
+| Ubuntu 24.04 | 27 ms | 132 ms | 45 ms | 55 ms | 20/20 |
 
-These [Preview 8 observations](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51276439070) are rounded. The [earlier baseline](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51265932795) measured warm medians of 697 ms on Windows and 160 ms on Ubuntu. Each platform reparsed one file after one edit. Timing varies with the machine, filesystem and project. The checks measure local symbol retrieval only.
+These [Preview 8 observations](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51277871434) are rounded. The [earlier baseline](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51265932795) measured warm medians of 697 ms on Windows and 160 ms on Ubuntu. Each platform reparsed one file after one edit. Timing varies with the machine, filesystem and project. The checks measure local symbol retrieval only.
 
 ### Verify published updates
 
