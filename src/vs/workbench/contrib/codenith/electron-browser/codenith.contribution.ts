@@ -357,7 +357,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(toDisposable(() => this.stopSync()));
 		this._register(toDisposable(() => this.stopCloud()));
-		const visible = contextKeys.createKey('codenith.nextVisible', false);
+		const visible = contextKeys.createKey<boolean>('codenith.nextVisible', false);
 		const tracker = this._register(new MutableDisposable<IDisposable>());
 		const track = () => {
 			this.nextHint.clear();
