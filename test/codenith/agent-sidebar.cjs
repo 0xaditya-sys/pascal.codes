@@ -607,7 +607,11 @@ test('editor dock starts with tabs and composer above past chats, modes open bel
 	assert.ok((await box('#chatTabs')).y<(await box('#prompt')).y);
 	assert.ok((await box('#prompt')).y<(await box('#pastChats')).y);
 	await page.click('#mode');
-	assert.ok((await box('#choices')).y>(await box('#prompt')).y);
+	const trigger=await box('#mode');
+	assert.ok((await box('#choices')).y >= trigger.y + trigger.height);
+	await page.click('#mode');
+	assert.ok(await page.locator('#choices').isHidden());
+	await page.click('#mode');
 	await page.click('#choices [aria-label="Debug"]');
 	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'mode',mode:'debug'});
 	await page.locator('.past-chat').first().click();

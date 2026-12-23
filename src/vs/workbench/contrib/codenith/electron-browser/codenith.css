@@ -199,3 +199,6 @@
    pixel height on .content so nested webviews receive paint and pointer events. */
 .monaco-workbench .part.auxiliarybar:has(.codenith-assistant) > :is(.title,.header-or-footer) { display:none !important; }
 .monaco-workbench .part.auxiliarybar:has(.codenith-assistant) { background-color:var(--vscode-editor-background) !important; }
+.monaco-workbench .split-view-view:has(> .part.auxiliarybar .codenith-assistant) {
+	background-color:var(--vscode-editor-background);
+}

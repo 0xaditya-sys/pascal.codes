@@ -897,7 +897,7 @@ body.dock #lower #bar button:hover { background:var(--hover); color:var(--ink); 
 body.dock #lower #bar :is(#voiceToggle,#submit) { background:var(--accent); color:var(--canvas); border-radius:50%; }
 body.dock.drafting #lower #bar #voiceToggle,body.dock:not(.drafting) #lower #bar #submit:disabled { display:none; }
 body.dock #lower #bar #mentionButton { font-size:15px; }
-body.dock #lower #choices { bottom:auto; top:calc(100% - 25px); left:0; max-height:min(43vh,324px); width:min(285px,100%); }
+body.dock #lower #choices { bottom:auto; top:calc(100% + 4px); left:0; max-height:min(43vh,324px); width:min(285px,100%); }
 body.dock #lower #choices[aria-label] button { padding:6px 9px; }
 body.dock #lower footer { font-size:.83rem; color:var(--muted); min-height:30px; padding:0 4px; }
 body.dock #tools,body.dock #empty { display:none; }
