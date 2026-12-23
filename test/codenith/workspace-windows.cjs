@@ -45,7 +45,8 @@ async function run(start) {
 		browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:'+(start?9333:9331),{timeout:800}),'desktop');
 		page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')),'workbench');
 		page.setDefaultTimeout(14000);
-		await page.setViewportSize({width:1280,height:820});
+		console.log('WINDOW',await page.evaluate(()=>[innerWidth,innerHeight,outerWidth,screen.width,screen.height]));
+		if(start) {await page.setViewportSize({width:1440,height:940});}
 		const mode = name=>page.locator('.codenith-modes [data-mode="'+name+'"]').click();
 		const surface = name=>until(async()=>{
 			for(const frame of page.frames()){
@@ -87,6 +88,9 @@ async function run(start) {
 		await page.locator('.codenith-shortcuts').waitFor();
 		const initialDock=await surface('dock');
 		await initialDock.locator('#dockNew').waitFor();
+		await capture('editor-native');
+		console.log('TOP',await page.evaluate(()=>document.elementsFromPoint(innerWidth-85,150).slice(0,4).map(el=>el.className)));
+		await page.setViewportSize({width:1440,height:940});
 		await capture('editor-empty');
 		const inspect = () => {
 			const nodes = document.querySelectorAll('iframe, #lower, #mode, #dockNew, .codenith-assistant');
