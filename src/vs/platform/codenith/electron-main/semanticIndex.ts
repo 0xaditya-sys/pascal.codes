@@ -3,10 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { lstat } from 'node:fs/promises';
 import { IndexHealth, Reference, Translate } from '../common/codenith.js';
-import { ProjectRules } from './projectRules.js';
-import { resolveFile, scanLimit, source } from './workspaceFiles.js';
+import { indexReader, scanLimit } from './workspaceFiles.js';
 
 const concepts = [
 	'login signin authenticate authentication auth credentials password session identity',
@@ -130,7 +128,8 @@ export class SemanticIndex {
 		const q = vector(query.slice(0, 2000));
 		if (q.size > 48) { for (const term of [...q.keys()].slice(48)) { q.delete(term); } }
 		const name = query.trim().toLowerCase();
-		const rules = new ProjectRules(root);
+		signal.throwIfAborted();
+		const inspect = await indexReader(root, t);
 		const next = new Map<string, Entry>();
 		// Retain a small ranked window independently of the reusable parse cache.
 		// Later packages still compete even after the cache is full.
@@ -178,18 +177,16 @@ export class SemanticIndex {
 			signal.throwIfAborted();
 			const results = await Promise.all(candidates.slice(offset, offset + 12).map(async path => {
 				try {
-					const file = await resolveFile(root, path, t, rules);
-					const stat = await lstat(file, { bigint: true });
-					if (!stat.isFile() || stat.size > 262144n) { return; }
-					const signature = [root, stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs, stat.size].join(':');
+					const file = await inspect(path);
+					if (!file) { return; }
+					const { signature, size } = file;
 					const cached = this.files.get(path);
-					if (cached?.signature === signature) { return { path, entry: cached, size: Number(stat.size) }; }
-					const text = await source(root, path, t, rules);
-					if (text === null) { return; }
+					if (cached?.signature === signature) { return { path, entry: cached, size }; }
+					const text = await file.read();
 					refreshed++;
 					const progress = { limited: false };
 					const chunks = split(path, text, progress);
-					return { path, entry: { signature, chunks, limited: progress.limited, size: Number(stat.size) }, size: Number(stat.size) };
+					return { path, entry: { signature, chunks, limited: progress.limited, size }, size };
 				} catch { return; }
 			}));
 			for (const item of results) {
@@ -206,6 +203,7 @@ export class SemanticIndex {
 			}
 			if (bytes >= 64 * 1024 * 1024 && offset + 12 < candidates.length) { limited = true; break; }
 		}
+		signal.throwIfAborted();
 		signal.throwIfAborted();
 		if (this.generation === generation) { this.files = next; }
 		trim();
@@ -226,6 +224,7 @@ export class SemanticIndex {
 			}
 			ranked.sort((a, b) => b.score - a.score);
 		}
+		signal.throwIfAborted();
 		const health: IndexHealth = {
 			files, refreshed, symbols,
 			skipped: candidates.length - files, limited, dense

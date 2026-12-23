@@ -3,9 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import type { BigIntStats } from 'node:fs';
 import { lstat, readdir, realpath, readFile } from 'node:fs/promises';
 import { isUtf8 } from 'node:buffer';
-import { join, posix, relative, sep } from 'node:path';
+import { join, posix } from 'node:path';
 import { ProjectRules } from './projectRules.js';
 import { allowed, Translate } from '../common/codenith.js';
 
@@ -13,15 +14,23 @@ export const maxBytes = 256 * 1024;
 
 /** Reject paths redirected outside the selected project, including directory symlinks. */
 export async function resolveFile(root: string, path: string, t: Translate, rules = new ProjectRules(root), image = false): Promise<string> {
+	const canonical = await realpath(root);
+	await inspectPath(canonical, path, t, rules, image);
+	return join(root, ...path.split('/'));
+}
+
+// Resolve the project root once per search, never across searches. Recheck every
+// ancestor and the leaf on cache hits, including links and nested exclusions.
+async function inspectPath(canonical: string, path: string, t: Translate, rules: ProjectRules, image = false) {
 	if (!(image ? allowedImage(path) : allowed(path))) {
 		throw Error(t("Invalid or excluded project path."));
 	}
-	const canonical = await realpath(root);
 	let current = canonical;
+	let info: BigIntStats | undefined;
 	const parts = path.split('/');
 	for (const [index, part] of parts.entries()) {
 		current = join(current, part);
-		const info = await lstat(current).catch((err: NodeJS.ErrnoException) => {
+		info = await lstat(current, { bigint: true }).catch((err: NodeJS.ErrnoException) => {
 			if (err.code !== 'ENOENT') { throw err; }
 			return undefined;
 		});
@@ -32,7 +41,25 @@ export async function resolveFile(root: string, path: string, t: Translate, rule
 			throw Error(t("Invalid or excluded project path."));
 		}
 	}
-	return join(root, ...relative(canonical, current).split(sep));
+	return { file: current, info };
+}
+
+export async function indexReader(root: string, t: Translate) {
+	const canonical = await realpath(root);
+	const rules = new ProjectRules(canonical);
+	return async (path: string) => {
+		const { file, info } = await inspectPath(canonical, path, t, rules);
+		if (!info?.isFile() || info.size > maxBytes) { return undefined; }
+		const signature = [canonical, info.dev, info.ino, info.mtimeNs, info.ctimeNs, info.size].join(':');
+		return { signature, size: Number(info.size), read: () => readText(file, t) };
+	};
+}
+
+async function readText(file: string, t: Translate): Promise<string> {
+	const content = await readFile(file);
+	if (content.length > maxBytes) { throw Error(t("Select a text file up to 256 KiB.")); }
+	if (content.includes(0) || !isUtf8(content)) { throw Error(t("Select a UTF-8 file.")); }
+	return content.toString('utf8');
 }
 
 export async function source(root: string, path: string, t: Translate, rules?: ProjectRules): Promise<string | null> {
@@ -40,9 +67,7 @@ export async function source(root: string, path: string, t: Translate, rules?: P
 	try {
 		const info = await lstat(file);
 		if (!info.isFile() || info.size > maxBytes) { throw Error(t("Select a text file up to 256 KiB.")); }
-		const content = await readFile(file);
-		if (content.includes(0) || !isUtf8(content)) { throw Error(t("Select a UTF-8 file.")); }
-		return content.toString('utf8');
+		return await readText(file, t);
 	} catch (error) {
 		if (error.code === 'ENOENT') { return null; }
 		throw error;
@@ -58,16 +83,16 @@ export async function listFiles(root: string, signal: AbortSignal, images = fals
 	const rules = new ProjectRules(root);
 	const queue = [''];
 	let visited = 0;
-	while (queue.length && result.length < scanLimit && visited++ < directoryLimit) {
+	while (visited < queue.length && result.length < scanLimit && visited < directoryLimit) {
 		signal.throwIfAborted();
-		const prefix = queue.shift()!;
+		const prefix = queue[visited++];
 		const files = await readdir(join(root, prefix), { withFileTypes: true }).catch(() => []);
 		for (const entry of files) {
 			if (result.length % 256 === 0) { signal.throwIfAborted(); }
 			const path = prefix + entry.name;
 			if ((!allowed(path) && !(images && entry.isFile() && allowedImage(path))) || entry.isSymbolicLink() || await rules.excludes(path, entry.isDirectory())) { continue; }
 			if (entry.isDirectory()) {
-				if (queue.length + visited < directoryLimit) { queue.push(path + '/'); }
+				if (queue.length < directoryLimit) { queue.push(path + '/'); }
 				else if (scan) { scan.limited = true; }
 			}
 			if (entry.isFile()) { result.push(path); }

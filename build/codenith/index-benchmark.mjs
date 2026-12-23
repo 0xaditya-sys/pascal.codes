@@ -54,7 +54,7 @@ try {
 	assert.deepEqual((await find('privateFixture')).hits,[]);
 	times.sort((a,b)=>a-b);
 	const report = {platform:process.platform,node:process.version,sourceFiles:count,scanMs,coldMs,
-		warmMedianMs:(times[9]+times[10])/2,warmP95Ms:times[Math.ceil(samples*.95)-1],
+		warmMedianMs:Math.round((times[samples/2-1]+times[samples/2])*5)/10,warmP95Ms:times[Math.ceil(samples*.95)-1],
 		exactFirstHits:samples,queries:samples,refreshedAfterEdit:changed.health.refreshed,
 		peakRssKiB:process.resourceUsage().maxRSS};
 	console.log(JSON.stringify(report));

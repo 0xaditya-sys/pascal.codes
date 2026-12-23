@@ -309,3 +309,23 @@ test('visual references reach the vision request once and the local artist accep
 	await assert.rejects(task('Invalid', { model, context: [{ ...screenshot, text: 'invalid' }] }));
 	await assert.rejects(task('Too many', { model, context: Array(3).fill(screenshot) }));
 });
+
+test('search rechecks ignored paths, missing files and replaced directories even on cache hits',async ctx=>{
+	const {root,write}=await fixture(ctx);
+	const {SemanticIndex}=require('../../out/vs/platform/codenith/electron-main/semanticIndex.js');
+	const index=new SemanticIndex();
+	const find=(signal=new AbortController().signal)=>index.search(root,['pkg/item.ts'],'fetchItem',signal,s=>s,false,'symbol');
+	await mkdir(join(root,'pkg'));
+	await write('pkg/item.ts','export function fetchItem() {}');
+	assert.equal((await find()).hits[0].path,'pkg/item.ts');
+	assert.equal((await find()).health.refreshed,0);
+	await write('pkg/.cursorignore','item.ts');
+	assert.equal((await find()).hits.length,0);
+	await write('pkg/.cursorignore','');
+	assert.equal((await find()).hits.length,1);
+	await rename(join(root,'pkg'),join(root,'original'));
+	assert.equal((await find()).hits.length,0);
+	await require('node:fs/promises').symlink(join(root,'original'),join(root,'pkg'),'junction');
+	assert.equal((await find()).hits.length,0);
+	await assert.rejects(find(AbortSignal.abort()),{name:'AbortError'});
+});
