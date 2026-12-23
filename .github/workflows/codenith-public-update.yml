@@ -1,0 +1,32 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith published Windows update
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codenith-public-update.yml'
+      - 'test/codenith/public-update.mjs'
+      - 'build/codenith/check-updates.mjs'
+      - 'build/codenith/windows-updates.mjs'
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            build/codenith
+            test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Exercise release discovery, staging and integrity checks without executing the installer
+        run: |
+          node --test test/codenith/updates.test.cjs
+          if ($LASTEXITCODE) { throw 'Update tests failed' }
+          node test/codenith/public-update.mjs

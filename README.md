@@ -8,6 +8,25 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.0.0 Preview 8 in development
+
+Preview 7 is the downloadable build. Preview 8 work on main starts with release readiness, including local project search performance and testing downloads through the public Windows update channel.
+
+### Reproduce the local search baseline
+
+After compiling the client, run `node build/codenith/index-benchmark.mjs`. The [Windows and Linux workflow](https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-index-benchmark.yml) also compiles the index independently. The benchmark creates 2,048 TypeScript files in 64 temporary packages and one excluded file. It checks exact first results and source locations across 20 lookups, verifies that warm searches do not reparse unchanged files, then replaces one declaration and checks for stale results. It never scans your working directory.
+
+| Runner | Scan | Cold symbol lookup | Warm median | Warm p95 | Correct first result |
+|---|---:|---:|---:|---:|---:|
+| Windows Server 2025 | 63 ms | 1,740 ms | 697 ms | 744 ms | 20/20 |
+| Ubuntu 24.04 | 43 ms | 511 ms | 160 ms | 170 ms | 20/20 |
+
+These are rounded observations from [one synthetic benchmark run](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51265932795). Each platform reparsed one file after one edit. Timing varies with the machine, filesystem and project. The checks measure local symbol retrieval only.
+
+### Verify published updates
+
+On a connected machine with Node 24, run `node test/codenith/public-update.mjs`. This downloads the current eligible setup to a temporary directory through the preview feed, compares the SHA-256 digest with the public checksum file, checks the launch arguments using a recording stub and removes the download. The separate Windows release job runs real setup and upgrade tests in a disposable profile.
+
 ## 1.0.0 Preview 7
 
 [Windows user setup](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.7/Codenith-1.0.0-preview.7-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.7/Codenith-1.0.0-preview.7-windows-x64.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.7/SHA256SUMS.txt)
