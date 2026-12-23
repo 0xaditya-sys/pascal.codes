@@ -20,8 +20,8 @@ async function run(start) {
 	fs.mkdirSync(path.join(profile, 'User'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'src'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'public'));
-	fs.mkdirSync(path.join(root,'.cursor','commands'),{recursive:true});
-	fs.writeFileSync(path.join(root,'.cursor','commands','audit.md'),'Review the diff');
+	fs.mkdirSync(path.join(root,'.cursor','commands','team'),{recursive:true});
+	fs.writeFileSync(path.join(root,'.cursor','commands','team','audit.md'),'Review the diff');
 	fs.mkdirSync('workspace-shots',{recursive:true});
 	fs.writeFileSync(path.join(profile, 'User/settings.json'), JSON.stringify({
 		'workbench.startupEditor':'none','workbench.tips.enabled':false,'window.restoreWindows':'none',
@@ -142,7 +142,11 @@ async function run(start) {
 		await audit.click();
 		await until(async()=>await agent.locator('#prompt').inputValue()==='Review the diff','project command draft');
 		assert.equal(await agent.locator('.answer').count(),0);
-		console.log('PASS - native project command inserted a draft without sending');
+		await agent.locator('#prompt').fill('/team/audit Check docs');
+		await agent.locator('#submit').click();
+		await until(async()=>await agent.locator('#prompt').inputValue()==='Review the diff\n\nCheck docs','nested slash command');
+		assert.equal(await agent.locator('.answer').count(),0);
+		console.log('PASS - nested command picker and slash path inserted drafts without sending');
 		await agent.locator('#prompt').fill('Find TODOs');
 		await agent.locator('#submit').click();
 		await agent.locator('.answer').first().waitFor();

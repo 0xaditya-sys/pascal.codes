@@ -137,7 +137,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				await readImage(data.root, data.path, t);
 				return await resolveFile(data.root, data.path, t, undefined, true) as T;
 			}
-			if (command === 'projectPrompts') { return await projectPrompts(data.root) as T; }
+			if (command === 'projectPrompts') { return await projectPrompts(data.root, false, signal) as T; }
 			if (command === 'readProjectPrompt' && 'path' in data && typeof data.path === 'string') {
 				return await readProjectPrompt(data.root, data.path, t) as T;
 			}

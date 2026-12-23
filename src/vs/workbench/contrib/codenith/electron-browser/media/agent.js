@@ -1174,6 +1174,11 @@
 		if (!state.trusted) { send('trust'); return; }
 		if (!prompt.value.trim() || submitting) { return; }
 		closeMenu();
+		const nested = /^\/[\w-]+(?:\/[\w-]+)+(?=\s|$)/.exec(prompt.value);
+		if (nested) {
+			send('projectPrompts', {id:state.id, prompt:nested[0]});
+			return;
+		}
 		const action = new Map([['/commands','projectPrompts'],['/history','history'],['/fork','forkChat'],['/rename','renameChat'],['/export','exportChat'],['/new','new']]).get(prompt.value.trim());
 		if (action) {
 			if (!state.id && !['history','new','projectPrompts'].includes(action)) { toast(label('noMatches')); return; }
@@ -2027,7 +2032,10 @@
 		}
 		if (event.data?.type === 'focus') { prompt.focus(); }
 		if (event.data?.type === 'projectPrompt' && state?.trusted && state.id === event.data.id) {
-			const draft = (prompt.value ? prompt.value + '\n\n' : '') + event.data.text;
+			const {direct,text} = event.data;
+			if (direct && prompt.value.split(/\s/,1)[0] !== direct) { return; }
+			const rest = direct ? prompt.value.slice(direct.length).trimStart() : prompt.value;
+			const draft = direct ? text + (rest ? '\n\n' + rest : '') : (rest ? rest + '\n\n' : '') + text;
 			if (draft.length > 16000) { toast(label('tooLong')); return; }
 			prompt.value = draft;
 			resize();

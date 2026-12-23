@@ -360,3 +360,48 @@ test('project commands require an explicit safe file and recheck exclusions on s
 	assert.deepEqual(await list(), []);
 	await assert.rejects(read(rule));
 });
+
+test('nested commands preserve their namespace and reject ignored directories and traversal', async ctx => {
+	const {root,channel,write}=await fixture(ctx);
+	const path='.cursor/commands/team/release/audit.md';
+	await mkdir(join(root,'.cursor/commands/team/release'),{recursive:true});
+	await write(path,'Audit the release');
+	const list=()=>channel.call('main','projectPrompts',{root});
+	const read=path=>channel.call('main','readProjectPrompt',{root,path});
+	assert.deepEqual(await list(),[path]);
+	assert.equal(await read(path),'Audit the release');
+	await assert.rejects(read('.cursor/commands/team/../team/release/audit.md'));
+	await write('.cursor/commands/.gitignore','team/\n');
+	assert.deepEqual(await list(),[]);
+	await assert.rejects(read(path));
+});
+
+test('model prompts receive only applicable project rules and re-evaluate them on subsequent turns', async ctx => {
+	const {root,write,task}=await fixture(ctx);
+	await mkdir(join(root,'src/app'),{recursive:true});
+	await mkdir(join(root,'.cursor/rules/team'),{recursive:true});
+	await mkdir(join(root,'.codenith/rules'),{recursive:true});
+	await write('AGENTS.md','Root instructions');
+	await write('src/app/x.ts','export const x=1;');
+	await write('.cursor/rules/team/scoped.mdc','---\nglobs: ["src/**/*.{tsx,ts}", "lib/*.js"]\nalwaysApply: false\n---\nFrontend style');
+	await write('.codenith/rules/core.mdc','---\nalwaysApply: true\n---\nAll files');
+	await write('.codenith/rules/block.mdc','---\nglobs:\n  - "**/*.ts"\n  - "**/*.js"\n---\nBlock rules');
+	await write('.cursor/rules/ignored.mdc','---\nalwaysApply: true\n---\nExcluded');
+	await write('.cursorignore','ignored.mdc\n');
+	await write('.cursor/rules/manual.mdc','---\nalwaysApply: false\n---\nOnly by hand');
+	await write('.cursor/rules/other.mdc','---\nglobs: "**/*.py"\n---\nPython only');
+	let input;
+	ctx.mock.method(globalThis,'fetch',async(_,options)=>{
+		input=JSON.parse(JSON.parse(options.body).messages[1].content);
+		return Response.json({choices:[{message:{content:'{"action":"finish","message":"ok"}'}}]});
+	});
+	const run=()=>task('Examine these files',{model,attachments:['src/app/x.ts']});
+	const turn=await run();
+	for(const value of ['Root instructions','All files','Frontend style','Block rules']) { assert.ok(input.projectRules.includes(value),input.projectRules); }
+	assert.doesNotMatch(input.projectRules,/Excluded|Only by hand|Python only|alwaysApply/);
+	assert.equal(turn.steps.filter(x=>x.includes('scoped.mdc')).length,1);
+	assert.ok(!input.files.some(path=>path.includes('.mdc')));
+	await write('.cursor/rules/team/scoped.mdc','---\nglobs: "*.py"\n---\nFrontend style');
+	await run();
+	assert.doesNotMatch(input.projectRules,/Frontend style/);
+});

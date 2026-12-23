@@ -139,12 +139,18 @@ export async function namedImport(root: string, file: string, insert: string, na
 	return undefined;
 }
 
-// Only the explicit picker can access these files. Hidden folders stay out of
-// general indexing, model context, and edit tools.
+// Hidden prompts have a narrow read-only path. They are never general files,
+// search hits or targets for edits. Recheck every ancestor on selection.
 const promptFolders = ['.codenith/commands', '.cursor/commands', '.codenith/rules', '.cursor/rules'];
+function promptPart(name: string): boolean {
+	return /^[\w-]{1,96}$/.test(name) && allowed(name);
+}
+
 async function promptDirectory(root: string, folder: string, rules: ProjectRules) {
-	if (!promptFolders.includes(folder)) { return false; }
-	for (const dir of [folder.split('/')[0], folder]) {
+	const parts = folder.split('/');
+	if (!promptFolders.includes(parts.slice(0, 2).join('/')) || parts.length > 10 || !parts.slice(2).every(promptPart)) { return false; }
+	for (let i = 1; i <= parts.length; i++) {
+		const dir = parts.slice(0, i).join('/');
 		const stat = await lstat(join(root, dir)).catch(() => undefined);
 		if (!stat?.isDirectory() || stat.isSymbolicLink() || await rules.excludes(dir, true)) { return false; }
 	}
@@ -152,20 +158,30 @@ async function promptDirectory(root: string, folder: string, rules: ProjectRules
 }
 
 function promptName(folder: string, name: string) {
-	return allowed(name) && (folder.endsWith('/commands') ? /^[\w-]+\.md$/ : /^[\w-]+\.mdc$/).test(name);
+	const suffix = folder.split('/')[1] === 'commands' ? '.md' : '.mdc';
+	return name.endsWith(suffix) && promptPart(name.slice(0, -suffix.length)) && allowed(name);
 }
 
-export async function projectPrompts(root: string): Promise<string[]> {
+export async function projectPrompts(root: string, rulesOnly = false, signal?: AbortSignal): Promise<string[]> {
 	const base = await realpath(root);
 	const rules = new ProjectRules(base);
 	const files: string[] = [];
-	for (const folder of promptFolders) {
+	const folders = promptFolders.filter(item => !rulesOnly || item.endsWith('/rules'));
+	for (let i = 0; i < folders.length; i++) {
+		signal?.throwIfAborted();
+		const folder = folders[i];
 		if (!await promptDirectory(base, folder, rules)) { continue; }
-		for (const entry of await readdir(join(base, folder), { withFileTypes: true })) {
-			if (!entry.isFile() || !promptName(folder, entry.name)) { continue; }
+		const entries = await readdir(join(base, folder), { withFileTypes: true });
+		for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+			signal?.throwIfAborted();
 			const path = folder + '/' + entry.name;
-			if (!await rules.excludes(path, false)) { files.push(path); }
-			if (files.length >= 256) { return files.sort(); }
+			if (entry.isSymbolicLink() || path.length > 512) { continue; }
+			if (entry.isDirectory() && folders.length < 256 && promptPart(entry.name) && !await rules.excludes(path, true)) {
+				folders.push(path);
+			} else if (entry.isFile() && promptName(folder, entry.name) && !await rules.excludes(path, false)) {
+				files.push(path);
+				if (files.length >= 256) { return files.sort(); }
+			}
 		}
 	}
 	return files.sort();
@@ -176,7 +192,7 @@ export async function readProjectPrompt(root: string, path: string, t: Translate
 	const rules = new ProjectRules(base);
 	const folder = path.slice(0, path.lastIndexOf('/'));
 	const name = path.slice(path.lastIndexOf('/') + 1);
-	if (!promptName(folder, name) || !await promptDirectory(base, folder, rules) || await rules.excludes(path, false)) {
+	if (path.length > 512 || !promptName(folder, name) || !await promptDirectory(base, folder, rules) || await rules.excludes(path, false)) {
 		throw Error(t("Invalid or excluded project path."));
 	}
 	const file = join(base, path);

@@ -695,3 +695,18 @@ test('project commands update only the requested draft and never submit', async 
 	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'cloudDraft',id:'one',prompt:'Context\n\nReview'});
 	assert.deepEqual(errors,[]);
 });
+
+test('nested slash commands insert context and preserve concurrent typing',async ctx=>{
+	const {page,errors}=await openAgent(ctx,'dock',340);
+	await publishState(page,{...sampleState,id:'one',title:'Tasks'});
+	await page.fill('#prompt','/team/audit Check docs');
+	await page.press('#prompt','Enter');
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'projectPrompts',id:'one',prompt:'/team/audit'});
+	const result={type:'projectPrompt',id:'one',text:'Review the diff',direct:'/team/audit'};
+	await publishState(page,result);
+	assert.equal(await page.inputValue('#prompt'),'Review the diff\n\nCheck docs');
+	await page.fill('#prompt','Something else');
+	await publishState(page,result);
+	assert.equal(await page.inputValue('#prompt'),'Something else');
+	assert.deepEqual(errors,[]);
+});

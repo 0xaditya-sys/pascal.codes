@@ -1057,12 +1057,18 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				const files = await this.channel.call<string[]>('projectPrompts', { root });
 				if (!valid()) { return; }
 				if (!files.length) { this.notifications.info(t("Add a Markdown command in .codenith/commands or .cursor/commands, or an .mdc file in either rules folder.")); return; }
-				const choice = await this.quick.pick(files.map(path => ({
-					label: '/' + path.split('/').pop()!.replace(/\.mdc?$/, ''), description: path, path
-				})), { placeHolder: t("Insert a project command or rule into your draft for review"), matchOnDescription: true });
+				const items = files.map(path => ({
+					label: '/' + path.split('/').slice(2).join('/').replace(/\.mdc?$/, ''), description: path, path
+				}));
+				const direct = typeof request.prompt === 'string' && /^\/[\w-]+(?:\/[\w-]+)+$/.test(request.prompt) ? request.prompt : undefined;
+				const options = direct ? items.filter(item => item.label === direct && item.path.endsWith('.md')) : items;
+				if (!options.length) { this.notifications.info(t("No matching project command. Use /commands to browse.")); return; }
+				const choice = direct && options.length === 1 ? options[0] : await this.quick.pick(options, {
+					placeHolder: t("Insert a project command or rule into your draft for review"), matchOnDescription: true
+				});
 				if (!choice || !valid()) { return; }
 				const text = await this.channel.call<string>('readProjectPrompt', { root, path: choice.path });
-				if (valid()) { void sender?.postMessage({ type: 'projectPrompt', id: request.id, text }); }
+				if (valid()) { void sender?.postMessage({ type: 'projectPrompt', id: request.id, text, direct }); }
 				return;
 			}
 			case 'searchChats': {
