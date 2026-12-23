@@ -138,6 +138,16 @@ async function run(start) {
 		await agent.locator('[data-chat=projectPrompts]').click();
 		const audit=page.locator('.quick-input-widget:visible .monaco-list-row').filter({hasText:'audit'}).first();
 		await audit.waitFor();
+		await until(async()=>audit.evaluate(el=>{
+			if (!el.classList.contains('focused')) { return false; }
+			const canvas=document.createElement('canvas');
+			canvas.width=canvas.height=1;
+			const ctx=canvas.getContext('2d');
+			ctx.fillStyle=getComputedStyle(el).backgroundColor;
+			ctx.fillRect(0,0,1,1);
+			const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;
+			return a>0 && Math.max(r,g,b)-Math.min(r,g,b)<=3;
+		}),'neutral command picker highlight');
 		await capture('project-commands');
 		await audit.click();
 		await until(async()=>await agent.locator('#prompt').inputValue()==='Review the diff','project command draft');

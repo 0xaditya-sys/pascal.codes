@@ -213,3 +213,18 @@
 	.monaco-workbench .codenith-modes button[data-mode] .codicon { display:none; }
 	.monaco-workbench .codenith-modes button[data-mode] { padding:0 5px; }
 }
+
+/* Native quick input is hosted outside the grid, so inherit the same accent here. */
+.monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) .quick-input-widget {
+	--vscode-focusBorder:var(--codenith-accent);
+	--vscode-quickInputList-focusForeground:var(--vscode-foreground);
+	--vscode-quickInputList-focusBackground:color-mix(in srgb,var(--codenith-accent) 13%,var(--vscode-quickInput-background));
+	--vscode-quickInputList-focusHighlightForeground:var(--codenith-accent);
+	--vscode-list-highlightForeground:var(--codenith-accent);
+	--vscode-list-focusOutline:var(--codenith-accent);
+}
+.monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) .quick-input-widget .monaco-list .monaco-list-row.focused {
+	background-color:var(--vscode-quickInputList-focusBackground) !important;
+	color:var(--vscode-quickInputList-focusForeground) !important;
+}
+.monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) .part.titlebar .window-appicon { filter:grayscale(1); }
