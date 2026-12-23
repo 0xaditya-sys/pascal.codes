@@ -8,6 +8,15 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.1.0-preview.2
+
+[Preview downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.1.0-preview.2) · Repository search and instructions
+
+- Search locally with `/exact Order.create` or `/regex Order[.]create`. Both are case-sensitive and return line citations. Regex runs in a terminable background worker. Results are limited to 60 lines and a 128 MiB scan budget. Eligible project discovery now covers up to 100,000 paths.
+- Attach a nested file to include its ancestor AGENTS.md guidance. Use @rule:team/style to request team/style.mdc. Automatic description matching uses significant prompt terms and respects explicit glob scopes. The activity log explains each choice.
+- Up to twelve older turns now contribute short excerpts alongside four recent turns. A turn with a source outside the current file list is omitted. Review project rules and chat content before using a remote model.
+- Use Edit Personal Coding Instructions from the command palette for profile-wide model guidance. A .codenithignore file in your home folder excludes relative paths across local projects. Repository rules cannot reopen these paths.
+
 ## 1.1.0-preview.1
 
 [Preview downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.1.0-preview.1) · Predictive editing

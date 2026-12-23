@@ -1,5 +1,5 @@
 # Copyright (c) Microsoft Corporation. Licensed under the MIT License.
-name: Codenith 1.1.0-preview.1 build and release
+name: Codenith 1.1.0-preview.2 build and release
 
 on:
   push:
@@ -66,8 +66,8 @@ jobs:
       - name: Package Cloud and check the extracted worker and browser
         run: |
           set -euo pipefail
-          zip -qr Codenith-Cloud-1.1.0-preview.1.zip codenith-cloud/{README.md,package.json,drizzle,scripts,worker,wrangler.automation.example.toml} LICENSE.txt
-          unzip -q Codenith-Cloud-1.1.0-preview.1.zip -d verify
+          zip -qr Codenith-Cloud-1.1.0-preview.2.zip codenith-cloud/{README.md,package.json,drizzle,scripts,worker,wrangler.automation.example.toml} LICENSE.txt
+          unzip -q Codenith-Cloud-1.1.0-preview.2.zip -d verify
           cd verify
           node --test codenith-cloud/scripts/tests.mjs
           (cd codenith-cloud && mkdir -p .openai && echo '{"project_id":"fixture","d1":"DB"}' > .openai/hosting.json && bash scripts/build.sh && node scripts/validate-artifact.mjs)
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: automation
-          path: Codenith-Cloud-1.1.0-preview.1.zip
+          path: Codenith-Cloud-1.1.0-preview.2.zip
           if-no-files-found: error
 
   build:
@@ -113,40 +113,41 @@ jobs:
           if [ ! -d /run/sshd ]; then sudo mkdir -p /run/sshd; fi
           CODENITH_SSH_PTY_TEST=1 CODENITH_SSH_TEST=1 CODENITH_DOCKER_TEST=1 node --test test/codenith/*.test.cjs
           node build/codenith/index-benchmark.mjs
+          node build/codenith/lookup-scale.mjs
       - name: Verify a proposed patch in the isolated cloud browser
         timeout-minutes: 9
         run: |
           EVIDENCE_DIR="$RUNNER_TEMP/browser" node test/codenith/autonomous-container.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: Codenith-1.1.0-preview.1-browser
+          name: Codenith-1.1.0-preview.2-browser
           path: ${{ runner.temp }}/browser/*.png
           if-no-files-found: error
           retention-days: 7
       - name: Verify offline web handoff in desktop and mobile Chrome
         run: |
           node codenith-web/policy.cjs
-          grep -Fq '1.1.0-preview.1' codenith-web/index.html
+          grep -Fq '1.1.0-preview.2' codenith-web/index.html
           CHROME_PATH="$(command -v google-chrome)" node --test test/codenith/web-browser.cjs test/codenith/sync-browser.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: Codenith-Web-1.1.0-preview.1
+          name: Codenith-Web-1.1.0-preview.2
           path: codenith-web/index.html
           retention-days: 14
           if-no-files-found: error
       - name: Build and test the standalone reviewer
         run: |
           set -euo pipefail
-          python3 build/codenith/package-review.py Codenith-Review-1.1.0-preview.1.zip
-          echo '31039c133cf9895c08d487df87cb0162c16e61ed05063e90ebe2a4dc28ab13f1  Codenith-Review-1.1.0-preview.1.zip' | sha256sum -c -
+          python3 build/codenith/package-review.py Codenith-Review-1.1.0-preview.2.zip
+          echo '31039c133cf9895c08d487df87cb0162c16e61ed05063e90ebe2a4dc28ab13f1  Codenith-Review-1.1.0-preview.2.zip' | sha256sum -c -
           folder=$(mktemp -d)
-          unzip -q Codenith-Review-1.1.0-preview.1.zip -d "$folder"
+          unzip -q Codenith-Review-1.1.0-preview.2.zip -d "$folder"
           cd "$folder"
           node --test test/codenith/*.test.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: reviewer
-          path: Codenith-Review-1.1.0-preview.1.zip
+          path: Codenith-Review-1.1.0-preview.2.zip
           if-no-files-found: error
       - name: Live inference with Ollama in a disposable project
         timeout-minutes: 18
@@ -206,7 +207,7 @@ jobs:
           test -s out-vscode/vs/workbench/workbench.desktop.main.js
       - name: Package Windows x64 with the verified portable runtime
         run: |
-          archive=Codenith-1.1.0-preview.1-windows-x64.zip
+          archive=Codenith-1.1.0-preview.2-windows-x64.zip
           curl --fail --location --silent --show-error --retry 2 -o base.zip https://github.com/0xaditya-sys/pascal.codes/releases/download/v0.4.0-preview.2/Codenith-0.4.0-preview.2-windows-x64.zip
           echo '7c16f9592216a504e6727ba588de176faecd10711d3ff0df485659cc6d413798  base.zip' | sha256sum -c -
           unzip -q base.zip -x 'Codenith/resources/app/out/*'
@@ -229,7 +230,7 @@ jobs:
           path = app/'product.json'
           base = json.loads(path.read_text())
           src = json.loads(Path('product.json').read_text())
-          assert src['codenithVersion'] == '1.1.0-preview.1'
+          assert src['codenithVersion'] == '1.1.0-preview.2'
           commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
           for file in (root/'bin').glob('codenith*'):
               file.write_bytes(file.read_bytes().replace(base['commit'].encode(),commit.encode()))
@@ -243,27 +244,27 @@ jobs:
           pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
           version = pe.VS_FIXEDFILEINFO[0]
           version.FileVersionMS = version.ProductVersionMS = 65537
-          version.FileVersionLS = version.ProductVersionLS = 1
+          version.FileVersionLS = version.ProductVersionLS = 2
           for group in pe.FileInfo:
               for item in group:
                   if item.Key == b'StringFileInfo':
                       for table in item.StringTable:
-                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'1.1.0.1'
+                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'1.1.0.2'
           updated = pe.write()
           pe.close()
-          assert '1.1.0.1'.encode('utf-16le') in updated
+          assert '1.1.0.2'.encode('utf-16le') in updated
           exe.write_bytes(updated)
           notice = app/'COMPONENTS.txt'
           notice.write_text(notice.read_text().replace('0.4.0-preview.2',src['codenithVersion']).replace('0.4.0',src['codenithVersion']))
           PY
-          node build/codenith/verify-windows.cjs Codenith 1.1.0-preview.1 "$(git rev-parse HEAD)"
+          node build/codenith/verify-windows.cjs Codenith 1.1.0-preview.2 "$(git rev-parse HEAD)"
           zip -4qr "$archive" Codenith
           sha256sum "$archive" | tee SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-payload
           path: |
-            Codenith-1.1.0-preview.1-windows-x64.zip
+            Codenith-1.1.0-preview.2-windows-x64.zip
             SHA256SUMS.txt
           compression-level: 0
           retention-days: 14
@@ -293,7 +294,7 @@ jobs:
           SIGN_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = 'Codenith-1.1.0-preview.1-windows-x64.zip'
+          $archive = 'Codenith-1.1.0-preview.2-windows-x64.zip'
           if ((Get-FileHash $archive).Hash -ne (Get-Content SHA256SUMS.txt).Split(' ')[0]) { throw 'Portable package mismatch' }
           if (!$env:SIGN_PFX -or !$env:SIGN_PASSWORD) {
             Write-Warning 'No complete signing credentials. Publishing the explicitly approved unsigned distribution.'
@@ -312,7 +313,7 @@ jobs:
         with:
           name: portable
           path: |
-            Codenith-1.1.0-preview.1-windows-x64.zip
+            Codenith-1.1.0-preview.2-windows-x64.zip
             SHA256SUMS.txt
           compression-level: 0
           if-no-files-found: error
@@ -329,7 +330,7 @@ jobs:
       - name: Verify the candidate desktop build
         shell: pwsh
         run: |
-          Rename-Item 'Codenith-1.1.0-preview.1-windows-x64.zip' preview.zip
+          Rename-Item 'Codenith-1.1.0-preview.2-windows-x64.zip' preview.zip
           if ((Get-FileHash preview.zip).Hash -ne (Get-Content SHA256SUMS.txt).Split(' ')[0]) { throw 'Windows archive checksum mismatch' }
           New-Item -ItemType Directory 'Desktop Preview' | Out-Null
           tar.exe -xf preview.zip -C 'Desktop Preview'
@@ -1156,7 +1157,7 @@ jobs:
             const previous = path.resolve('Published Build/Codenith/Codenith.exe');
             const version = binary => JSON.parse(fs.readFileSync(path.join(path.dirname(binary),'resources/app/product.json'),'utf8')).codenithVersion;
             assert.equal(version(previous),'0.7.0');
-            assert.equal(version(app),'1.1.0-preview.1');
+            assert.equal(version(app),'1.1.0-preview.2');
             await start(previous);
             for(const name of files) {
               await agent.locator('#prompt').fill('@'+name);
@@ -1316,7 +1317,7 @@ jobs:
               await agent.locator('#closePreview').click();
               console.log('PASS - captured local app, read console, targeted a button, changed color, annotated it and verified a click');
             } finally { site.close(); }
-            console.log('PASS - upgrade from 0.7.0 to 1.1.0-preview.1 recovered the active thread and partial review, protected manual work and restored the other file');
+            console.log('PASS - upgrade from 0.7.0 to 1.1.0-preview.2 recovered the active thread and partial review, protected manual work and restored the other file');
           }
           test().catch(async error=>{
             if(agent) console.log(await agent.locator('body').innerText({timeout:1200}).catch(()=>''));
@@ -1332,7 +1333,7 @@ jobs:
     permissions:
       contents: read
     env:
-      VERSION: 1.1.0-preview.1
+      VERSION: 1.1.0-preview.2
       PRIOR: 1.0.0-preview.8
     steps:
       - uses: actions/checkout@v4
@@ -1413,7 +1414,7 @@ jobs:
           $upgrade = Get-Process -Id ([int](Get-Content upgrade.pid)) -ErrorAction SilentlyContinue
           if ($upgrade -and !$upgrade.WaitForExit(180000)) { throw 'Setup did not finish' }
           Assert-Installed $env:VERSION
-          Write-Host 'PASS - automatic upgrade of the published Preview 8 installer to 1.1.0-preview.1'
+          Write-Host 'PASS - automatic upgrade of the published Preview 8 installer to 1.1.0-preview.2'
           if ((Invoke-PreviewSetup $installer $root) -ne 0) { throw 'Reinstall failed' }
           Assert-Installed $env:VERSION
           npm install --prefix "$env:RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
@@ -1442,14 +1443,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: setup
-          path: ${{ runner.temp }}/Codenith-1.1.0-preview.1-user-setup-x64.exe
+          path: ${{ runner.temp }}/Codenith-1.1.0-preview.2-user-setup-x64.exe
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   publish:
     needs: [build, windows, launch, setup, benchmark, automation]
-    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/main' && github.event.before == 'b2770a0f31ac0b1eed5f0ad1f4c6524f9d2512d6'
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/main' && github.event.before == 'd782d538a10dcb96e4568ffd2f44cf7b22ce9327'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -1459,49 +1460,50 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: portable
-          path: release-1.1.0-preview.1
+          path: release-1.1.0-preview.2
       - uses: actions/download-artifact@v4
         with:
-          name: Codenith-Web-1.1.0-preview.1
-          path: release-1.1.0-preview.1/web
+          name: Codenith-Web-1.1.0-preview.2
+          path: release-1.1.0-preview.2/web
       - uses: actions/download-artifact@v4
         with:
           name: reviewer
-          path: release-1.1.0-preview.1
+          path: release-1.1.0-preview.2
       - uses: actions/download-artifact@v4
         with:
           name: automation
-          path: release-1.1.0-preview.1
+          path: release-1.1.0-preview.2
       - uses: actions/download-artifact@v4
         with:
           name: setup
-          path: release-1.1.0-preview.1
-      - name: Publish tested Windows setup, portable, web, Cloud and reviewer as version 1.1.0-preview.1
+          path: release-1.1.0-preview.2
+      - name: Publish tested Windows setup, portable, web, Cloud and reviewer as version 1.1.0-preview.2
         env:
           SIGNED: ${{ needs.windows.outputs.signed }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd release-1.1.0-preview.1
-          archive=Codenith-1.1.0-preview.1-windows-x64.zip
+          cd release-1.1.0-preview.2
+          archive=Codenith-1.1.0-preview.2-windows-x64.zip
           test "$(wc -l < SHA256SUMS.txt)" -eq 1
-          grep -Ex '[0-9a-f]{64}  Codenith-1[.]1[.]0-preview[.]1-windows-x64[.]zip' SHA256SUMS.txt
+          grep -Ex '[0-9a-f]{64}  Codenith-1[.]1[.]0-preview[.]2-windows-x64[.]zip' SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           digest=$(sha256sum "$archive" | cut -d' ' -f1)
-          web=Codenith-Web-1.1.0-preview.1.zip
+          web=Codenith-Web-1.1.0-preview.2.zip
           test -s web/index.html
           zip -qj "$web" web/index.html
-          kit=Codenith-Review-1.1.0-preview.1.zip
-          cloud=Codenith-Cloud-1.1.0-preview.1.zip
-          setup=Codenith-1.1.0-preview.1-user-setup-x64.exe
+          kit=Codenith-Review-1.1.0-preview.2.zip
+          cloud=Codenith-Cloud-1.1.0-preview.2.zip
+          setup=Codenith-1.1.0-preview.2-user-setup-x64.exe
           test -s "$setup"
           sha256sum "$setup" "$archive" "$web" "$kit" "$cloud" > SHA256SUMS.txt
           cat > notes.md <<'NOTES'
-          ## Codenith 1.1.0-preview.1
+          ## Codenith 1.1.0-preview.2
 
 
-          - Rename an identifier in one edit in a trusted project, then press Alt+] to preview related uses. Automatic Tab also offers a short-lived jump hint on function renames. Choose a location with Enter. Review the inline rewrite before accepting it with Tab. Escape dismisses the preview. Native undo is per accepted change.
-          - Predictions use bounded local text matches, including tests and current buffers. Up to 512 nearby code files are checked. Similar names can be unrelated. Review every match.
-          - Standard Tab can rewrite text on both sides of the cursor, and infer named JS/TS imports from a unique sibling export in small directories. Fast Tab stays insertion-only. With a provider configured, standard completions include the last rename in that file and nearby error messages. Local destination lookup does not send other files to a model.
+          - Search locally with `/exact Order.create` or `/regex Order[.]create`. Both are case-sensitive and return line citations. Regex runs in a terminable background worker. Results are limited to 60 lines and a 128 MiB scan budget. Eligible project discovery now covers up to 100,000 paths.
+          - Attach a nested file to include its ancestor AGENTS.md guidance. Use @rule:team/style to request team/style.mdc. Automatic description matching uses significant prompt terms and respects explicit glob scopes. The activity log explains each choice.
+          - Up to twelve older turns now contribute short excerpts alongside four recent turns. A turn with a source outside the current file list is omitted. Review project rules and chat content before using a remote model.
+          - Use Edit Personal Coding Instructions from the command palette for profile-wide model guidance. A .codenithignore file in your home folder excludes relative paths across local projects. Repository rules cannot reopen these paths.
 
           ### Windows x64
 
@@ -1521,31 +1523,36 @@ jobs:
             *) exit 1 ;;
           esac
           sed -i "s/SIGNING_STATUS/$status/" notes.md
-          gh release create v1.1.0-preview.1 "$setup" "$archive" "$web" "$kit" "$cloud" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target ${{ github.sha }} --prerelease --latest=false --title "Codenith 1.1.0-preview.1 · Predictive editing" --notes-file notes.md
-          gh release view v1.1.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets --jq '{isPrerelease,url,assets:[.assets[]|{url,size,digest}]}'
+          for delay in {1..40}; do
+            if gh release view v1.1.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -qx false; then break; fi
+            sleep 20
+          done
+          gh release view v1.1.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -qx false
+          gh release create v1.1.0-preview.2 "$setup" "$archive" "$web" "$kit" "$cloud" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target ${{ github.sha }} --prerelease --latest=false --title "Codenith 1.1.0-preview.2 · Repository search and instructions" --notes-file notes.md
+          gh release view v1.1.0-preview.2 --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets --jq '{isPrerelease,url,assets:[.assets[]|{url,size,digest}]}'
 
 
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.1/$archive" -o downloaded.zip
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.2/$archive" -o downloaded.zip
           echo "$digest  downloaded.zip" | sha256sum -c -
 
           mkdir fetched
           cd fetched
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.1/$web" -o "$web"
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.1/$kit" -o "$kit"
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.1/$cloud" -o "$cloud"
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.1/$setup" -o "$setup"
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.2/$web" -o "$web"
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.2/$kit" -o "$kit"
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.2/$cloud" -o "$cloud"
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.2/$setup" -o "$setup"
           mv ../downloaded.zip "$archive"
-          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.1/SHA256SUMS.txt" -o SHA256SUMS.txt
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.0-preview.2/SHA256SUMS.txt" -o SHA256SUMS.txt
           cmp SHA256SUMS.txt ../SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-          test "$(gh release view v1.1.0-preview.1 --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view v1.1.0-preview.2 --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true
 
           test "$(wc -l < SHA256SUMS.txt)" -eq 5
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v1.1.0-preview.1" > ../published.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v1.1.0-preview.2" > ../published.json
           python3 - <<'PYTHON'
           import json, pathlib, hashlib, os
           data = json.load(open('../published.json'))
-          assert data['prerelease'] and not data['draft'] and data['tag_name']=='v1.1.0-preview.1'
+          assert data['prerelease'] and not data['draft'] and data['tag_name']=='v1.1.0-preview.2'
           assert len(data['assets'])==6
           for item in data['assets']:
               path=pathlib.Path(item['name'])
@@ -1554,4 +1561,4 @@ jobs:
               assert item['digest']=='sha256:'+hashlib.file_digest(path.open('rb'),'sha256').hexdigest()
               print('PASS - public artifact',path,item['size'],item['digest'])
           PYTHON
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.1.0-preview.1" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.1.0-preview.2" --jq .object.sha)" = "$GITHUB_SHA"

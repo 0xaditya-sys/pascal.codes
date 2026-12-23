@@ -222,6 +222,7 @@ for (const [name, label, keybinding, editor] of [
 	['webHandoff', t("Copy for Web"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
+	['personalRules', t("Edit Personal Coding Instructions"), 0, false],
 	['predictEdit', t("Jump to Predicted Edit"), KeyMod.Alt | KeyCode.BracketRight, true],
 	['nextEdit', t("Review Next Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketRight, false],
 	['previousEdit', t("Review Previous Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketLeft, false],
@@ -826,6 +827,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					if (!this.pendingBrowser) { void this.agent?.postMessage({ type: 'browser' }); }
 					break;
 				case 'newThread': this.select(); this.switchMode(true); break;
+				case 'personalRules': {
+					const key = 'codenith.personalRules';
+					const value = await this.quick.input({ title: t("Personal coding instructions"), prompt: t("Shared with the model on coding tasks across projects. Clear to disable. Never include secrets."),
+						value: this.storage.get(key, StorageScope.PROFILE) ?? '', validateInput: async input => input.length > 3000 ? t("Limit your instructions to 3,000 characters.") : undefined });
+					if (value !== undefined) { this.storage.store(key, value.trim(), StorageScope.PROFILE, StorageTarget.MACHINE); }
+					break;
+				}
 				case 'predictEdit': await this.predictEdit(); break;
 				case 'nextEdit': await this.nextEdit(); break;
 				case 'previousEdit': await this.nextEdit(-1); break;
@@ -2757,7 +2765,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.warn(t("Review the pending edits before continuing.")); return;
 		}
 		const session: Session = this.current ?? { id: generateUuid(), title: prompt.split('\n')[0].slice(0, 72), when: Date.now(), root: this.root, turns: [] };
-		const history = session.turns.slice(-4).map(({ prompt, answer, sources }) => ({ prompt, answer, sources }));
+		const history = session.turns.slice(-16).map(({ prompt, answer, sources }) => ({ prompt, answer, sources }));
 		const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode };
 		const snapshot = this.selection;
 		const selection = snapshot?.text ?? '';
@@ -2804,7 +2812,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (snapshot && (snapshot.document.isDisposed() || snapshot.document.getVersionId() !== snapshot.version)) {
 				throw Error(t("The selected code changed. Select it again before sending."));
 			}
-			const payload: AgentRequest = { maxCalls: this.maxCalls, tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, editFiles, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
+			const payload: AgentRequest = { userRules: this.storage.get('codenith.personalRules', StorageScope.PROFILE), maxCalls: this.maxCalls, tools, skill, context, requestId, root: session.root, prompt, history, attachments, selection, editOffset, editFiles, plan: mode === 'plan', ask: mode === 'ask', debug: mode === 'debug', model, check };
 			const result = await this.channel.call<Turn>('task', payload, controller.token);
 			if (!controller.token.isCancellationRequested) {
 				Object.assign(turn, result);

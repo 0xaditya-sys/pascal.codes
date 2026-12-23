@@ -27,6 +27,7 @@ import { BudgetLedger } from './budgetLedger.js';
 import { planAssignments } from './delegation.js';
 import { inAgentWorktree } from './agentWorktree.js';
 import { namedImport, projectPrompts, readImage, readProjectPrompt } from './workspaceFiles.js';
+import { CodeLookup } from './codeLookup.js';
 import { SemanticIndex } from './semanticIndex.js';
 import type { PreviewBrowser } from './previewBrowser.js';
 import { PreviewAction, previewPng } from '../common/preview.js';
@@ -78,6 +79,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 	private readonly delegates = new Map<string, number>();
 	private readonly steering = new Map<string, (context: string, note: string) => boolean>();
 	private readonly index = new SemanticIndex();
+	private readonly lookup = new CodeLookup();
 	private readonly progress = this._register(new Emitter<AgentProgress>());
 
 	listen<T>(_ctx: string, event: string, requestId: string): Event<T> {
@@ -269,7 +271,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 					signal.addEventListener('abort', cancel, { once: true });
 					this.progress.fire({ requestId, step: '', call: { id, index, input } });
 				});
-				await runTask({ index: this.index, tools: data.tools, skill: data.skill, requestTool, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, editFiles: data.editFiles, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
+				await runTask({ userRules: data.userRules, codeLookup: this.lookup, index: this.index, tools: data.tools, skill: data.skill, requestTool, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, editFiles: data.editFiles, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
 				return turn as T;
 			}
 			throw new Error('Unknown Codenith request');

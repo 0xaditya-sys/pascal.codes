@@ -74,8 +74,8 @@ export async function source(root: string, path: string, t: Translate, rules?: P
 	}
 }
 
-export const scanLimit = 24000;
-const directoryLimit = 8000;
+export const scanLimit = 100000;
+const directoryLimit = 24000;
 
 /** Bound traversal even in workspaces with very large generated trees. */
 export async function listFiles(root: string, signal: AbortSignal, images = false, scan?: { limited: boolean }): Promise<string[]> {
@@ -96,7 +96,7 @@ export async function listFiles(root: string, signal: AbortSignal, images = fals
 				else if (scan) { scan.limited = true; }
 			}
 			if (entry.isFile()) { result.push(path); }
-			if (result.length >= scanLimit) { break; }
+			if (result.length >= scanLimit) { if (scan) { scan.limited = true; } break; }
 		}
 	}
 	return result.sort();

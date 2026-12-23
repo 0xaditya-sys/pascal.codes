@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { lstat, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import ignore, { type Ignore } from 'ignore';
 import { t } from '../common/labels.js';
@@ -23,12 +24,17 @@ async function load(directory: string, name: string): Promise<Ignore> {
 
 /** One scan per instance. Exceptions can only reopen paths within the same rule family. */
 export class ProjectRules {
+	private global?: Promise<Ignore>;
 	private readonly directories = new Map<string, Promise<Ignore[]>>();
 
 	constructor(private readonly root: string, private readonly remoteRules?: ReadonlyMap<string, string>) { }
 
 	/** The caller validates every ancestor before reading rules in a child directory. */
 	async excludes(path: string, directory: boolean): Promise<boolean> {
+		if (!this.remoteRules) {
+			this.global ??= load(homedir(), '.codenithignore');
+			if ((await this.global).ignores(path + (directory ? '/' : ''))) { return true; }
+		}
 		const parts = path.split('/');
 		const ignored = [false, false, false];
 		for (let i = 0; i < parts.length; i++) {

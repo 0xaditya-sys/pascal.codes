@@ -90,6 +90,7 @@ export interface AgentTool { server: string; name: string; description: string; 
 export interface ToolCall { id: string; index: number; input: string }
 export interface ToolReply { replyId: string; text?: string }
 export interface AgentRequest {
+	userRules?: string;
 	maxCalls?: number;
 	tools?: AgentTool[];
 	skill?: { name: string; instructions: string };
