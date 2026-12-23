@@ -118,6 +118,8 @@ export interface AgentProgress {
 }
 
 export interface InlineRequest {
+	recentRename?: { from: string; to: string };
+	diagnostics?: string[];
 	fast?: boolean;
 	root: string;
 	path: string;

@@ -8,6 +8,14 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.1.0-preview.1
+
+[Preview downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.1.0-preview.1) · Predictive editing
+
+- Rename an identifier in one edit in a trusted project, then press Alt+] to preview related uses. Automatic Tab also offers a short-lived jump hint on function renames. Choose a location with Enter. Review the inline rewrite before accepting it with Tab. Escape dismisses the preview. Native undo is per accepted change.
+- Predictions use bounded local text matches, including tests and current buffers. Up to 512 nearby code files are checked. Similar names can be unrelated. Review every match.
+- Standard Tab can rewrite text on both sides of the cursor, and infer named JS/TS imports from a unique sibling export in small directories. Fast Tab stays insertion-only. With a provider configured, standard completions include the last rename in that file and nearby error messages. Local destination lookup does not send other files to a model.
+
 ## 1.0.0
 
 [Windows user setup](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0/Codenith-1.0.0-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0/Codenith-1.0.0-windows-x64.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0/SHA256SUMS.txt)

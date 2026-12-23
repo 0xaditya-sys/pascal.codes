@@ -122,7 +122,28 @@ export async function readImage(root: string, path: string, t: Translate): Promi
 
 /** Limit Tab imports to named exports verified in an eligible local JS/TS module. */
 export async function namedImport(root: string, file: string, insert: string, name: unknown, from: unknown, signal: AbortSignal, t: Translate): Promise<string | undefined> {
-	if (!/\.[cm]?[jt]sx?$/i.test(file) || typeof name !== 'string' || typeof from !== 'string' ||
+	if (!/\.[cm]?[jt]sx?$/i.test(file)) { return; }
+	// Resolve a missing module hint only when there is a unique eligible sibling export.
+	if (from === undefined) {
+		const candidate = name ?? /^\s*(?:new\s+|await\s+)?([A-Za-z_$][\w$]{1,79})\s*\(/.exec(insert)?.[1];
+		if (typeof candidate !== 'string' || !/^[$a-zA-Z_][\w$]{0,80}$/.test(candidate) || !insert.split(/[^\w$]+/).includes(candidate)) { return; }
+		await resolveFile(root, file, t);
+		const entries = (await readdir(join(root, posix.dirname(file)), { withFileTypes: true })).filter(entry =>
+			entry.isFile() && /^[\w-]+\.[jt]sx?$/.test(entry.name) && entry.name !== posix.basename(file));
+		if (entries.length > 32) { return; }
+		let found: string | undefined;
+		for (const entry of entries) {
+			signal.throwIfAborted();
+			const module = './' + entry.name.replace(/\.[^.]+$/, '');
+			if (entries.filter(other => other.name.split('.')[0] === module.slice(2)).length !== 1) { continue; }
+			const statement = await namedImport(root, file, insert, candidate, module, signal, t);
+			if (!statement) { continue; }
+			if (found) { return; }
+			found = statement;
+		}
+		return found;
+	}
+	if (typeof name !== 'string' || typeof from !== 'string' ||
 		!/^[$a-zA-Z_][\w$]{0,80}$/.test(name) || !/^\.\.?\/[\w./-]{1,240}$/.test(from) ||
 		!insert.split(/[^\w$]+/).includes(name)) { return; }
 	const base = posix.normalize(posix.join(posix.dirname(file), from));

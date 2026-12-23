@@ -18,7 +18,8 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { decodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
-import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
+import { byRelevance, changedIdentifier, Destination, destinations, Rename } from '../../../../platform/codenith/common/nextEdit.js';
+import { ContextKeyExpr, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { Disposable, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../../base/common/network.js';
@@ -128,6 +129,12 @@ interface LiveTool extends AgentTool {
 	tool: IMcpTool;
 	current: () => boolean;
 }
+KeybindingsRegistry.registerKeybindingRule({
+	id: 'codenith.predictEdit', primary: KeyCode.Tab, weight: KeybindingWeight.WorkbenchContrib + 10,
+	when: ContextKeyExpr.and(EditorContextKeys.editorTextFocus, ContextKeyExpr.has('codenith.nextVisible'),
+		ContextKeyExpr.not('inlineSuggestionVisible'), ContextKeyExpr.not('suggestWidgetVisible'),
+		ContextKeyExpr.not('inSnippetMode'), ContextKeyExpr.not('editorTabMovesFocus'))
+});
 const appearanceKey = 'codenith.appearance.v1';
 interface Request {
 	appearance?: Appearance;
@@ -215,6 +222,7 @@ for (const [name, label, keybinding, editor] of [
 	['webHandoff', t("Copy for Web"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
+	['predictEdit', t("Jump to Predicted Edit"), KeyMod.Alt | KeyCode.BracketRight, true],
 	['nextEdit', t("Review Next Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketRight, false],
 	['previousEdit', t("Review Previous Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketLeft, false],
 	['nextChange', t("Next Proposed Change"), KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.BracketRight, false],
@@ -272,6 +280,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private selection?: { path: string; text: string; document: ITextModel; version: number };
 	private mode: AgentMode = 'agent';
 	private symbolLookup?: CancellationTokenSource;
+	private rename?: { doc: ITextModel; version: number; change: Rename };
+	private prediction?: { doc: ITextModel; version: number; target: Destination; change: Rename };
+	private readonly nextHint = this._register(new MutableDisposable<IDisposable>());
 	private completion?: CancellationTokenSource;
 	private applying = false;
 	private sync?: { root: string; controller: CancellationTokenSource; additions: boolean; status: string; conflicts: string[] };
@@ -285,6 +296,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private template?: Promise<string>;
 
 	constructor(
+		@IContextKeyService contextKeys: IContextKeyService,
 		@IMainProcessService main: IMainProcessService,
 		@IWorkbenchLayoutService private readonly layout: IWorkbenchLayoutService,
 		@IHostService private readonly host: IHostService,
@@ -345,6 +357,56 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}));
 		this._register(toDisposable(() => this.stopSync()));
 		this._register(toDisposable(() => this.stopCloud()));
+		const visible = contextKeys.createKey('codenith.nextVisible', false);
+		const tracker = this._register(new MutableDisposable<IDisposable>());
+		const track = () => {
+			this.nextHint.clear();
+			this.rename = undefined;
+			this.prediction = undefined;
+			tracker.clear();
+			const active = this.activeFile();
+			if (!active || !this.trust.isWorkspaceTrusted()) { return; }
+			const { editor, doc } = active;
+			let previous = doc.getValueLength() <= 262144 ? doc.getValue() : '';
+			const listener = doc.onDidChangeContent(event => {
+				this.nextHint.clear();
+				this.prediction = undefined;
+				const prior = this.rename;
+				this.rename = undefined;
+				if (doc.getValueLength() > 262144) { previous = ''; return; }
+				const edit = event.changes[0];
+				const now = doc.getValue(), old = previous;
+				previous = now;
+				if (!old || event.isUndoing || event.isRedoing || event.isFlush || event.changes.length !== 1 ||
+					edit.range.startLineNumber !== edit.range.endLineNumber || /[\r\n]/.test(edit.text)) { return; }
+				const line = edit.range.startLineNumber;
+				const start = old.lastIndexOf('\n', edit.rangeOffset - 1) + 1;
+				const before = old.slice(start, start + 2001).split(/\r?\n/, 1)[0];
+				const change = changedIdentifier(before, doc.getLineContent(line));
+				if (!change) { return; }
+				if (prior?.doc === doc && prior.change.to === change.from) { change.from = prior.change.from; }
+				if (change.from === change.to) { return; }
+				const record = this.rename = { doc, version: doc.getVersionId(), change };
+				if (!this.automatic || !before.includes(change.from + '(')) { return; }
+				const timer = mainWindow.setTimeout(() => {
+					if (record !== this.rename || !this.automatic || editor.getModel() !== doc || !editor.getSelection()?.isEmpty()) { return; }
+					const pos = editor.getPosition();
+					if (!pos || pos.lineNumber !== line) { return; }
+					const hint = editor.createDecorationsCollection([{ range: Range.fromPositions(doc.getPositionAt(doc.getOffsetAt(pos) + doc.getLineMaxColumn(line) - pos.column)),
+						options: { description: 'codenith-next', after: { content: '  Tab → ' + change.from + ' → ' + change.to, inlineClassName: 'ghost-text-decoration' } } }]);
+					visible.set(true);
+					const moved = editor.onDidChangeCursorSelection(() => this.nextHint.clear());
+					const expiry = mainWindow.setTimeout(() => this.nextHint.clear(), 5000);
+					this.nextHint.value = toDisposable(() => { mainWindow.clearTimeout(expiry); moved.dispose(); hint.clear(); visible.reset(); });
+				}, 500);
+				this.nextHint.value = toDisposable(() => mainWindow.clearTimeout(timer));
+			});
+			tracker.value = listener;
+		};
+		track();
+		this._register(this.editors.onDidActiveEditorChange(track));
+		this._register(this.trust.onDidChangeTrust(track));
+		this._register(this.workspace.onDidChangeWorkspaceFolders(track));
 		this._register(this.workspace.onDidChangeWorkspaceFolders(() => {
 			this.followUps.pause();
 			this.beside.length = 0;
@@ -386,6 +448,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this._register(languages.inlineCompletionsProvider.register({ scheme: 'file' }, {
 			displayName: 'Codenith', debounceDelayMs: 160,
 			provideInlineCompletions: async (doc, position, _context, token) => {
+				const predicted = this.prediction;
+				if (predicted?.doc === doc && predicted.version === doc.getVersionId() && this.trust.isWorkspaceTrusted()) {
+					const { target, change } = predicted;
+					if (target.line === position.lineNumber && target.column === position.column && doc.getLineContent(target.line) === target.original) {
+						return { items: [{ insertText: change.to, range: new Range(target.line, target.column, target.line, target.column + change.from.length), isInlineEdit: true }] };
+					}
+				}
 				if ((!this.inlineRequested && !this.automatic) || (!this.overlay.hidden && !this.coding) || !this.trust.isWorkspaceTrusted() || this.model.provider === 'local') { return; }
 				const folder = this.workspace.getWorkspaceFolder(doc.uri);
 				const path = folder && relativePath(folder.uri, doc.uri);
@@ -408,8 +477,10 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					const fast = !!this.tabName;
 					const credentials = await withCredentials(this.tabModel(), key => this.secrets.get(key));
 					if (source.token.isCancellationRequested || doc.isDisposed() || !atCursor() || model !== this.model || !this.trust.isWorkspaceTrusted() || version !== doc.getVersionId()) { return; }
-					const suggestion = await this.channel.call<string | { insert: string; replace: string; statement?: string; importName?: string }>('inline', {
+					const suggestion = await this.channel.call<string | { insert: string; replace: string; prefix?: string; statement?: string; importName?: string }>('inline', {
 						model: credentials, fast, root: folder.uri.fsPath, path,
+						recentRename: !fast && this.rename?.doc === doc ? this.rename.change : undefined,
+						diagnostics: fast ? undefined : this.markers.read({ resource: doc.uri, severities: MarkerSeverity.Error }).filter(m => Math.abs(m.startLineNumber - position.lineNumber) < 4).slice(0, 3).map(m => m.message.slice(0, 160)),
 						before: text.slice(Math.max(0, offset - (fast ? 1800 : 4500)), offset), after: text.slice(offset, offset + (fast ? 500 : 1600))
 					}, source.token);
 					if (suggestion && !source.token.isCancellationRequested && !doc.isDisposed() && version === doc.getVersionId() &&
@@ -417,14 +488,16 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 						if (typeof suggestion === 'string') {
 							return { items: [{ insertText: suggestion, range: Range.fromPositions(position) }] };
 						}
-						const range = Range.fromPositions(position, doc.getPositionAt(offset + suggestion.replace.length));
-						if (doc.getValueInRange(range) === suggestion.replace) {
+						const prefix = suggestion.prefix ?? '';
+						const start = doc.getPositionAt(offset - prefix.length);
+						const range = Range.fromPositions(start, doc.getPositionAt(offset + suggestion.replace.length));
+						if (doc.getValueInRange(range) === prefix + suggestion.replace) {
 							let line = 1;
 							while (line <= doc.getLineCount() && /^(?:#!|['"]use (?:strict|client|server)['"];?)/.test(doc.getLineContent(line))) { line++; }
 							const additionalTextEdits = suggestion.statement && suggestion.importName && !text.split(/[^\w$]+/).includes(suggestion.importName)
-								&& line <= position.lineNumber && (line < position.lineNumber || position.column > 1)
+								&& line <= start.lineNumber && (line < start.lineNumber || start.column > 1)
 								? [{ range: new Range(line, 1, line, 1), text: suggestion.statement + doc.getEOL() }] : undefined;
-							return { items: [{ insertText: suggestion.insert, range, isInlineEdit: !!suggestion.replace, additionalTextEdits }] };
+							return { items: [{ insertText: suggestion.insert, range, isInlineEdit: !!prefix || !!suggestion.replace, additionalTextEdits }] };
 						}
 					}
 				} catch (error) {
@@ -753,6 +826,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					if (!this.pendingBrowser) { void this.agent?.postMessage({ type: 'browser' }); }
 					break;
 				case 'newThread': this.select(); this.switchMode(true); break;
+				case 'predictEdit': await this.predictEdit(); break;
 				case 'nextEdit': await this.nextEdit(); break;
 				case 'previousEdit': await this.nextEdit(-1); break;
 				case 'nextChange': await this.jumpChange(1); break;
@@ -770,6 +844,58 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					finally { this.inlineRequested = false; }
 			}
 		} catch (error) { this.notifications.error(error); }
+	}
+
+	private async predictEdit(): Promise<void> {
+		this.nextHint.clear();
+		const active = this.activeFile(), origin = this.rename;
+		if (!active || !this.trust.isWorkspaceTrusted()) { return; }
+		if (!origin || origin.doc !== active.doc) { this.notifications.info(t("Rename an identifier in the editor first.")); return; }
+		const { root, path, doc, editor } = active;
+		const pos = editor.getPosition();
+		if (!pos) { return; }
+		const valid = () => this.trust.isWorkspaceTrusted() && this.rename === origin && !doc.isDisposed() &&
+			doc.getVersionId() === origin.version && editor.getPosition()?.equals(pos) && this.activeFile()?.doc === doc;
+		const change = origin.change;
+		const cancel = new CancellationTokenSource();
+		const changed = doc.onDidChangeContent(() => cancel.cancel());
+		const moved = editor.onDidChangeCursorSelection(() => cancel.cancel());
+		let remote: Destination[];
+		try {
+			remote = await this.channel.call<Destination[]>('destinations', { root, path, rename: change }, cancel.token);
+		} catch (error) {
+			if (cancel.token.isCancellationRequested) { return; }
+			throw error;
+		} finally { changed.dispose(); moved.dispose(); cancel.dispose(); }
+		if (!valid()) { return; }
+		const folder = this.workspace.getWorkspaceFolder(doc.uri);
+		if (!folder) { return; }
+		const picks = destinations(change, path, doc.getValue(), path, pos.lineNumber);
+		const seen = new Set<string>();
+		for (const target of remote) {
+			const open = this.models.getModel(URI.joinPath(folder.uri, target.path));
+			if (!open) { picks.push(target); }
+			else if (!seen.has(target.path) && open.getValueLength() <= 262144) {
+				seen.add(target.path);
+				picks.push(...destinations(change, target.path, open.getValue(), path, 0));
+			}
+		}
+		if (!picks.length) { this.notifications.info(t("No related edit found.")); return; }
+		const picked = await this.quick.pick(picks.sort(byRelevance).slice(0, 32).map(target => ({
+			label: target.path + ':' + target.line, description: target.original.trim().slice(0, 180), target
+		})), { title: t("Predict edit · {0} → {1}", change.from, change.to), placeHolder: t("Enter to jump. Tab to accept the rewrite in the editor.") });
+		if (!picked || !valid()) { return; }
+		const target = picked.target;
+		const checked = await this.channel.call<{ path: string; text: string | null }>('check', { root, path: target.path });
+		if (!valid() || checked.text === null) { return; }
+		const uri = URI.file(checked.path);
+		await this.editors.openEditor({ resource: uri, options: { pinned: true, selection: { startLineNumber: target.line, startColumn: target.column } } });
+		const next = this.activeFile();
+		if (!next || next.root !== root || next.path !== target.path || !this.trust.isWorkspaceTrusted() ||
+			doc.isDisposed() || doc.getVersionId() !== origin.version || next.doc.getLineCount() < target.line ||
+			next.doc.getLineContent(target.line) !== target.original) { return; }
+		this.prediction = { doc: next.doc, version: next.doc.getVersionId(), target, change };
+		await this.commands.executeCommand('editor.action.inlineSuggest.trigger');
 	}
 
 	private closePreview(): void {
