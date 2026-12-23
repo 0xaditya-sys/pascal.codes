@@ -10,6 +10,18 @@ Verify the checksum and extract the entire archive before launching Codenith.exe
 
 ## 1.1.0-preview.3
 
+[Windows x64 installer](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/SHA256SUMS.txt)
+
+The three preview installers and desktop binaries are unsigned. Back up your profile before installing. Stable 1.0.0 stays on its own update channel. Install Preview 3 directly to opt into previews.
+
+| Version | Source | Build suite executions | Windows desktop checks | Installer and installed app checks |
+| --- | --- | ---: | ---: | ---: |
+| Preview 1 | [2b9d7e2](https://github.com/0xaditya-sys/pascal.codes/commit/2b9d7e2eddac4ec95923a986e9c7a65594283076) | 299 | 43 | 9 |
+| Preview 2 | [1176e92](https://github.com/0xaditya-sys/pascal.codes/commit/1176e92662039d83e8babeddc9da811e668abc05) | 301 | 44 | 9 |
+| Preview 3 | [c3fc04e](https://github.com/0xaditya-sys/pascal.codes/commit/c3fc04e9225d1da9ab109dcf6c8a1a86f059b06c) | 305 | 44 | 9 |
+
+The [combined run](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51325586122) passed the build and Windows checks for all three revisions. GitHub initially rejected the Preview 1 tag. The [publication retry](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51327924503) used the same tested artifacts. Public downloads for all three releases were checked against their SHA-256 digests. Counts include repeated tests. Windows interaction tests use fixtures. Cloud tests simulate external providers and payments. Model checks also ran separately with live Ollama.
+
 [Preview downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.1.0-preview.3) · Agent checkpoints, parallel candidates and runtime checks
 
 Open the command palette in a trusted workspace.
@@ -26,7 +38,7 @@ Open the command palette in a trusted workspace.
 
 - Search locally with `/exact Order.create` or `/regex Order[.]create`. Both are case-sensitive and return line citations. Regex runs in a terminable background worker. Results are limited to 60 lines and a 128 MiB scan budget. Eligible project discovery now covers up to 100,000 paths.
 - Attach a nested file to include its ancestor AGENTS.md guidance. Use @rule:team/style to request team/style.mdc. Automatic description matching uses significant prompt terms and respects explicit glob scopes. The activity log explains each choice.
-- Up to twelve older turns now contribute short excerpts alongside four recent turns. A turn with a source outside the current file list is omitted. Review project rules and chat content before using a remote model.
+- Within a live session, up to twelve older turns now contribute short excerpts alongside four recent turns. A turn with a source outside the current file list is omitted. Reloading restores up to 14 turns per thread. Review project rules and chat content before using a remote model.
 - Use Edit Personal Coding Instructions from the command palette for profile-wide model guidance. A .codenithignore file in your home folder excludes relative paths across local projects. Repository rules cannot reopen these paths.
 
 ## 1.1.0-preview.1
