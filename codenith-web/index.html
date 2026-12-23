@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-OybyjHRq2uTuimS33brOw7jLi4KWe6An7kJeJuFtrmQ='; script-src 'sha256-KLHbqZvMwOvp80xhwfWct4O+f7uIulYt5cyXukw1hYg='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-pBRkaR3hhQRiA2P+cy1nTGIB1FP/zK7bY0u83XOB6PA='; script-src 'sha256-KLHbqZvMwOvp80xhwfWct4O+f7uIulYt5cyXukw1hYg='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Codenith Web · Threads</title>
 <style>
@@ -44,6 +44,7 @@ h1{font-size:clamp(25px,3vw,33px);line-height:1.2;font-weight:550;margin:18px 0 
 p{margin:10px 0 22px}
 strong{font-weight:580;color:#e4e6e5}
 textarea{display:block;resize:vertical;min-height:86px;max-height:35vh;padding:14px 16px;background:#242627;border:1px solid #424545;width:100%}
+#paste::placeholder,#draft::placeholder{color:var(--muted)}
 #paste{min-height:130px;font:13px/1.6 ui-monospace,monospace}
 .row{margin-top:14px;justify-content:space-between}
 #message{min-height:30px;font-size:13px;color:#ecac91;margin:12px 0 0}
@@ -175,20 +176,20 @@ h2{text-transform:none;letter-spacing:0;font-size:13px}#new{background:#262626;b
 <body>
 <aside id="rail">
 	<div class="brand"><svg class="codenith-mark" aria-hidden="true" viewBox="0 0 40 44"><g fill="currentColor" stroke="none"><path d="M4 12 20 2l16 10-8 5-8-5-8 5z"/><path opacity=".8" d="M3 14 11 19v9l-8 5z"/><path opacity=".55" d="m5 35 8-5 7 4 8-5 8 5-16 9z"/><path opacity=".9" d="m15 22 7-5 8 5-8 5z"/></g></svg>Codenith <small>WEB</small></div>
-	<button id="new"><span aria-hidden="true">＋</span> Import thread</button>
+	<button id="new"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 5v14M5 12h14"/></svg> Import thread</button>
 	<h2>Threads</h2>
 	<nav id="threads" aria-label="Imported threads"><small>No threads in this tab</small></nav>
 	<footer>1.0.0 Preview 7<br>Threads stay in this tab. Save a file to keep your draft.</footer>
 </aside>
 <main>
-	<header><button id="menu" aria-label="Toggle threads" aria-expanded="false" aria-controls="rail">☰</button><strong id="heading">Import thread</strong><span class="status">Local session</span><div class="look-picker" role="group" aria-label="Appearance"><select id="uiMode" aria-label="Color mode"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select><select id="uiAccent" aria-label="Accent color"><option value="forest">Forest</option><option value="teal">Teal</option><option value="blue">Blue</option><option value="violet">Violet</option><option value="rose">Rose</option><option value="amber">Amber</option></select></div></header>
+	<header><button id="menu" aria-label="Toggle threads" aria-expanded="false" aria-controls="rail"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M4 5h16M4 12h16M4 19h16"/></svg></button><strong id="heading">Import thread</strong><span class="status">Local session</span><div class="look-picker" role="group" aria-label="Appearance"><select id="uiMode" aria-label="Color mode"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select><select id="uiAccent" aria-label="Accent color"><option value="forest">Forest</option><option value="teal">Teal</option><option value="blue">Blue</option><option value="violet">Violet</option><option value="rose">Rose</option><option value="amber">Amber</option></select></div></header>
 	<div id="body">
 		<section id="start">
 			<svg class="codenith-mark" aria-hidden="true" viewBox="0 0 40 44"><g fill="currentColor" stroke="none"><path d="M4 12 20 2l16 10-8 5-8-5-8 5z"/><path opacity=".8" d="M3 14 11 19v9l-8 5z"/><path opacity=".55" d="m5 35 8-5 7 4 8-5 8 5-16 9z"/><path opacity=".9" d="m15 22 7-5 8 5-8 5z"/></g></svg>
 			<h1><span>Welcome back</span>Continue a conversation</h1>
 			<p>In Codenith Agent, choose <strong>Copy for Web</strong>. Paste the conversation here to review it and draft your next prompt.</p>
 			<div id="inputBox"><textarea aria-label="Conversation from desktop" id="paste" spellcheck="false" placeholder="Paste a Codenith conversation…" maxlength="1100000"></textarea>
-			<div class="row"><button id="open" class="outline">＋ Open JSON file</button><button id="import" class="primary" aria-label="Import thread" title="Import thread"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></div></div>
+			<div class="row"><button id="open" class="outline"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg> Open JSON file</button><button id="import" class="primary" aria-label="Import thread" title="Import thread"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></div></div>
 			<button id="blankDraft" class="outline">Start a new draft</button>
 			<input id="file" type="file" accept=".json,application/json" hidden>
 			<div role="alert" id="message"></div>
