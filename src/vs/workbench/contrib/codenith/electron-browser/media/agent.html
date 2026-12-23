@@ -9,7 +9,7 @@
 	<title>Codenith</title>
 </head>
 <body class="{{surface}}">
-	<div id="labels" hidden data-new="[[New thread]]" data-chat="[[New Chat]]" data-chat-prompt="[[Plan, @ for context, / for commands]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
+	<div id="labels" hidden data-too-long="[[The combined draft would exceed 16,000 characters.]]" data-new="[[New thread]]" data-chat="[[New Chat]]" data-chat-prompt="[[Plan, @ for context, / for commands]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
 		data-invalid-palette="[[Use six-digit hex colors with at least 4.5 to 1 contrast for text and accent against the background.]]"
 		data-invalid-import="[[Choose a valid JSON theme up to 1 MB with background, foreground and accent colors.]]"
 		data-invalid-size="[[Choose a settings file smaller than 1 MB.]]" data-progress="[[In progress]]" data-ready-task="[[Ready]]" data-recent-task="[[Recent]]"
@@ -353,6 +353,7 @@
 	</section>
 	<div id="chatActions" popover="auto" role="group" aria-label="[[Chat actions]]">
 		<button data-chat="history">[[Search chats]]<kbd>Ctrl Alt H</kbd></button>
+		<button data-chat="projectPrompts">[[Project commands and rules]]</button>
 		<button data-chat="renameChat">[[Rename chat]]</button>
 		<button data-chat="forkChat">[[Fork chat]]</button>
 		<button data-chat="copyChat">[[Copy as Markdown]]</button>

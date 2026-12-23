@@ -138,3 +138,52 @@ export async function namedImport(root: string, file: string, insert: string, na
 	}
 	return undefined;
 }
+
+// Only the explicit picker can access these files. Hidden folders stay out of
+// general indexing, model context, and edit tools.
+const promptFolders = ['.codenith/commands', '.cursor/commands', '.codenith/rules', '.cursor/rules'];
+async function promptDirectory(root: string, folder: string, rules: ProjectRules) {
+	if (!promptFolders.includes(folder)) { return false; }
+	for (const dir of [folder.split('/')[0], folder]) {
+		const stat = await lstat(join(root, dir)).catch(() => undefined);
+		if (!stat?.isDirectory() || stat.isSymbolicLink() || await rules.excludes(dir, true)) { return false; }
+	}
+	return true;
+}
+
+function promptName(folder: string, name: string) {
+	return allowed(name) && (folder.endsWith('/commands') ? /^[\w-]+\.md$/ : /^[\w-]+\.mdc$/).test(name);
+}
+
+export async function projectPrompts(root: string): Promise<string[]> {
+	const base = await realpath(root);
+	const rules = new ProjectRules(base);
+	const files: string[] = [];
+	for (const folder of promptFolders) {
+		if (!await promptDirectory(base, folder, rules)) { continue; }
+		for (const entry of await readdir(join(base, folder), { withFileTypes: true })) {
+			if (!entry.isFile() || !promptName(folder, entry.name)) { continue; }
+			const path = folder + '/' + entry.name;
+			if (!await rules.excludes(path, false)) { files.push(path); }
+			if (files.length >= 256) { return files.sort(); }
+		}
+	}
+	return files.sort();
+}
+
+export async function readProjectPrompt(root: string, path: string, t: Translate): Promise<string> {
+	const base = await realpath(root);
+	const rules = new ProjectRules(base);
+	const folder = path.slice(0, path.lastIndexOf('/'));
+	const name = path.slice(path.lastIndexOf('/') + 1);
+	if (!promptName(folder, name) || !await promptDirectory(base, folder, rules) || await rules.excludes(path, false)) {
+		throw Error(t("Invalid or excluded project path."));
+	}
+	const file = join(base, path);
+	const info = await lstat(file);
+	if (!info.isFile() || info.nlink !== 1 || info.size > 64000) { throw Error(t("Invalid or excluded project path.")); }
+	const bytes = await readFile(file);
+	const text = bytes.toString('utf8').trim();
+	if (!text || !isUtf8(bytes) || bytes.includes(0) || text.length > 16000) { throw Error(t("Choose a UTF-8 prompt of up to 16,000 characters.")); }
+	return text;
+}

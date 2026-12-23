@@ -4,24 +4,42 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 ## Downloads
 
-[Windows setup, portable, Web, Cloud and Review](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.7) · [All GitHub releases and checksums](https://github.com/0xaditya-sys/pascal.codes/releases)
+[Windows setup, portable, Web, Cloud and Review](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.8) · [All GitHub releases and checksums](https://github.com/0xaditya-sys/pascal.codes/releases)
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 8 in development
+## 1.0.0 Preview 8
 
-Preview 7 is the downloadable build. Preview 8 work on main starts with release readiness, including local project search performance and testing downloads through the public Windows update channel.
+[Windows user setup](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.8/Codenith-1.0.0-preview.8-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.8/Codenith-1.0.0-preview.8-windows-x64.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.8/SHA256SUMS.txt)
 
-### Reproduce the local search baseline
+Start from the project launcher. In Editor, use the right chat dock or press **Ctrl+I**. The three-dot menu collects conversation actions, project commands and tools.
+
+| Action | Shortcut or command |
+|---|---|
+| Find a past prompt, answer or checkpoint in the current folder and jump to that turn | Ctrl+Alt+H or `/history` |
+| Cycle chat modes while in chat | Ctrl+. |
+| Move between chat tabs | Ctrl+Alt+Left or Ctrl+Alt+Right |
+| Start fresh or fork the current conversation | `/new` or `/fork` |
+| Rename a chat | `/rename` |
+| Open Markdown in an unsaved editor, then choose where to save | `/export` |
+| Insert a project command or rule for review | `/commands` |
+
+To branch from an earlier exchange, use the fork control on that turn. The branch keeps conversation text and citations. It does not roll back the working tree or copy approvals, tool logs or pending changes. Review exported content for secrets before sharing it.
+
+Project commands live in `.cursor/commands` or `.codenith/commands` as Markdown files, for example `audit.md`. Use `.mdc` files in the corresponding rules folders. Select a file to append its text to the draft in a trusted local folder. Check the text before sending or syncing a draft. Names use letters, digits, underscores and hyphens. The picker shows up to 256 files, respects project exclusions and limits drafts to 16,000 characters. It supports direct children and manual insertion only. It does not evaluate rule front matter or run commands automatically.
+
+These interactions cover specific Cursor-style workflows. Hosted models, accounts, extensions and backend services have their own compatibility and availability limits. The Windows x64 preview remains unsigned. User Setup supports verified automatic updates on exit. Portable builds require a manual update. For rollback, back up your profile and reinstall a previous verified package.
+
+### Reproduce the local search benchmark
 
 After compiling the client, run `node build/codenith/index-benchmark.mjs`. The [Windows and Linux workflow](https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-index-benchmark.yml) also compiles the index independently. The benchmark creates 2,048 TypeScript files in 64 temporary packages and one excluded file. It checks exact first results and source locations across 20 lookups, verifies that warm searches do not reparse unchanged files, then replaces one declaration and checks for stale results. It never scans your working directory.
 
 | Runner | Scan | Cold symbol lookup | Warm median | Warm p95 | Correct first result |
 |---|---:|---:|---:|---:|---:|
-| Windows Server 2025 | 63 ms | 1,740 ms | 697 ms | 744 ms | 20/20 |
-| Ubuntu 24.04 | 43 ms | 511 ms | 160 ms | 170 ms | 20/20 |
+| Windows Server 2025 | 62 ms | 462 ms | 205 ms | 236 ms | 20/20 |
+| Ubuntu 24.04 | 28 ms | 168 ms | 55 ms | 64 ms | 20/20 |
 
-These are rounded observations from [one synthetic benchmark run](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51265932795). Each platform reparsed one file after one edit. Timing varies with the machine, filesystem and project. The checks measure local symbol retrieval only.
+These [Preview 8 observations](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51276439070) are rounded. The [earlier baseline](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51265932795) measured warm medians of 697 ms on Windows and 160 ms on Ubuntu. Each platform reparsed one file after one edit. Timing varies with the machine, filesystem and project. The checks measure local symbol retrieval only.
 
 ### Verify published updates
 

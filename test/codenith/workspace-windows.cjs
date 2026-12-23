@@ -20,6 +20,8 @@ async function run(start) {
 	fs.mkdirSync(path.join(profile, 'User'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'src'), {recursive:true});
 	fs.mkdirSync(path.join(root, 'public'));
+	fs.mkdirSync(path.join(root,'.cursor','commands'),{recursive:true});
+	fs.writeFileSync(path.join(root,'.cursor','commands','audit.md'),'Review the diff');
 	fs.mkdirSync('workspace-shots',{recursive:true});
 	fs.writeFileSync(path.join(profile, 'User/settings.json'), JSON.stringify({
 		'workbench.startupEditor':'none','workbench.tips.enabled':false,'window.restoreWindows':'none',
@@ -119,6 +121,15 @@ async function run(start) {
 		await page.locator('.part.editor .tab.active').filter({hasText:'index.html'}).first().waitFor();
 		await capture('editor-light');
 		await mode('agent');
+		await agent.locator('#moreChat').click();
+		await agent.locator('[data-chat=projectPrompts]').click();
+		const audit=page.locator('.quick-input-widget:visible .monaco-list-row').filter({hasText:'audit'}).first();
+		await audit.waitFor();
+		await capture('project-commands');
+		await audit.click();
+		await until(async()=>await agent.locator('#prompt').inputValue()==='Review the diff','project command draft');
+		assert.equal(await agent.locator('.answer').count(),0);
+		console.log('PASS - native project command inserted a draft without sending');
 		await agent.locator('#prompt').fill('Find TODOs');
 		await agent.locator('#submit').click();
 		await agent.locator('.answer').first().waitFor();

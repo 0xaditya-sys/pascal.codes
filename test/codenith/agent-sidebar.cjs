@@ -680,3 +680,18 @@ test('chat actions preserve drafts, fork the right turn and ignore stale history
 	assert.ok(await page.locator('#moreChat').isDisabled());
 	assert.deepEqual(errors,[]);
 });
+
+test('project commands update only the requested draft and never submit', async ctx=>{
+	const {page,errors}=await openAgent(ctx,'dock',340);
+	await publishState(page,{...sampleState,id:'one',title:'Tasks'});
+	await page.fill('#prompt','/commands');
+	await page.press('#prompt','Enter');
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'projectPrompts',id:'one'});
+	await page.fill('#prompt','Context');
+	await publishState(page,{type:'projectPrompt',id:'other',text:'stale'});
+	assert.equal(await page.inputValue('#prompt'),'Context');
+	await publishState(page,{type:'projectPrompt',id:'one',text:'Review'});
+	assert.equal(await page.inputValue('#prompt'),'Context\n\nReview');
+	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'cloudDraft',id:'one',prompt:'Context\n\nReview'});
+	assert.deepEqual(errors,[]);
+});

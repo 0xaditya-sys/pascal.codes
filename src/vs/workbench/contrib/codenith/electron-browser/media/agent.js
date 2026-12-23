@@ -1023,7 +1023,7 @@
 		if ((changed || !state.trusted) && actions.matches(':popover-open')) { actions.hidePopover(); }
 		$('moreChat').disabled = !state.trusted || !state.root;
 		for (const item of actions.querySelectorAll('[data-chat]')) {
-			item.disabled = !state.trusted || (item.dataset.chat !== 'history' && (!state.id || state.busy));
+			item.disabled = !state.trusted || (!['history','projectPrompts'].includes(item.dataset.chat) && (!state.id || state.busy));
 		}
 		for (const item of actions.querySelectorAll('[data-tool]')) { item.disabled = $(item.dataset.tool).disabled; }
 		const active = Boolean(state.id);
@@ -1174,9 +1174,9 @@
 		if (!state.trusted) { send('trust'); return; }
 		if (!prompt.value.trim() || submitting) { return; }
 		closeMenu();
-		const action = new Map([['/history','history'],['/fork','forkChat'],['/rename','renameChat'],['/export','exportChat'],['/new','new']]).get(prompt.value.trim());
+		const action = new Map([['/commands','projectPrompts'],['/history','history'],['/fork','forkChat'],['/rename','renameChat'],['/export','exportChat'],['/new','new']]).get(prompt.value.trim());
 		if (action) {
-			if (!state.id && action !== 'history' && action !== 'new') { toast(label('noMatches')); return; }
+			if (!state.id && !['history','new','projectPrompts'].includes(action)) { toast(label('noMatches')); return; }
 			prompt.value = '';
 			send('cloudDraft', { id:state.id, prompt:'' });
 			resize();
@@ -2026,6 +2026,15 @@
 			}
 		}
 		if (event.data?.type === 'focus') { prompt.focus(); }
+		if (event.data?.type === 'projectPrompt' && state?.trusted && state.id === event.data.id) {
+			const draft = (prompt.value ? prompt.value + '\n\n' : '') + event.data.text;
+			if (draft.length > 16000) { toast(label('tooLong')); return; }
+			prompt.value = draft;
+			resize();
+			prompt.focus();
+			send('cloudDraft', { id: state.id, prompt: draft });
+			return;
+		}
 		if (event.data?.type === 'cloudDraft' && state?.trusted && state.id === event.data.id) {
 			prompt.value = event.data.text;
 			resize();

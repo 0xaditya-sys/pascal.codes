@@ -1049,6 +1049,21 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		this.checkWorkspace();
 		switch (request.type) {
+			case 'projectPrompts': {
+				const root = this.root, session = this.current;
+				const valid = () => this.root === root && this.trust.isWorkspaceTrusted() && this.current === session && sender && this.surfaces.has(sender);
+				if (!valid() || session?.id !== request.id) { return; }
+				const files = await this.channel.call<string[]>('projectPrompts', { root });
+				if (!valid()) { return; }
+				if (!files.length) { this.notifications.info(t("Add a Markdown command in .codenith/commands or .cursor/commands, or an .mdc file in either rules folder.")); return; }
+				const choice = await this.quick.pick(files.map(path => ({
+					label: '/' + path.split('/').pop()!.replace(/\.mdc?$/, ''), description: path, path
+				})), { placeHolder: t("Insert a project command or rule into your draft for review"), matchOnDescription: true });
+				if (!choice || !valid()) { return; }
+				const text = await this.channel.call<string>('readProjectPrompt', { root, path: choice.path });
+				if (valid()) { void sender?.postMessage({ type: 'projectPrompt', id: request.id, text }); }
+				return;
+			}
 			case 'searchChats': {
 				if (!sender || !this.surfaces.has(sender) || typeof request.prompt !== 'string' || typeof request.key !== 'string') { return; }
 				const sessions = this.threads.filter(thread => thread.root === this.root);

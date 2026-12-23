@@ -329,3 +329,34 @@ test('search rechecks ignored paths, missing files and replaced directories even
 	assert.equal((await find()).hits.length,0);
 	await assert.rejects(find(AbortSignal.abort()),{name:'AbortError'});
 });
+
+test('project commands require an explicit safe file and recheck exclusions on selection', async ctx => {
+	const root = await mkdtemp(join(tmpdir(), 'project-commands-'));
+	ctx.after(() => rm(root, { recursive: true, force: true }));
+	const channel = new CodenithChannel();
+	ctx.after(() => channel.dispose());
+	const list = () => channel.call('main', 'projectPrompts', { root });
+	const read = path => channel.call('main', 'readProjectPrompt', { root, path });
+	const command = '.cursor/commands/review.md';
+	const rule = '.codenith/rules/style.mdc';
+	for (const path of ['.cursor/commands', '.codenith/rules']) { await mkdir(join(root,path), { recursive:true }); }
+	await writeFile(join(root,command), 'Review the diff\n');
+	await writeFile(join(root,rule), 'Use tabs');
+	await writeFile(join(root,'.cursor/commands/secrets.md'), 'excluded');
+	assert.deepEqual(await list(), [rule, command]);
+	assert.equal(await read(command), 'Review the diff');
+	assert.equal(await read(rule), 'Use tabs');
+	await assert.rejects(read('.cursor/commands/../../README.md'));
+	await assert.rejects(read('.cursor/commands/secrets.md'));
+	await writeFile(join(root,'.cursorignore'), 'review.md\n');
+	assert.deepEqual(await list(), [rule]);
+	await assert.rejects(read(command));
+	for (const bytes of [Buffer.from([255]), 'x\0y', 'a'.repeat(16001)]) {
+		await writeFile(join(root,rule), bytes);
+		await assert.rejects(read(rule));
+	}
+	await rename(join(root,'.codenith/rules'), join(root,'external'));
+	await require('node:fs/promises').symlink(join(root,'external'), join(root,'.codenith/rules'), 'junction');
+	assert.deepEqual(await list(), []);
+	await assert.rejects(read(rule));
+});

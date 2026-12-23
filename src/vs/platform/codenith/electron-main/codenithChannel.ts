@@ -25,7 +25,7 @@ import { PluginRequest, runPlugin } from './pluginHost.js';
 import { BudgetLedger } from './budgetLedger.js';
 import { planAssignments } from './delegation.js';
 import { inAgentWorktree } from './agentWorktree.js';
-import { namedImport, readImage } from './workspaceFiles.js';
+import { namedImport, projectPrompts, readImage, readProjectPrompt } from './workspaceFiles.js';
 import { SemanticIndex } from './semanticIndex.js';
 import type { PreviewBrowser } from './previewBrowser.js';
 import { PreviewAction, previewPng } from '../common/preview.js';
@@ -136,6 +136,10 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 			if (command === 'imageSource' && 'path' in data) {
 				await readImage(data.root, data.path, t);
 				return await resolveFile(data.root, data.path, t, undefined, true) as T;
+			}
+			if (command === 'projectPrompts') { return await projectPrompts(data.root) as T; }
+			if (command === 'readProjectPrompt' && 'path' in data && typeof data.path === 'string') {
+				return await readProjectPrompt(data.root, data.path, t) as T;
 			}
 			if (command === 'mentions') { return await listFiles(data.root, signal, true) as T; }
 			if (command === 'list') {

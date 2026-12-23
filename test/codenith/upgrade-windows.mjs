@@ -6,8 +6,10 @@ import { spawn } from 'node:child_process';
 import { createReadStream, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import assert from 'node:assert/strict';
-import { createUpdater, installOnExit } from '../../build/codenith/windows-updates.mjs';
+import { pathToFileURL } from 'node:url';
 const [installer, root, version, prior] = process.argv.slice(2);
+// Load the updater shipped in the previous installation.
+const { createUpdater, installOnExit } = await import(pathToFileURL(join(root, 'resources', 'app', 'windows-updates.mjs')).href);
 const hash = createHash('sha256');
 for await (const bytes of createReadStream(installer)) { hash.update(bytes); }
 const name = basename(installer);
