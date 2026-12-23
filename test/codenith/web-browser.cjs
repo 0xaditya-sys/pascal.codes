@@ -161,10 +161,10 @@ test('offline appearance follows the system, preserves drafts and remembers expl
 	page.setDefaultTimeout(5000);
 	await page.goto(pathToFileURL(join(__dirname, '../../codenith-web/index.html')).href);
 	const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
-	assert.equal(await accent(), '#a5d995');
+	assert.equal(await accent(), '#ffffff');
 	await page.emulateMedia({ colorScheme: 'light' });
 	await page.locator('html.light').waitFor();
-	assert.equal(await accent(), '#416b32');
+	assert.equal(await accent(), '#202020');
 	await page.click('#blankDraft');
 	await page.fill('#draft', 'Review the sidebar');
 	await page.selectOption('#uiMode', 'dark');

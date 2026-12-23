@@ -99,15 +99,15 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 				'terminal.background': '#14140e', 'tab.inactiveBackground': '#181810', 'tab.border': '#2b2a20',
 				'editor.lineHighlightBackground': '#1c1b13', 'editor.background': '#14140e', 'sideBar.background': '#181810', 'activityBar.background': '#181810',
 				'titleBar.activeBackground': '#181810', 'editorGroupHeader.tabsBackground': '#181810',
-				'tab.activeBackground': '#14140e', 'tab.activeBorderTop': '#a5d995',
-				'focusBorder': '#a5d995', 'list.activeSelectionBackground': '#304131',
+				'tab.activeBackground': '#14140e', 'tab.activeBorderTop': '#ffffff',
+				'focusBorder': '#ffffff', 'list.activeSelectionBackground': '#304131',
 				'statusBar.background': '#181810', 'panel.background': '#14140e'
 			},
 			'[Default Light Modern]': {
 				'editor.background': '#fafbf8', 'sideBar.background': '#eff1ed', 'activityBar.background': '#eff1ed',
 				'titleBar.activeBackground': '#eff1ed', 'editorGroupHeader.tabsBackground': '#eff1ed',
-				'tab.activeBackground': '#fafbf8', 'tab.activeBorderTop': '#416b32',
-				'focusBorder': '#416b32', 'list.activeSelectionBackground': '#dce9d6',
+				'tab.activeBackground': '#fafbf8', 'tab.activeBorderTop': '#202020',
+				'focusBorder': '#202020', 'list.activeSelectionBackground': '#dce9d6',
 				'statusBar.background': '#eff1ed', 'panel.background': '#fafbf8'
 			}
 		} }
@@ -593,7 +593,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			button.dataset.mode = name;
 			button.title = button.textContent || name;
 			button.setAttribute('aria-label', button.title);
-			button.className = 'codicon codicon-' + (name === 'agent' ? 'sparkle' : name === 'split' ? 'layout-sidebar-left' : 'code');
+			const icon = dom.$('span.codicon.codicon-' + (name === 'agent' ? 'sparkle' : name === 'split' ? 'layout-sidebar-left' : 'code'), { 'aria-hidden': 'true' });
+			button.prepend(icon);
 			this._register(dom.addDisposableListener(button, 'click', () => this.switchMode(name !== 'editor', true, name === 'split')));
 		}
 		const settings = dom.append(this.switcher, dom.$('button.codicon.codicon-settings-gear', { type: 'button', title: t("Settings"), 'aria-label': t("Settings") }));
@@ -880,7 +881,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const appearance = normalizeAppearance(this.storage.getObject<Appearance>(appearanceKey, StorageScope.PROFILE));
 		const container = this.layout.mainContainer;
 		container.dataset.codenithTheme = appearance.theme;
-		const colors = accentColors[appearance.accent ?? 'forest'];
+		const colors = accentColors[appearance.accent ?? 'white'];
 		const nativeLight = this.themes.getColorTheme().type === 'light' || this.themes.getColorTheme().type === 'hcLight';
 		container.style.setProperty('--codenith-accent', nativeLight ? colors.light : colors.dark);
 		container.style.setProperty('--codenith-agent-accent', appearance.theme === 'custom' ? appearance.colors!.accent : lightAppearance(appearance) ? colors.light : colors.dark);

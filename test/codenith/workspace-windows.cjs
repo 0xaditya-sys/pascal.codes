@@ -89,6 +89,19 @@ async function run(start) {
 		await page.locator('.codenith-shortcuts').waitFor();
 		const initialDock=await surface('dock');
 		await initialDock.locator('#dockNew').waitFor();
+		for (const label of ['Agent','Split','Editor']) {
+			const modeButton=page.locator('.codenith-modes button[data-mode="'+label.toLowerCase()+'"]');
+			assert.equal((await modeButton.innerText()).trim(),label);
+			assert.ok(await modeButton.evaluate(el=>{
+				const range=document.createRange();
+				range.selectNodeContents(el.lastChild);
+				const text=range.getBoundingClientRect(), box=el.getBoundingClientRect();
+				return text.width>16 && text.height>8 && text.x>=box.x-1 && text.right<=Math.min(box.right+1,innerWidth);
+			}));
+		}
+		await initialDock.locator('body[data-accent=white]').waitFor();
+		assert.equal(await initialDock.locator('body').evaluate(el=>getComputedStyle(el).getPropertyValue('--accent').trim()),'#ffffff');
+		console.log('PASS - visible Agent, Split and Editor labels with white default accent');
 		await capture('editor-empty');
 		await initialDock.locator('#mode').click();
 		await initialDock.locator('#choices [aria-label="Plan"]').click();
@@ -110,11 +123,11 @@ async function run(start) {
 			await page.locator(palette==='paper'?'.monaco-workbench.vs':'.monaco-workbench.vs-dark').first().waitFor();
 		};
 		await capture('agent-dark');
-		await theme('paper','forest');
+		await theme('paper','white');
 		await capture('agent-light');
 		await mode('editor');
 		const lightDock=await surface('dock');
-		await lightDock.locator('body[data-theme=paper][data-accent=forest]').waitFor();
+		await lightDock.locator('body[data-theme=paper][data-accent=white]').waitFor();
 		await page.locator('.codenith-shortcuts button').filter({hasText:'Show Terminal'}).click();
 		await page.locator('.part.panel:visible').first().waitFor();
 		await page.locator('.part.sidebar .monaco-list-row').filter({hasText:'index.html'}).first().dblclick();
@@ -153,13 +166,13 @@ async function run(start) {
 		if (!(await recent.evaluate(el=>el.open))) { await recent.locator('summary').click(); }
 		await recent.locator('.task-entry').filter({hasText:'Find TODOs'}).first().waitFor();
 		await capture('workspace-light');
-		await theme('graphite','violet');
+		await theme('graphite','white');
 		await capture('workspace-dark');
 		const bounds=await page.locator('.codenith-agent-workspace').boundingBox();
 		assert.ok(Math.abs(bounds.x)<2 && Math.abs(bounds.width-left.width)<2,JSON.stringify({left,bounds}));
 		await mode('editor');
 		const dock=await surface('dock');
-		await dock.locator('body[data-accent=violet]').waitFor();
+		await dock.locator('body[data-accent=white]').waitFor();
 		await until(async()=>await dock.locator('#prompt').inputValue()==='Add a filter for recent changes.','unsent draft');
 		await capture('editor-dark');
 		await dock.locator('#dockNew').click();

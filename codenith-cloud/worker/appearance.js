@@ -1,19 +1,19 @@
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 export const appearanceCss = String.raw`
-:root[data-accent=forest] { --light-accent:#416b32; --dark-accent:#a5d995; }
+:root[data-accent=white] { --light-accent:#202020; --dark-accent:#ffffff; }
 :root[data-accent=teal] { --light-accent:#00736d; --dark-accent:#71d7c9; }
 :root[data-accent=blue] { --light-accent:#245fbe; --dark-accent:#91baff; }
-:root[data-accent=violet] { --light-accent:#7142ac; --dark-accent:#c6a6ff; }
+:root[data-accent=slate] { --light-accent:#465568; --dark-accent:#bcc9d8; }
 :root[data-accent=rose] { --light-accent:#ac365e; --dark-accent:#ff9fbb; }
 :root[data-accent=amber] { --light-accent:#93550b; --dark-accent:#ffc273; }
 :root[data-accent] {
-	color-scheme:dark; --bg:#191b19; --ink:#f0f3ef; --dim:#a5afa3; --side:#202320; --panel:#242724; --line:#393f39;
+	color-scheme:dark; --bg:#181818; --ink:#f5f5f5; --dim:#a6a6a6; --side:#202020; --panel:#242424; --line:#393939;
 	--accent:var(--dark-accent); --mint:var(--accent); --teal:var(--accent); --muted:var(--dim);
 	--tint:color-mix(in srgb,var(--accent) 12%,transparent); --danger:#ffaea6;
 	font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; color:var(--ink); background:var(--bg);
 }
 :root.light[data-accent] {
-	color-scheme:light; --bg:#fafbf8; --ink:#202c1d; --dim:#637060; --side:#eff1ed; --panel:#fff; --line:#d9ded6;
+	color-scheme:light; --bg:#ffffff; --ink:#202020; --dim:#646464; --side:#f5f5f5; --panel:#fff; --line:#dedede;
 	--accent:var(--light-accent); --danger:#a13328;
 }
 [data-accent] :focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -77,7 +77,7 @@ export const appearanceCss = String.raw`
 @media(forced-colors:active){[data-accent] :focus-visible { outline:2px solid Highlight; }}
 `;
 
-export const appearanceControls = String.raw`<div class="look-picker" role="group" aria-label="Appearance"><select id="uiMode" aria-label="Color mode"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select><select id="uiAccent" aria-label="Accent color"><option value="forest">Forest</option><option value="teal">Teal</option><option value="blue">Blue</option><option value="violet">Violet</option><option value="rose">Rose</option><option value="amber">Amber</option></select></div>`;
+export const appearanceControls = String.raw`<div class="look-picker" role="group" aria-label="Appearance"><select id="uiMode" aria-label="Color mode"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select><select id="uiAccent" aria-label="Accent color"><option value="white">White</option><option value="teal">Teal</option><option value="blue">Blue</option><option value="slate">Slate</option><option value="rose">Rose</option><option value="amber">Amber</option></select></div>`;
 
 export const appearanceScript = String.raw`(() => {
 	const root = document.documentElement;
@@ -92,7 +92,7 @@ export const appearanceScript = String.raw`(() => {
 	function restore(value) {
 		const [shade, color] = (value || '').split('/');
 		mode.value = [...mode.options].some(option => option.value === shade) ? shade : 'auto';
-		accent.value = [...accent.options].some(option => option.value === color) ? color : 'forest';
+		accent.value = [...accent.options].some(option => option.value === color) ? color : 'white';
 		apply();
 	}
 	function save() {

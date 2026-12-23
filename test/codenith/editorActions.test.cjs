@@ -170,10 +170,10 @@ test('VS Code settings migration ignores executable, private and malformed prefe
 });
 
 test('appearance migration bounds accents and keeps custom colors independent', () => {
-	for (const accent of ['forest','blue','teal','violet','amber','rose']) {
+	for (const accent of ['white','blue','teal','slate','amber','rose']) {
 		assert.equal(normalizeAppearance({accent}).accent, accent);
 	}
-	for (const accent of ['constructor','__proto__','violet;url(x)',true,null]) {
+	for (const accent of ['forest','violet','constructor','__proto__','slate;url(x)',true,null]) {
 		assert.equal(normalizeAppearance({accent}).accent, undefined);
 	}
 	assert.equal(normalizeAppearance({separateEditor:true}).separateEditor,true);

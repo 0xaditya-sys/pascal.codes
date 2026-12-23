@@ -10,10 +10,10 @@ export interface Palette {
 }
 
 export const accentColors = {
-	forest: { light: '#416b32', dark: '#a5d995' },
+	white: { light: '#202020', dark: '#ffffff' },
 	teal: { light: '#00736d', dark: '#71d7c9' },
 	blue: { light: '#245fbe', dark: '#91baff' },
-	violet: { light: '#7142ac', dark: '#c6a6ff' },
+	slate: { light: '#465568', dark: '#bcc9d8' },
 	rose: { light: '#ac365e', dark: '#ff9fbb' },
 	amber: { light: '#93550b', dark: '#ffc273' }
 } as const;

@@ -529,13 +529,13 @@ test('home, split workspace and accent changes preserve the thread and draft',as
 	await page.fill('#prompt','Keep this draft');
 	await page.click('#appearance');
 	await page.check('[value=paper]');
-	await page.check('#accents [value=violet]');
+	await page.check('#accents [value=slate]');
 	await page.uncheck('#matchEditor');
 	const color=()=>page.locator('body').evaluate(el=>getComputedStyle(el).getPropertyValue('--accent').trim());
-	assert.equal(await color(),'#7142ac');
+	assert.equal(await color(),'#465568');
 	await page.click('#saveLook');
 	const appearance=await page.evaluate(()=>window.sent.at(-1).appearance);
-	assert.equal(appearance.accent,'violet');
+	assert.equal(appearance.accent,'slate');
 	assert.equal(appearance.separateEditor,true);
 	await page.click('#splitTab');
 	assert.equal(await page.evaluate(()=>window.sent.at(-1).type),'splitWorkspace');
@@ -547,7 +547,7 @@ test('home, split workspace and accent changes preserve the thread and draft',as
 	assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'thread',id:'one'});
 	await page.setViewportSize({width:1240,height:780});
 	await publishState(page,{...sampleState,coding:false,appearance:{...appearance,theme:'graphite'}});
-	assert.equal(await color(),'#c6a6ff');
+	assert.equal(await color(),'#bcc9d8');
 	await page.click('#inbox');
 	assert.deepEqual(await page.locator('#threads .info span').allTextContents(),['Fix keyboard navigation']);
 	assert.deepEqual(errors,[]);

@@ -18,7 +18,7 @@ async function appearanceSmoke(browser) {
 	await page.goto(require('node:url').pathToFileURL(file).href);
 	await page.locator('#start').waitFor();
 	const swatches = await page.locator('#uiAccent option').evaluateAll(items=>items.map(option=>option.value));
-	assert.deepEqual(swatches,['forest','teal','blue','violet','rose','amber']);
+	assert.deepEqual(swatches,['white','teal','blue','slate','rose','amber']);
 	for (const mode of ['light','dark']) {
 		await page.selectOption('#uiMode',mode);
 		const colors = new Set();
@@ -28,14 +28,14 @@ async function appearanceSmoke(browser) {
 			colors.add(color);
 		}
 		assert.equal(colors.size,6);
-		await page.selectOption('#uiAccent',mode==='light'?'forest':'blue');
+		await page.selectOption('#uiAccent','white');
 		await page.screenshot({path:'appearance-shots/web-'+mode+'.png'});
 	}
 	await page.goto('http://127.0.0.1:5164/');
 	await page.locator('#compose').waitFor();
 	for (const mode of ['light','dark']) {
 		await page.selectOption('#uiMode',mode);
-		await page.selectOption('#uiAccent',mode==='light'?'forest':'violet');
+		await page.selectOption('#uiAccent','white');
 		await page.screenshot({path:'appearance-shots/cloud-'+mode+'.png'});
 	}
 	await page.close();

@@ -877,7 +877,7 @@
 		const body = document.body;
 		const custom = look.theme === 'custom' && validPalette(look.colors);
 		body.dataset.theme = look.theme === 'custom' && !custom ? 'graphite' : look.theme;
-		body.dataset.accent = look.accent || 'forest';
+		body.dataset.accent = look.accent || 'white';
 		body.dataset.font = look.font || 'system';
 		for (const key of colors) { body.style.setProperty('--custom-' + key, custom ? look.colors[key] : ''); }
 		body.classList.toggle('wide-look', !!look.wide);
@@ -887,7 +887,7 @@
 		resize();
 	}
 	function setLook(look) {
-		for (const radio of accents) { radio.checked = radio.value === (look.accent || 'forest'); }
+		for (const radio of accents) { radio.checked = radio.value === (look.accent || 'white'); }
 		$('matchEditor').checked = !look.separateEditor;
 		for (const radio of palettes) { radio.checked = radio.value === look.theme; }
 		$('lookSize').value = String(look.size);
@@ -903,7 +903,7 @@
 		const look = { theme: palettes.find(radio => radio.checked)?.value || 'graphite', size: Number($('lookSize').value),
 			compact: $('lookCompact').checked, reducedMotion: $('lookMotion').checked };
 		const accent = accents.find(radio => radio.checked)?.value;
-		if (accent && accent !== 'forest') { look.accent = accent; }
+		if (accent && accent !== 'white') { look.accent = accent; }
 		if (!$('matchEditor').checked) { look.separateEditor = true; }
 		if ($('lookWide').checked) { look.wide = true; }
 		if ($('lookChord').checked) { look.chord = true; }
