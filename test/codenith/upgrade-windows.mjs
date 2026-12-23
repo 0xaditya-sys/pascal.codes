@@ -14,7 +14,7 @@ const hash = createHash('sha256');
 for await (const bytes of createReadStream(installer)) { hash.update(bytes); }
 const name = basename(installer);
 const url = 'https://github.com/0xaditya-sys/pascal.codes/releases/download/v' + version + '/' + name;
-const release = { tag_name:'v'+version, draft:false, prerelease:true, assets:[{
+const release = { tag_name:'v'+version, draft:false, prerelease:version.includes('-preview.'), assets:[{
 	name, state:'uploaded', browser_download_url:url, size:statSync(installer).size, digest:'sha256:'+hash.digest('hex')
 }] };
 let quit, pid;

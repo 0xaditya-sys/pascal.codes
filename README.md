@@ -4,21 +4,39 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 ## Downloads
 
-[Windows setup, portable, Web, Cloud and Review](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.8) · [All GitHub releases and checksums](https://github.com/0xaditya-sys/pascal.codes/releases)
+[Windows setup, portable, Web, Cloud and Review](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0) · [All GitHub releases and checksums](https://github.com/0xaditya-sys/pascal.codes/releases)
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 stable in development
+## 1.0.0
 
-Preview 8 remains the downloadable prerelease. The development branch targets 1.0.0. No stable 1.0.0 installer has been published.
+[Windows user setup](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0/Codenith-1.0.0-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0/Codenith-1.0.0-windows-x64.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0/SHA256SUMS.txt)
 
-The Windows updater on main rechecks downloaded setup files in 1 MiB chunks at shutdown. Run `node --test test/codenith/updates.test.cjs` to check the simulated Preview 8 to stable transition, stable channel filtering, truncation and changes in the final partial block. The separate public Windows check starts from Preview 7 and verifies a real release download without running the installer.
+### Workspace
 
-### Release readiness
+Choose **Agent**, **Split** or **Editor** in the title bar. White replaces Forest as the default accent. Existing Forest and Violet preferences fall back to White. On light surfaces the controls use dark text and outlines. Use Appearance to change the accent, palette or editor behavior.
 
-- Repeat the Windows installer, desktop integration and public download checks using the published Preview 8 installer as the starting point for the next upgrade.
-- Review the missed cap regression and the false alarm on the clean shipping example from the [Preview 8 model evaluation](https://github.com/0xaditya-sys/pascal.codes/actions/runs/51277871553). The local 7B reviewer detected five of six regressions and correctly accepted five of six clean examples.
-- Check nested project command discovery, rule matching, extension compatibility, signing and recovery before making broader compatibility claims. Test real provider credentials and payment flows separately from local fixtures.
+### Project conventions
+
+In a trusted local project, create a file such as `.cursor/rules/frontend.mdc` or `.codenith/rules/frontend.mdc`.
+
+```md
+---
+globs: ["src/**/*.{ts,tsx}", "ui/**/*.js"]
+alwaysApply: false
+---
+Keep component props explicit. Include an accessibility check when changing a form.
+```
+
+The desktop model reads matching rules for attached files, file context, search matches and subsequent file reads. A rule with `alwaysApply: true` applies without a file match. Supported glob forms include comma-separated patterns, inline lists and simple YAML lists. Manual rules remain available in `/commands`. Activity shows the paths of applied rules. Root AGENTS.md remains supported. Review project content before trusting a repository. Matching text can be sent to your selected model.
+
+Use `/commands` to browse commands and rules, or type `/team/audit Check the release notes` to insert `.cursor/commands/team/audit.md` or `.codenith/commands/team/audit.md` with your additional request. A picker disambiguates duplicate names. Review the draft before sending. Subfolders under commands and rules can be eight levels deep. Names use letters, digits, underscores and hyphens. The picker limits discovery to 256 files and 256 folders. Exclusions and link checks apply. Automatic rule context is capped at 6,000 characters per rule and 12,000 characters per turn. Full YAML evaluation, model-selected rules and arbitrary executable commands are outside this implementation.
+
+### Review and updates
+
+The local PR reviewer supplies numeric examples around supported JavaScript and TypeScript comparisons and min/max bounds. It never executes the patch. Model findings need human review. See the [review guide](build/codenith/REVIEW.md).
+
+Windows User Setup upgrades from Preview 8. Stable installations select stable releases automatically. The updater rechecks setup files in 1 MiB chunks at exit. The portable version updates manually. Verify SHA256SUMS.txt before installing. Check the release notes for the actual signing status. The Windows build can sign the app and installer using the GitHub Actions secrets WINDOWS_CERTIFICATE_BASE64 and WINDOWS_CERTIFICATE_PASSWORD. Missing credentials allow an unsigned build for this release. A failed signing or verification step blocks publication. For rollback, back up your profile and reinstall an earlier verified package.
 
 ## 1.0.0 Preview 8
 
