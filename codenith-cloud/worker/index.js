@@ -1,4 +1,4 @@
-import { appearanceControls, appearanceCss, appearanceScript } from './appearance.js';
+import { appearanceControls, appearanceCss, appearanceScript, workspaceMark } from './appearance.js';
 import { liveApp, viewer, devices, notifyDevices, pushWorker } from './companion.js';
 import { mobilePage } from './mobile.js';
 import { operations, operationsScript } from './operations.js';
@@ -1304,7 +1304,7 @@ ${appearanceCss}
 </head>
 <body>
 <aside id="rail">
- <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
+ <div class="logo">${workspaceMark}Codenith <span>Cloud</span></div>
  <button id="fresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8-4 1Z"/></svg> New task</button>
  <button id="mobileOpen">Mobile &amp; live apps ↗</button>
  <button id="syncOpen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></svg> Thread sync</button>
@@ -1321,6 +1321,7 @@ ${appearanceCss}
  <div class="bar"><button id="menu" aria-label="Toggle workspaces"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg></button><strong id="title">New task</strong>${appearanceControls}<small id="rev"></small><button id="save" class="primary" hidden>Save</button></div>
  <div role="status" id="notice"></div>
  <section id="home" hidden>
+  ${workspaceMark}
   <h1><span>Welcome back</span>What should we code next?</h1>
   <form id="compose">
    <textarea id="prompt" aria-label="Task description" placeholder="Describe a task" maxlength="2000" required></textarea>

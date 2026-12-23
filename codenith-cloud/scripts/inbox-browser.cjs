@@ -6,6 +6,42 @@
 const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 
+async function appearanceSmoke(browser) {
+	const {appearanceControls, appearanceCss, appearanceScript, workspaceMark} = await import('../worker/appearance.js');
+	const file = require('node:path').resolve(__dirname, '../../codenith-web/index.html');
+	const html = require('node:fs').readFileSync(file, 'utf8').replaceAll('\r\n','\n');
+	for (const part of [appearanceControls, appearanceCss, appearanceScript, workspaceMark]) {
+		assert.ok(html.includes(part.trim()), 'Offline Web is out of sync with the shared appearance controls');
+	}
+	const page = await browser.newPage({viewport:{width:1280,height:860}});
+	page.setDefaultTimeout(5000);
+	await page.goto(require('node:url').pathToFileURL(file).href);
+	await page.locator('#start').waitFor();
+	const swatches = await page.locator('#uiAccent option').evaluateAll(items=>items.map(option=>option.value));
+	assert.deepEqual(swatches,['forest','teal','blue','violet','rose','amber']);
+	for (const mode of ['light','dark']) {
+		await page.selectOption('#uiMode',mode);
+		const colors = new Set();
+		for (const accent of swatches) {
+			await page.selectOption('#uiAccent',accent);
+			const color = await page.locator('#import').evaluate(btn=>getComputedStyle(btn).backgroundColor);
+			colors.add(color);
+		}
+		assert.equal(colors.size,6);
+		await page.selectOption('#uiAccent',mode==='light'?'forest':'blue');
+		await page.screenshot({path:'appearance-shots/web-'+mode+'.png'});
+	}
+	await page.goto('http://127.0.0.1:5164/');
+	await page.locator('#compose').waitFor();
+	for (const mode of ['light','dark']) {
+		await page.selectOption('#uiMode',mode);
+		await page.selectOption('#uiAccent',mode==='light'?'forest':'violet');
+		await page.screenshot({path:'appearance-shots/cloud-'+mode+'.png'});
+	}
+	await page.close();
+	console.log('PASS appearance parity across Cloud and offline Web, six distinct accents in each mode');
+}
+
 async function teamSmoke(browser) {
 	const {database}=await import('./test-db.mjs');
 	const {default:app}=await import('../worker/index.js');
@@ -236,6 +272,12 @@ async function companionSmoke(browser) {
 	await page.selectOption('#space',space);
 	await page.locator('#note').filter({hasText:'Revision 1'}).waitFor();
 	await page.click('#newTask summary');
+	if (process.env.CODENITH_UI_SHOTS) {
+		for (const mode of ['dark','light']) {
+			await page.selectOption('#uiMode',mode);
+			await page.screenshot({path:'appearance-shots/companion-'+mode+'.png'});
+		}
+	}
 	await page.selectOption('#kind','tidy');
 	await page.click('#run');
 	await page.getByRole('button',{name:'Cancel job'}).first().waitFor();
@@ -293,6 +335,7 @@ async function smoke() {
 		const errors = [];
 		page.setDefaultTimeout(10000);
 		page.on('pageerror', error => errors.push(error.message));
+		if (process.env.CODENITH_UI_SHOTS) { await appearanceSmoke(browser); }
 		await page.goto('http://127.0.0.1:5164/');
 		await page.selectOption('#uiMode','light');
 		await page.selectOption('#uiAccent','amber');

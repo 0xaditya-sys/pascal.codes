@@ -51,6 +51,22 @@ export const appearanceCss = String.raw`
 [data-accent] #open,[data-accent] #blankDraft { border-radius:24px; }
 [data-accent] #blankDraft { border-style:dashed; margin-top:22px; }
 [data-accent] #menu { border:0; }
+
+[data-accent] .codenith-mark { width:24px; height:27px; color:var(--accent); flex:none; vertical-align:middle; }
+[data-accent] :is(#home,#start)>.codenith-mark { width:48px; height:54px; display:block; margin:0 auto 16px; }
+[data-accent] #start h1 { margin-top:0; }
+[data-accent] aside { border-right:1px solid var(--line); }
+[data-accent] aside .logo, [data-accent] aside .brand { font-weight:650; letter-spacing:-.45px; font-size:18px; }
+[data-accent] #home { padding-top:clamp(32px,10vh,130px); }
+[data-accent] #compose #create { border:1px solid var(--line); border-radius:50%; }
+[data-accent] #compose #target { border:0; color:var(--dim); }
+[data-accent] #compose button svg { color:inherit; }
+[data-accent] .item { padding-inline:12px; }
+[data-accent] textarea:not(#prompt):not(#paste):not(#draft) { background:var(--panel); }
+[data-accent] :is(#new,#fresh,#mobileOpen,#settingsButton,.launchAgent,#threads button) { border-color:transparent; }
+[data-accent] button:not(.primary):enabled:hover { background:var(--tint); }
+[data-accent] :is(.bar,header) .look-picker { box-shadow:0 1px 3px #00000006; }
+@media(max-height:610px){[data-accent] :is(#home,#start)>.codenith-mark { display:none; }}
 @media(max-width:720px){
 	[data-accent] .status { display:none; }
 	[data-accent] .bar { padding-inline:6px; gap:4px; flex-wrap:wrap; }
@@ -91,3 +107,5 @@ export const appearanceScript = String.raw`(() => {
 	});
 })();
 `;
+
+export const workspaceMark = String.raw`<svg class="codenith-mark" aria-hidden="true" viewBox="0 0 40 44"><g fill="currentColor" stroke="none"><path d="M4 12 20 2l16 10-8 5-8-5-8 5z"/><path opacity=".8" d="M3 14 11 19v9l-8 5z"/><path opacity=".55" d="m5 35 8-5 7 4 8-5 8 5-16 9z"/><path opacity=".9" d="m15 22 7-5 8 5-8 5z"/></g></svg>`;

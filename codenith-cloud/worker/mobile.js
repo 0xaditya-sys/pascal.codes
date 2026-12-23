@@ -1,4 +1,4 @@
-import { appearanceControls, appearanceCss, appearanceScript } from './appearance.js';
+import { appearanceControls, appearanceCss, appearanceScript, workspaceMark } from './appearance.js';
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 export const mobilePage = String.raw`<!doctype html>
 <html lang="en"><head>
@@ -29,7 +29,7 @@ ${appearanceCss}
 [data-accent] .look-picker { margin-left:0; }
 [data-accent] .look-picker select { min-height:38px; }
 </style></head><body>
-<header><strong><span>◈</span> Codenith</strong><a href="/">Full workspace ↗</a> ${appearanceControls}</header>
+<header><strong>${workspaceMark} Codenith</strong><a href="/">Full workspace ↗</a> ${appearanceControls}</header>
 <label>Cloud workspace<select id="space" aria-label="Cloud workspace"></select></label>
 <nav aria-label="Companion"><button data-tab="tasks" aria-pressed="true">Agents</button><button data-tab="apps">Live apps</button><button data-tab="alerts">Alerts</button></nav>
 <output id="note" role="status"></output>
