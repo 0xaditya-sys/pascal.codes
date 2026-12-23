@@ -1,6 +1,6 @@
 # Codenith
 
-Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
+Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **Agent**, **Split** and **Editor** controls live in the title bar. The desktop app includes the model client, workspace tools, editor integrations and review UI. No separate Codenith extension or marketplace account is needed.
 
 ## Downloads
 
@@ -9,6 +9,14 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
 ## 1.0.0 Preview 7 in development
+
+### Workspace and appearance
+
+Use **Agent** to start a conversation, search threads or review the inbox. **Split** keeps the agent on the left beside the file explorer and code editor. It needs at least 960 pixels of window width for the three panes. **Editor** keeps the assistant in the editor sidebar. Unsent text follows you across modes.
+
+In **Settings → Appearance**, choose Light or Dark and pick Forest, Teal, Blue, Violet, Rose or Amber. Turn off editor theme matching to keep your existing code theme. Midnight, high contrast and custom palettes remain available.
+
+Cloud, the mobile companion and offline Web have a color mode and accent picker. System mode follows your device. The picker saves only the mode and accent in local browser storage when available. These changes are in development and are separate from the Preview 6 downloads.
 
 ### Windows setup and updates
 

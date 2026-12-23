@@ -1,3 +1,4 @@
+import { appearanceControls, appearanceCss, appearanceScript } from './appearance.js';
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 const sql = (db, query, ...values) => db.prepare(query).bind(...values);
 const active = (db, owner, space) => sql(db,
@@ -45,10 +46,13 @@ export async function liveApp(db, user, input, current, { json, requireValue: ch
 export function viewer(epoch) {
 	const policy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 	const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-	<title>Live preview · Codenith</title><style>body{margin:0;display:grid;grid-template-rows:auto 1fr;height:100dvh;background:#16191e;color:#eaf2f4;font:14px system-ui}header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 16px}output{color:#98dbc3}button{margin-left:auto;padding:8px;border-radius:8px}iframe{width:100%;height:100%;border:0;background:white}</style></head>
-	<body><header><strong>Codenith · Live app</strong><output>Opening…</output><button>Refresh</button></header>
+	<title>Live preview · Codenith</title><style>body{margin:0;display:grid;grid-template-rows:auto 1fr;height:100dvh;background:#16191e;color:#eaf2f4;font:14px system-ui}header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 16px}output{color:#98dbc3}button{margin-left:auto;padding:8px;border-radius:8px}iframe{width:100%;height:100%;border:0;background:white}
+${appearanceCss}
+[data-accent] button { background:var(--panel); cursor:pointer; }\n</style></head>
+	<body><header><strong>Codenith · Live app</strong><output>Opening…</output><button>Refresh</button>${appearanceControls}</header>
 	<iframe title="Shared app" referrerpolicy="no-referrer" sandbox="allow-scripts" hidden></iframe>
 	<script>
+	${appearanceScript}
 	const app=document.querySelector('iframe'), statusLine=document.querySelector('output'), token=location.hash.slice(1);
 	let version=0, pending=false, timer, expiry;
 	function clear(reason){clearTimeout(expiry);app.hidden=true;app.removeAttribute('srcdoc');version=0;statusLine.textContent=reason;}

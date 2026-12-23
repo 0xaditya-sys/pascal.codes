@@ -153,3 +153,28 @@ test('offline Web allows only its bundled CSS and script and rejects injected in
 	await page.click('#blankDraft',{timeout:5000});
 	assert.equal(await page.isVisible('#composer'),true);
 });
+
+test('offline appearance follows the system, preserves drafts and remembers explicit choices', async ctx => {
+	const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+	ctx.after(() => browser.close());
+	const page = await browser.newPage({ offline: true, viewport: { width: 375, height: 760 }, colorScheme: 'dark' });
+	page.setDefaultTimeout(5000);
+	await page.goto(pathToFileURL(join(__dirname, '../../codenith-web/index.html')).href);
+	const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+	assert.equal(await accent(), '#a5d995');
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.locator('html.light').waitFor();
+	assert.equal(await accent(), '#416b32');
+	await page.click('#blankDraft');
+	await page.fill('#draft', 'Review the sidebar');
+	await page.selectOption('#uiMode', 'dark');
+	await page.selectOption('#uiAccent', 'rose');
+	assert.equal(await accent(), '#ff9fbb');
+	await page.selectOption('#uiMode', 'light');
+	assert.equal(await accent(), '#ac365e');
+	assert.equal(await page.inputValue('#draft'), 'Review the sidebar');
+	await page.reload();
+	assert.equal(await page.inputValue('#uiMode'), 'light');
+	assert.equal(await page.inputValue('#uiAccent'), 'rose');
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});

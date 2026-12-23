@@ -1,3 +1,4 @@
+import { appearanceControls, appearanceCss, appearanceScript } from './appearance.js';
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 export const mobilePage = String.raw`<!doctype html>
 <html lang="en"><head>
@@ -19,8 +20,16 @@ article,details,dialog{padding:15px;border-radius:16px;background:#191d23;border
 dialog{margin:auto;width:min(680px,96vw);max-height:90dvh}dialog::backdrop{background:#000b}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;font:13px/1.6 ui-monospace,monospace;background:#101215;padding:12px;border-radius:8px;max-height:50vh;overflow:auto}
 .tag{color:var(--teal);margin-left:auto;font-size:13px}.bad{color:#ffab9e}.actions{position:sticky;bottom:-15px;background:#191d23;padding-block:10px}
+
+${appearanceCss}
+[data-accent] :is(article,details,dialog,.actions,button:not(.primary),textarea) { background:var(--panel); color:var(--ink); }
+[data-accent] header { padding:12px; border-radius:14px; }
+[data-accent] nav button[aria-pressed=true] { color:var(--accent); background:var(--tint); }
+[data-accent] pre { background:var(--side); color:var(--ink); }
+[data-accent] .look-picker { margin-left:0; }
+[data-accent] .look-picker select { min-height:38px; }
 </style></head><body>
-<header><strong><span>◈</span> Codenith</strong><a href="/">Full workspace ↗</a></header>
+<header><strong><span>◈</span> Codenith</strong><a href="/">Full workspace ↗</a> ${appearanceControls}</header>
 <label>Cloud workspace<select id="space" aria-label="Cloud workspace"></select></label>
 <nav aria-label="Companion"><button data-tab="tasks" aria-pressed="true">Agents</button><button data-tab="apps">Live apps</button><button data-tab="alerts">Alerts</button></nav>
 <output id="note" role="status"></output>
@@ -45,6 +54,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;font:13px/1.6 ui-mono
 <dialog id="review"><h2>Review proposal</h2><div id="diff"></div><div class="row actions"><button id="close">Back</button><button id="reject">Reject</button><button id="apply" class="primary">Apply to Cloud</button></div></dialog>
 <script>
 'use strict';
+${appearanceScript}
 const $=id=>document.getElementById(id), note=text=>$('note').textContent=text;
 const make=(tag,text,cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
 const action=(text,fn)=>{const b=make('button',text);b.onclick=fn;return b;};

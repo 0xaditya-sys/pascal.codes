@@ -228,6 +228,11 @@ async function companionSmoke(browser) {
 	const files={'index.html':file,'main.js':'demo   \n'};
 	const space=(await post({action:'create',name:'Companion',files})).id;
 	await page.goto(root+'/companion/');
+	await page.selectOption('#uiMode','dark');
+	await page.selectOption('#uiAccent','teal');
+	assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()),'#71d7c9');
+	await page.selectOption('#uiMode','light');
+	assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()),'#00736d');
 	await page.selectOption('#space',space);
 	await page.locator('#note').filter({hasText:'Revision 1'}).waitFor();
 	await page.click('#newTask summary');
@@ -289,6 +294,12 @@ async function smoke() {
 		page.setDefaultTimeout(10000);
 		page.on('pageerror', error => errors.push(error.message));
 		await page.goto('http://127.0.0.1:5164/');
+		await page.selectOption('#uiMode','light');
+		await page.selectOption('#uiAccent','amber');
+		await page.reload();
+		assert.equal(await page.inputValue('#uiMode'),'light');
+		assert.equal(await page.inputValue('#uiAccent'),'amber');
+		assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()),'#93550b');
 		await page.click('#billingOpen');
 		page.once('dialog',dialog=>dialog.accept());
 		await page.getByRole('button',{name:'Start sandbox subscription'}).click();

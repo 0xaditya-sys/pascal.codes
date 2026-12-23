@@ -1,3 +1,4 @@
+import { appearanceControls, appearanceCss, appearanceScript } from './appearance.js';
 import { liveApp, viewer, devices, notifyDevices, pushWorker } from './companion.js';
 import { mobilePage } from './mobile.js';
 import { operations, operationsScript } from './operations.js';
@@ -1112,9 +1113,12 @@ export default {
 };
 
 const closedPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Codenith · Account deleted</title><style>body{background:#151515;color:white;font:16px/1.6 system-ui;margin:16vh auto;max-width:36rem;padding:24px}button{font:inherit;padding:10px 16px;border:0;border-radius:9px;cursor:pointer}</style>
-<h1>Account deleted</h1><p>Your saved Codenith Cloud data has been removed. Local projects and external services are unchanged.</p>
+<title>Codenith · Account deleted</title><style>body{background:#151515;color:white;font:16px/1.6 system-ui;margin:16vh auto;max-width:36rem;padding:24px}button{font:inherit;padding:10px 16px;border:0;border-radius:9px;cursor:pointer}
+${appearanceCss}
+</style>
+${appearanceControls}<h1>Account deleted</h1><p>Your saved Codenith Cloud data has been removed. Local projects and external services are unchanged.</p>
 <button>Create a new account</button><p role="status"></p><script>
+${appearanceScript}
 document.querySelector('button').onclick=async()=>{
  try {
   const result=await fetch('/reopen',{method:'POST',headers:{'x-codenith-epoch':'__ACCOUNT_EPOCH__','x-codenith-reopen':'create'}});
@@ -1294,13 +1298,15 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 #teamPanel select,#teamPanel input{padding:8px;max-width:100%}
 #inviteCode,#teamSelect{width:100%}
 #teamNote{color:var(--mint)}
+
+${appearanceCss}
 </style>
 </head>
 <body>
 <aside id="rail">
  <div class="logo"><svg viewBox="0 0 32 32"><path id="mark" d="M26 9 16 3 5 9v14l11 6 10-6M13 12l-4 4 4 4m7-8 4 4-4 4"/></svg>Codenith <span>Cloud</span></div>
  <button id="fresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8-4 1Z"/></svg> New task</button>
- <button id="mobileOpen" onclick="window.open('/companion/','_blank','noopener')">Mobile &amp; live apps ↗</button>
+ <button id="mobileOpen">Mobile &amp; live apps ↗</button>
  <button id="syncOpen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></svg> Thread sync</button>
  <button id="threads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg> Desktop threads</button>
  <a class="launchAgent" target="_blank" rel="noopener noreferrer" href="https://github.com/0xaditya-sys/pascal.codes/actions/workflows/codenith-autonomous.yml" title="Run an autonomous task in the public pascal.codes repository"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4"/></svg> Cloud agents ↗</a>
@@ -1312,10 +1318,10 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
  <footer><div id="healthBadge">Checking cloud…</div><button id="settingsButton"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 21a8 7 0 0 1 16 0M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/></svg> Account</button><div id="account"></div><a id="signout" target="_top" href="/signout-with-chatgpt?return_to=%2F">Sign out</a></footer>
 </aside>
 <main>
- <div class="bar"><button id="menu" aria-label="Toggle workspaces"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg></button><strong id="title">New task</strong><button id="theme" aria-label="Toggle theme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"/></svg></button><small id="rev"></small><button id="save" class="primary" hidden>Save</button></div>
+ <div class="bar"><button id="menu" aria-label="Toggle workspaces"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg></button><strong id="title">New task</strong>${appearanceControls}<small id="rev"></small><button id="save" class="primary" hidden>Save</button></div>
  <div role="status" id="notice"></div>
  <section id="home" hidden>
-  <h1>What should we code next?</h1>
+  <h1><span>Welcome back</span>What should we code next?</h1>
   <form id="compose">
    <textarea id="prompt" aria-label="Task description" placeholder="Describe a task" maxlength="2000" required></textarea>
    <div class="row">
@@ -1555,6 +1561,7 @@ dialog,.jobs,#code{background:var(--side);color:var(--ink)}dialog{border-radius:
 <dialog id="review"><strong>Review proposed changes</strong><div id="patch"></div><div class="row"><button id="close">Keep unchanged</button><button id="apply" class="primary">Apply changes</button></div></dialog>
 <script>
 'use strict';
+${appearanceScript}
 const $ = id => document.getElementById(id);
 let state, active, dirty = false, busy = false, timer;
 const labels = { audit:'Scan', tidy:'Whitespace', replace:'Replace', gemini:'AI review' };
@@ -2023,7 +2030,7 @@ $('copyCommand').onclick=async()=>{
  try{await navigator.clipboard.writeText($('install').value);$('copyCommand').textContent='Copied';}
  catch{$('copyCommand').textContent='Select and copy the command above';}
 };
-$('theme').onclick=()=>document.documentElement.classList.toggle('light');
+$('mobileOpen').onclick=()=>window.open('/companion/','_blank','noopener');
 
 function update(data, path, home=false) {
  state = data;
