@@ -15,7 +15,7 @@ export interface Edit {
 	state: 'pending' | 'applied' | 'rejected' | 'restored';
 }
 
-export const checks = ['npm test', 'npm run lint', 'npm run typecheck', 'npm run build', 'node --test', 'python -m pytest', 'python3 -m pytest', 'cargo test', 'go test ./...'] as const;
+export const checks = ['npm test', 'npm run lint', 'npm run typecheck', 'npm run build', 'node --test', 'node --test --experimental-test-coverage', 'python -m pytest', 'python3 -m pytest', 'cargo test', 'go test ./...'] as const;
 export type CheckCommand = typeof checks[number];
 export type AgentMode = 'agent' | 'ask' | 'plan' | 'debug';
 
@@ -56,6 +56,9 @@ export function validRequestLimit(value: number): boolean {
 }
 
 export interface Turn {
+	interrupted?: boolean;
+	/** In-flight, review-only changes. Only the local recovery snapshot may expose these as pending. */
+	journal?: Edit[];
 	checkpoint?: string;
 	workerOutcome?: 'completed' | 'failed' | 'stopped';
 	limitReached?: boolean;
@@ -111,6 +114,7 @@ export interface AgentRequest {
 }
 
 export interface AgentProgress {
+	journal?: Edit[];
 	usage?: RequestUsage;
 	call?: ToolCall;
 	requestId: string;

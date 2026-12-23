@@ -8,6 +8,18 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.1.0-preview.3
+
+[Preview downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.1.0-preview.3) · Agent checkpoints, parallel candidates and runtime checks
+
+Open the command palette in a trusted workspace.
+
+- **Continue Interrupted Task** starts a fresh request after you review pending proposals. The local journal recovers eligible changes up to one million characters within the workspace history budget. It never reruns tools or restores prior approvals. Reattach any special context.
+- **Restore Last Change Set** checks disk and editor versions before submitting one undoable bulk edit. Later manual edits block restoration. Use per-file recovery for new files.
+- **Reproduce, Repair and Verify** runs a check in an offline Docker copy. On failure, decide whether to share output for repair, then approve an isolated rerun. Select Node test coverage to capture execution evidence. The model cannot apply the fix directly.
+- **Find a Project Check by Goal** ranks allowed commands. Confirm the actual command before execution. **Edit and Implement Latest Plan** lets you revise the plan before starting work.
+- **Run Specialist Agents** starts up to three separate Git worktrees for investigation, implementation, testing or review. **Compare Two Implementations** sends one task to two selected models. Open each thread to test and choose a proposed patch. Worker worktrees are temporary and require a Git commit.
+
 ## 1.1.0-preview.2
 
 [Preview downloads](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.1.0-preview.2) · Repository search and instructions

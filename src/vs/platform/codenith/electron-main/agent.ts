@@ -117,6 +117,7 @@ export interface Task {
 	skill?: AgentRequest['skill'];
 	requestTool?: (index: number, input: string) => Promise<string | undefined>;
 	userRules?: string;
+	journal?: (edits: Edit[]) => void;
 	index?: SemanticIndex;
 	codeLookup?: CodeLookup;
 	context?: ContextItem[];
@@ -485,6 +486,9 @@ export async function runTask(task: Task): Promise<void> {
 					result = 'Proposed for review. Finish now if the task is complete.';
 				} else { result = 'Invalid action or plan mode. Use read, search or finish.'; }
 			} catch (error) { result = { error: error.message }; }
+			if (task.journal && (action?.action === 'replace' || action?.action === 'write')) {
+				task.journal([...staged.values()]);
+			}
 			messages.push({ role: 'user', content: JSON.stringify({ result, stepsLeft: turn.usage ? turn.usage.limit - turn.usage.used : 11 - i }) });
 		}
 		// A provider cannot know whether proposals were approved, written or tested.

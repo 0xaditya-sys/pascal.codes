@@ -18,6 +18,7 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { decodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
+import { goalScore } from '../../../../platform/codenith/common/checkGoals.js';
 import { byRelevance, changedIdentifier, Destination, destinations, Rename } from '../../../../platform/codenith/common/nextEdit.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
@@ -222,6 +223,13 @@ for (const [name, label, keybinding, editor] of [
 	['webHandoff', t("Copy for Web"), 0, false],
 	['ask', t("Ask About Selection"), KeyMod.CtrlCmd | KeyCode.KeyL, true],
 	['edit', t("Edit Selection with AI"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyK, true],
+	['comparePatches', t("Compare Two Implementations"), 0, false],
+	['specialists', t("Run Specialist Agents"), 0, false],
+	['implementPlan', t("Edit and Implement Latest Plan"), 0, false],
+	['resumeTask', t("Continue Interrupted Task"), 0, false],
+	['restoreBatch', t("Restore Last Change Set"), 0, false],
+	['debugLoop', t("Reproduce, Repair and Verify"), 0, false],
+	['runGoal', t("Find a Project Check by Goal"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyJ, false],
 	['personalRules', t("Edit Personal Coding Instructions"), 0, false],
 	['predictEdit', t("Jump to Predicted Edit"), KeyMod.Alt | KeyCode.BracketRight, true],
 	['nextEdit', t("Review Next Pending Edit"), KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.BracketRight, false],
@@ -827,6 +835,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 					if (!this.pendingBrowser) { void this.agent?.postMessage({ type: 'browser' }); }
 					break;
 				case 'newThread': this.select(); this.switchMode(true); break;
+				case 'comparePatches': await this.compareModels({ type: 'compare', id: this.current?.id }, true); break;
+				case 'specialists': await this.specialists(); break;
+				case 'implementPlan': await this.implementPlan(); break;
+				case 'resumeTask': await this.resumeTask(); break;
+				case 'restoreBatch': await this.restoreBatch(); break;
+				case 'debugLoop': await this.debugLoop(); break;
+				case 'runGoal': await this.checkGoal(); break;
 				case 'personalRules': {
 					const key = 'codenith.personalRules';
 					const value = await this.quick.input({ title: t("Personal coding instructions"), prompt: t("Shared with the model on coding tasks across projects. Clear to disable. Never include secrets."),
@@ -2563,7 +2578,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	}
 
 	/** Compare two read-only runs without forwarding either provider's answer to the other. */
-	private async compareModels(request: Request): Promise<void> {
+	private async compareModels(request: Request, implement = false): Promise<void> {
 		const parent = this.current;
 		const root = this.root;
 		const first = this.model;
@@ -2574,8 +2589,8 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		if (!active() || request.id !== parent?.id) { return; }
 		if (first.provider === 'local') { this.warn(t("Select a connected model before comparing.")); return; }
 		const prompt = (await this.quick.input({
-			title: t("Compare Models"), value: request.prompt?.slice(0, 4000),
-			prompt: t("Ask both models the same read-only question."),
+			title: implement ? t("Compare Two Implementations") : t("Compare Models"), value: request.prompt?.slice(0, 4000),
+			prompt: implement ? t("Describe the change. Both models may propose edits in separate threads.") : t("Ask both models the same read-only question."),
 			validateInput: async value => value.trim() && value.length <= 4000 ? undefined : t("Enter a question of up to 4,000 characters.")
 		}))?.trim();
 		if (!prompt || !active()) { return; }
@@ -2594,7 +2609,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const decision = await this.dialogs.confirm({
 			message: t("Compare {0} and {1}?", first.provider + '/' + first.name, second.provider + '/' + name),
 			detail: t("{0}\nFolder: {1}\nFiles: {2}\nSkill: {3}\n\nBoth models can read eligible saved Git files in separate worktrees. Neither receives the parent transcript or MCP tools. Up to {4} model requests across both runs. Cloud charges may apply.", prompt, root, files.join(', ') || '0', skill?.name ?? '—', this.maxCalls * 2),
-			primaryButton: t("Start Comparison")
+			primaryButton: implement ? t("Generate Two Patches") : t("Start Comparison")
 		});
 		if (!decision.confirmed || !active()) { return; }
 		const models = await Promise.all([first, second].map(item => withCredentials(item, key => this.secrets.get(key))));
@@ -2604,12 +2619,19 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			return;
 		}
 		const origin = parent ?? { id: generateUuid(), title: prompt.slice(0, 72), root, turns: [], when: Date.now() };
-		const report: Turn = { prompt, mode: 'ask', answer: '', steps: [t("Compare Models")], edits: [] };
+		const report: Turn = { prompt, mode: implement ? 'agent' : 'ask', answer: '', steps: [t("Compare Models")], edits: [] };
 		this.skill = undefined;
 		const controller = this.begin(origin, report);
 		try {
-			await this.startWorkers(origin, models.map(() => ({ prompt, readOnly: true })), models[0], files, skill, controller, { other: models[1], report });
-			report.answer = controller.token.isCancellationRequested ? t("Comparison stopped.") : t("Open either model thread to inspect its response.");
+			const alternatives = await this.startWorkers(origin, models.map(() => ({ prompt, readOnly: !implement })), models[0], files, skill, controller, { other: models[1], report });
+			report.answer = controller.token.isCancellationRequested ? t("Comparison stopped.") : !implement ? t("Open either model thread to inspect its response.") :
+				alternatives.map(child => {
+					const changes = child.turns.flatMap(item => item.edits);
+					return child.title + ' · ' + (changes.length ? changes.map(edit => {
+						const stats = lineStats(edit);
+						return edit.path + ' +' + stats.added + ' −' + stats.removed;
+					}).join(', ') : t("No proposed changes"));
+				}).join('\n') + '\n' + t("Open each worker to run isolated checks and review its proposal. Choose one implementation before applying changes.");
 		} finally {
 			this.finish(controller);
 		}
@@ -2757,7 +2779,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		return resolve(this.model);
 	}
 
-	private async send(prompt: string, check?: CheckResult, editOffset?: number, editFiles = false, resuming = false): Promise<void> {
+	private async send(prompt: string, check?: CheckResult, editOffset?: number, editFiles = false, resuming = false, recovery = false): Promise<void> {
 		this.checkWorkspace();
 		const mode = this.mode;
 		if (this.activeTask) { this.warn(t("Wait for the current request or stop it first.")); return; }
@@ -2766,13 +2788,14 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		}
 		const session: Session = this.current ?? { id: generateUuid(), title: prompt.split('\n')[0].slice(0, 72), when: Date.now(), root: this.root, turns: [] };
 		const history = session.turns.slice(-16).map(({ prompt, answer, sources }) => ({ prompt, answer, sources }));
-		const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode };
+		const turn: Turn = { prompt, steps: [], answer: '', edits: [], mode,
+			journal: !check && !editFiles && editOffset === undefined ? [] : undefined };
 		const snapshot = this.selection;
 		const selection = snapshot?.text ?? '';
 		const attachments = snapshot ? [snapshot.path, ...[...this.files].filter(path => path !== snapshot.path)] : [...this.files];
 		const skill = !editFiles && editOffset === undefined && !check ? this.skill : undefined;
 		if (skill) { this.skill = undefined; }
-		const catalog = this.automaticTools && mode === 'agent' && this.model.provider !== 'local' && !check && !editFiles && editOffset === undefined ? this.liveTools(skill) : [];
+		const catalog = !recovery && this.automaticTools && mode === 'agent' && this.model.provider !== 'local' && !check && !editFiles && editOffset === undefined ? this.liveTools(skill) : [];
 		const tools = catalog.length ? catalog.map(({ server, name, description, schema }) => ({ server, name, description, schema })) : undefined;
 		const context = [...this.extra.values()];
 		const problems = context.find(item => item.kind === 'problems');
@@ -2799,10 +2822,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const controller = this.begin(session, turn);
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
+			if (update.journal && turn.journal) { turn.journal = update.journal; this.saveHistory(); return; }
 			if (update.call) { void this.answerTool(update.call, catalog[update.call.index], session, controller); return; }
 			if (update.usage) { turn.usage = update.usage; this.publish(); return; }
 			turn.draft = update.draft;
-			if (update.step) { turn.steps.push(update.step); }
+			if (update.step) { turn.steps.push(update.step); if (turn.journal) { this.saveHistory(); } }
 			if (update.draft !== undefined && this.trust.isWorkspaceTrusted()) {
 				this.surfaces.forEach(surface => void surface.postMessage({ type: 'draft', id: session.id, text: update.draft }));
 			} else { this.publish(); }
@@ -2821,6 +2845,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		} catch (error) {
 			turn.answer = controller.token.isCancellationRequested ? t("Stopped. No edits applied.") : t("Request failed. {0}", error.message);
 		} finally {
+			if (!completed && !controller.token.isCancellationRequested && turn.journal && turn.mode === 'agent') {
+				turn.interrupted = true;
+				if (!turn.edits.length) { turn.edits = turn.journal; }
+			}
+			turn.journal = undefined;
 			turn.draft = undefined;
 			progress.dispose();
 			const next = this.followUps.finish(session, completed && !controller.token.isCancellationRequested &&
@@ -2994,6 +3023,119 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			original: { resource: uri(edit.before ?? '') }, modified: { resource: uri(after) },
 			label: t("Review · {0}", edit.path), options: { pinned: false, selection: { startLineNumber: line, startColumn: 1 } }
 		});
+	}
+
+	private async specialists(): Promise<void> {
+		this.checkWorkspace();
+		const session = this.current, root = this.root;
+		if (this.mode !== 'agent' || this.activeTask || this.applying) { return; }
+		const roles = await this.quick.pick([
+			{ label: t("Investigator"), instruction: 'Trace the cause with file references and explain uncertainty.', readOnly: true },
+			{ label: t("Implementer"), instruction: 'Propose the smallest production code change. Leave tests untouched.', readOnly: false },
+			{ label: t("Test author"), instruction: 'Propose regression tests only. Preserve existing assertions.', readOnly: false },
+			{ label: t("Reviewer"), instruction: 'Inspect correctness and missing edge cases. Give actionable feedback.', readOnly: true }
+		], { canPickMany: true, title: t("Select up to three agents for independent Git worktrees") });
+		if (!roles?.length || roles.length > 3) { return; }
+		const goal = await this.quick.input({ title: t("Shared goal"), prompt: t("Each worker starts from saved, tracked files and returns a separate result.") });
+		if (!goal?.trim() || session !== this.current || this.root !== root || !this.trust.isWorkspaceTrusted()) { return; }
+		if (goal.length > 3700) { throw Error(t("Keep the goal under 3,700 characters.")); }
+		await this.delegate({ type: 'delegate', id: session?.id, assignments: roles.map(role => ({ prompt: role.instruction + '\n' + goal, readOnly: role.readOnly })) });
+	}
+
+	private async implementPlan(): Promise<void> {
+		this.checkWorkspace();
+		const session = this.current;
+		const plan = session?.turns.slice().reverse().find(turn => turn.mode === 'plan' && turn.answer && !turn.interrupted);
+		if (!plan || !session || this.activeTask || this.applying) { this.notifications.info(t("Complete a plan first.")); return; }
+		const edited = await this.quick.input({ title: t("Review and edit the plan before switching to Agent"), value: plan.answer.replace(/\r?\n/g, ' ').slice(0, 12000),
+			prompt: t("Enter submits the edited instructions as a new Agent task.") });
+		if (!edited?.trim() || this.current !== session || session.root !== this.root || this.activeTask || this.applying || !this.trust.isWorkspaceTrusted()) { return; }
+		this.mode = 'agent';
+		await this.send(edited.trim().slice(0, 12000));
+	}
+
+	private async resumeTask(): Promise<void> {
+		this.checkWorkspace();
+		const thread = this.current;
+		const last = thread?.turns.slice().reverse().find(turn => turn.interrupted);
+		if (!thread || !last) { this.notifications.info(t("No interrupted task in this thread.")); return; }
+		const model = this.model;
+		const ready = () => this.trust.isWorkspaceTrusted() && this.current === thread && thread.root === this.root && this.model === model &&
+			!this.activeTask && !this.applying && !this.skill && !this.selection && !this.files.size && !this.extra.size &&
+			!thread.turns.some(turn => turn.edits.some(edit => edit.state === 'pending'));
+		if (!ready()) { this.notifications.info(t("Review pending changes and clear any attached context first.")); return; }
+		const paths = last.edits.map(edit => edit.path + ' · ' + edit.state);
+		const choice = await this.dialogs.confirm({ message: t("Continue this task with {0}?", model.name),
+			detail: last.prompt.slice(0, 700) + '\n\n' + paths.join('\n') + '\n\n' + t("Starts a new request using current project files and recent chat. Reattach other context separately. Previous commands, tools and approvals will not be replayed."),
+			primaryButton: t("Continue from checkpoint") });
+		if (!choice.confirmed || !ready() || !last.interrupted) { return; }
+		for (const edit of last.edits) {
+			const checked = await this.channel.call<{ text: string | null }>('check', { root: thread.root, path: edit.path });
+			const uri = URI.joinPath(URI.file(thread.root), edit.path);
+			if (this.textFiles.isDirty(uri) || (edit.state === 'applied' && checked.text !== edit.after)) {
+				throw Error(t("Save and review changed files before continuing."));
+			}
+		}
+		if (!ready()) { return; }
+		this.mode = last.mode ?? 'ask';
+		last.interrupted = undefined;
+		this.followUps.pause();
+		await this.send('Continue the interrupted task. Recheck files first. Do not repeat completed actions or rejected proposals.\n' +
+			JSON.stringify({ reviewed: paths, task: last.prompt }).slice(0, 15700), undefined, undefined, false, false, true);
+	}
+
+	private async restoreBatch(): Promise<void> {
+		this.checkWorkspace();
+		const thread = this.current;
+		const turn = thread?.turns.slice().reverse().find(item => item.edits.some(edit => edit.state === 'applied'));
+		if (!thread || !turn || !this.canContinue(thread) || this.activeTask) { this.notifications.info(t("Choose an idle Agent thread with applied edits.")); return; }
+		const edits = turn.edits.filter(edit => edit.state === 'applied');
+		if (turn.expired || edits.some(edit => edit.before === null)) { throw Error(t("Use per-file restore for new files or incomplete checkpoints.")); }
+		const confirmed = await this.dialogs.confirm({ message: t("Restore {0} files together?", edits.length),
+			detail: edits.map(edit => edit.path).join('\n') + '\n\n' + t("Any conflicting change blocks the batch. Restored buffers can be undone in the editor."), primaryButton: t("Restore change set") });
+		if (!confirmed.confirmed || !this.canContinue(thread) || this.activeTask) { return; }
+		this.applying = true;
+		const refs: IDisposable[] = [];
+		try {
+			const changes: ResourceTextEdit[] = [];
+			const valid: (() => boolean)[] = [];
+			for (const edit of edits) {
+				const state = await this.channel.call<{ path: string; text: string | null }>('check', { root: thread.root, path: edit.path });
+				const uri = URI.file(state.path);
+				const ref = await this.textModels.createModelReference(uri);
+				refs.push(ref);
+				const doc = ref.object.textEditorModel, version = doc.getVersionId();
+				valid.push(() => !doc.isDisposed() && doc.getVersionId() === version && canRestore(edit, state.text, doc.getValue(), this.textFiles.isDirty(uri)));
+				const patch = replacementRange(doc.getValue(), edit.before!.replace(/^\uFEFF/, ''));
+				const range = Range.fromPositions(doc.getPositionAt(patch.start), doc.getPositionAt(patch.end));
+				changes.push(new ResourceTextEdit(uri, { range, text: patch.text }, version));
+			}
+			if (thread !== this.current || this.mode !== 'agent' || this.root !== thread.root || !this.trust.isWorkspaceTrusted() ||
+				this.activeTask || !valid.every(check => check())) { throw Error(t("The change set is stale. No files were restored.")); }
+			if (!(await this.bulkEdits.apply(changes, { label: t("Restore Codenith change set") })).isApplied) { throw Error(t("Restore was cancelled.")); }
+			for (const edit of edits) { edit.state = 'restored'; this.recovered.delete(edit); }
+			this.saveHistory();
+		} finally { for (const ref of refs) { ref.dispose(); } this.applying = false; this.publish(); }
+	}
+
+	private async checkGoal(): Promise<void> {
+		const root = this.root;
+		const goal = await this.quick.input({ title: t("Describe a project check"), prompt: t("For example, run Node tests with coverage or check TypeScript types.") });
+		if (!goal?.trim() || this.root !== root) { return; }
+		const choices = checks.map(label => ({ label, score: goalScore(goal, label) })).sort((a, b) => b.score - a.score);
+		const selected = await this.quick.pick(choices, { title: t("Select the exact command to review"), placeHolder: goal });
+		if (selected && root === this.root) { await this.runCheck(selected.label); }
+	}
+
+	private async debugLoop(): Promise<void> {
+		this.checkWorkspace();
+		if (this.mode !== 'agent' || this.activeTask || this.applying) { this.notifications.info(t("Switch to an idle Agent thread first.")); return; }
+		const root = this.root;
+		const baseline = await this.runCheck(undefined, true);
+		const session = this.current;
+		if (!session || !baseline || baseline.trial || baseline.exitCode === 0 || baseline.exitCode === null || root !== this.root ||
+			session.turns.at(-1)?.check !== baseline || !this.canContinue(session)) { return; }
+		await this.diagnose({ type: 'repair', id: session.id, index: session.turns.length - 1 }, true);
 	}
 
 	private async runCheck(requested?: string, isolated = false, hook?: Edit): Promise<CheckResult | undefined> {

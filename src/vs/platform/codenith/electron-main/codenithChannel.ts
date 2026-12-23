@@ -271,7 +271,12 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 					signal.addEventListener('abort', cancel, { once: true });
 					this.progress.fire({ requestId, step: '', call: { id, index, input } });
 				});
-				await runTask({ userRules: data.userRules, codeLookup: this.lookup, index: this.index, tools: data.tools, skill: data.skill, requestTool, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, editFiles: data.editFiles, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
+				const journal = (edits: Edit[]) => {
+					if (!signal.aborted && edits.reduce((sum, edit) => sum + (edit.before?.length ?? 0) + edit.after.length, 0) <= 1024 * 1024) {
+						this.progress.fire({ requestId, step: '', journal: edits });
+					} else { this.progress.fire({ requestId, step: '', journal: [] }); }
+				};
+				await runTask({ journal, userRules: data.userRules, codeLookup: this.lookup, index: this.index, tools: data.tools, skill: data.skill, requestTool, context: data.context, root, turn, history, attachments, selection, editOffset: data.editOffset, editFiles: data.editFiles, plan, ask: data.ask, debug: data.debug, check: data.check, complete, signal, progress, t });
 				return turn as T;
 			}
 			throw new Error('Unknown Codenith request');

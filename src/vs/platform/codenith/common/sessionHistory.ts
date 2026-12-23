@@ -19,7 +19,7 @@ interface History {
 }
 
 const maxThreads = 40;
-const maxTurns = 14;
+const maxTurns = 16;
 const maxCheckpointBytes = 4 * 1024 * 1024;
 
 function isMode(mode: unknown): mode is AgentMode {
@@ -36,13 +36,15 @@ export function saveSessions(history: History, reviews: WeakMap<Edit, EditReview
 		if (sessions.length > maxThreads) { sessions.pop(); }
 	}
 	const edits = new Map<Edit, SavedEdit>();
+	const unfinishedTurn = (session: Session, turn: Turn) => (running === session || history.background?.has(session)) && turn === session.turns.at(-1);
+	const proposals = (session: Session, turn: Turn) => unfinishedTurn(session, turn) ? turn.journal ?? [] : turn.edits;
 	let remaining = maxCheckpointBytes;
 	const encoder = new TextEncoder();
 	// Reserve space for pending reviews first. Never truncate either side of a diff.
 	for (const state of ['pending', 'applied'] as const) {
 		for (const session of sessions) {
 			for (const turn of session.turns.slice(-maxTurns).reverse()) {
-				for (const edit of turn.edits) {
+				for (const edit of proposals(session, turn)) {
 					if (edit.state !== state) { continue; }
 					const { path, before, after } = edit;
 					const size = encoder.encode(before ?? '').length + encoder.encode(after).length;
@@ -57,12 +59,16 @@ export function saveSessions(history: History, reviews: WeakMap<Edit, EditReview
 	const threads = sessions.map(session => ({
 		id: session.id, parentId: session.parentId, root: session.root, title: session.title, when: session.when,
 		turns: session.turns.slice(-maxTurns).map(turn => {
-			const unfinished = (running === session || history.background?.has(session)) && turn === session.turns.at(-1);
+			const unfinished = unfinishedTurn(session, turn);
+			const entries = proposals(session, turn);
+			const recoverable = unfinished && !!turn.journal;
 			return {
+				interrupted: recoverable || turn.interrupted || undefined,
+				sources: turn.sources?.filter(s => allowed(s.path)).slice(0, 80).map(s => ({ path: s.path, line: s.line })),
 				checkpoint: turn.checkpoint, workerOutcome: turn.workerOutcome, comparison: turn.comparison, usage: turn.usage, mode: turn.mode, prompt: turn.prompt.slice(0, 16000), answer: unfinished ? '' : turn.answer.slice(0, 12000),
-				steps: unfinished ? [interrupted] : turn.steps.slice(-24).map(step => step.slice(0, 512)),
-				edits: unfinished ? [] : turn.edits.flatMap(edit => edits.get(edit) ?? []),
-				expired: turn.expired || turn.edits.some(edit => (edit.state === 'applied' || edit.state === 'pending') && !edits.has(edit))
+				steps: unfinished ? [...(recoverable ? turn.steps.slice(-12).map(s => s.slice(0, 240)) : []), interrupted] : turn.steps.slice(-24).map(step => step.slice(0, 512)),
+				edits: entries.flatMap(edit => edits.get(edit) ?? []),
+				expired: turn.expired || entries.some(edit => (edit.state === 'applied' || edit.state === 'pending') && !edits.has(edit))
 			};
 		})
 	}));
@@ -119,6 +125,8 @@ export function loadSessions(raw: string | undefined, roots: string[], reviews: 
 				}
 			}
 			turns.push({
+				interrupted: turn.interrupted === true || undefined,
+				sources: Array.isArray(turn.sources) ? turn.sources.filter(s => s && allowed(s.path) && Number.isSafeInteger(s.line) && s.line > 0).slice(0, 80).map(s => ({ path: s.path, line: s.line })) : undefined,
 				checkpoint: typeof turn.checkpoint === 'string' ? turn.checkpoint.trim().slice(0, 80) || undefined : undefined,
 				workerOutcome: turn.workerOutcome === 'completed' || turn.workerOutcome === 'failed' || turn.workerOutcome === 'stopped' ? turn.workerOutcome : undefined,
 				comparison: Array.isArray(turn.comparison) && turn.comparison.length === 2 &&
