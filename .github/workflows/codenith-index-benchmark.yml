@@ -1,0 +1,46 @@
+# Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+name: Codenith local index benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/codenith-index-benchmark.yml'
+      - 'build/codenith/index-benchmark.mjs'
+      - 'src/vs/platform/codenith/electron-main/semanticIndex.ts'
+      - 'src/vs/platform/codenith/electron-main/workspaceFiles.ts'
+      - 'src/vs/platform/codenith/electron-main/projectRules.ts'
+permissions:
+  contents: read
+jobs:
+  index:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            build/codenith
+            src/vs/platform/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Compile local index and check cold, warm and post-edit lookups
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          echo '{"type":"module","private":true}' > out/package.json
+          npm install --prefix out --no-save --ignore-scripts --no-audit --no-fund typescript@5.9.3 ignore@5.3.1
+          node out/node_modules/typescript/bin/tsc --target es2022 --module esnext --noCheck --rootDir src --outDir out src/vs/platform/codenith/electron-main/semanticIndex.ts
+          node build/codenith/index-benchmark.mjs | tee metrics.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: index-${{ matrix.os }}
+          path: metrics.json
+          retention-days: 30
