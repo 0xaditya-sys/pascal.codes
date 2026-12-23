@@ -19,7 +19,7 @@ interface History {
 }
 
 const maxThreads = 40;
-const maxTurns = 16;
+const maxTurns = 14;
 const maxCheckpointBytes = 4 * 1024 * 1024;
 
 function isMode(mode: unknown): mode is AgentMode {

@@ -17,6 +17,34 @@ export function changedIdentifier(oldLine: string, newLine: string): Rename | un
 	return { from: old[i], to: next[i] };
 }
 
+// Monaco can emit deletion, composition and insertion events for one replacement.
+// Keep the original line through these intermediate states, including a one-letter token.
+export class RenameTracker {
+	private baseline?: { line: number; text: string; last: string; when: number };
+
+	clear(): void { this.baseline = undefined; }
+
+	update(line: number, before: string, after: string, when: number): Rename | undefined {
+		const prior = this.baseline;
+		const linked = prior && prior.line === line && prior.last === before && when >= prior.when && when - prior.when < 2500;
+		let text = linked ? prior.text : before;
+		if (Math.max(before.length, after.length) > 2000) { this.clear(); return; }
+		let change = changedIdentifier(text, after);
+		if (!change && text !== before && after !== text) {
+			const direct = changedIdentifier(before, after);
+			if (direct && !text.includes(direct.from)) {
+				// Do not turn a partial token from composition into a project-wide rename.
+				change = undefined;
+			} else if (direct) {
+				change = direct;
+				text = before;
+			}
+		}
+		this.baseline = after === text ? undefined : { line, text, last: after, when };
+		return change;
+	}
+}
+
 // Local, deterministic candidates. Never execute a workspace expression or apply a match silently.
 export function destinations(change: Rename, path: string, text: string, origin: string, near: number): Destination[] {
 	const { from, to } = change;
