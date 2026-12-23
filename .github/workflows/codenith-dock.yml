@@ -37,6 +37,13 @@ jobs:
           npm install --prefix "$env:RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           if ($LASTEXITCODE) { throw 'Cannot install test driver' }
           $env:NODE_PATH = "$env:RUNNER_TEMP/browser/node_modules"
+          Get-ChildItem Codenith/resources/app/out -Recurse -Filter '*.css' | ForEach-Object {
+            $content = [IO.File]::ReadAllText($_.FullName)
+            if ($content.Contains(':has(.codenith-assistant)')) {
+              Write-Host "Remove height override from $($_.Name)"
+              [IO.File]::WriteAllText($_.FullName, $content.Replace(':has(.codenith-assistant)',':has(.absent-assistant)'))
+            }
+          }
           node test/codenith/workspace-windows.cjs
       - uses: actions/upload-artifact@v4
         if: always()

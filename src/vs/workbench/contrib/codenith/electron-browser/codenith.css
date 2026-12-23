@@ -188,5 +188,10 @@
 .monaco-workbench .codenith-modes button.codicon::before { font-size:15px; font-weight:400; margin:0; width:auto; height:auto; background:none; }
 .monaco-workbench .codenith-modes button.codicon[aria-pressed=true] { background:color-mix(in srgb,var(--codenith-accent) 11%,transparent); }
 .monaco-workbench.codenith-in-agent[data-codenith-theme=graphite] { --codenith-bar:#181810; --codenith-ink:#dedbd1; }
-.monaco-workbench .part.auxiliarybar:has(.codenith-assistant)>.title { display:none; }
-.monaco-workbench .part.auxiliarybar:has(.codenith-assistant)>.content { height:100% !important; }
+/* An editor divider must never capture clicks inside the overlaid welcome
+   or Agent UI. Split leaves native resizing available beside the agent. */
+.monaco-workbench:is(.codenith-starting,.codenith-in-agent) > .monaco-grid-view .monaco-sash {
+	pointer-events:none !important;
+}
+.monaco-workbench.codenith-in-agent > .codenith-agent-workspace,
+.monaco-workbench.codenith-starting > .codenith-launcher { z-index:40; }
