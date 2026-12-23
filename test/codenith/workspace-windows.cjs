@@ -38,7 +38,7 @@ async function run(start) {
 		'        <h2>Recent changes</h2>','        <ol id="activity"></ol>','      </section>','    </main>',
 		'    <script type="module" src="/src/activity.ts"></script>','  </body>','</html>',''
 	].join('\n'));
-	const app = path.resolve('Codenith/Codenith.exe');
+	const app = process.env.CODENITH_TEST_BINARY || path.resolve('Codenith/Codenith.exe');
 	const proc = spawn(app,['--user-data-dir',profile,'--disable-workspace-trust','--remote-debugging-address=127.0.0.1','--remote-debugging-port='+(start?9333:9331),...(start?[]:[root])],{cwd:path.dirname(app),stdio:'ignore'});
 	let browser, page;
 	try {
@@ -65,7 +65,22 @@ async function run(start) {
 			await capture('launch');
 			await mode('agent');
 			await launcher.waitFor({state:'hidden'});
-			await surface('full');
+			const home=await surface('full');
+			if(process.env.CODENITH_TEST_BINARY) {
+				const menu=async()=>{
+					await home.locator('#preferences:visible,#quickSettings:visible').first().click();
+					await home.locator('#updateButton').click();
+					return page.locator('.quick-input-widget:visible').first();
+				};
+				const picker=await menu();
+				await picker.getByText('Disable automatic updates',{exact:true}).first().click();
+				const marker=path.join(profile,'windows-updates','disabled');
+				await until(async()=>fs.existsSync(marker),'installed update switch');
+				const again=await menu();
+				await again.getByText('Enable automatic updates',{exact:true}).first().click();
+				await until(async()=>!fs.existsSync(marker),'re-enable updates');
+				console.log('PASS - activated installed update service and persisted both choices');
+			}
 			console.log('PASS - empty launch offers project, clone, SSH and recent projects');
 			return;
 		}

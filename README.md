@@ -4,11 +4,19 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 ## Downloads
 
-[Windows x64 and offline web downloads](https://codenith.aditya-shank-1160.chatgpt.site) · [All GitHub releases and checksums](https://github.com/0xaditya-sys/pascal.codes/releases)
+[Windows setup, portable, Web, Cloud and Review](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.0.0-preview.7) · [All GitHub releases and checksums](https://github.com/0xaditya-sys/pascal.codes/releases)
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
-## 1.0.0 Preview 7 in development
+## 1.0.0 Preview 7
+
+[Windows user setup](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.7/Codenith-1.0.0-preview.7-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.7/Codenith-1.0.0-preview.7-windows-x64.zip) · [Checksums](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.0.0-preview.7/SHA256SUMS.txt)
+
+### Start and editor
+
+Launch without a project to open a local folder, clone a Git repository, connect to an SSH project or reopen a recent workspace. Sign in opens your private Codenith Cloud account. Explicit file and folder opens go straight to work. The default window restore behavior is now set to none. An explicit user preference takes precedence.
+
+New projects start in Editor. The file tree and its navigation controls are on the left. Use the shortcuts in an empty editor for a new chat, terminal, file search or browser. The right pane puts chat tabs, mode and model controls, context, voice and a draft above your conversation. Start a new chat to see Past Chats. Select a tab or use history to return to a previous thread. The title bar lets you switch between Agent, Split and Editor.
 
 ### Workspace and appearance
 
@@ -16,13 +24,15 @@ Use **Agent** to start a conversation, search threads or review the inbox. **Spl
 
 In **Settings → Appearance**, choose Light or Dark and pick Forest, Teal, Blue, Violet, Rose or Amber. Turn off editor theme matching to keep your existing code theme. Midnight, high contrast and custom palettes remain available.
 
-Cloud, the mobile companion and offline Web have a color mode and accent picker. System mode follows your device. The picker saves only the mode and accent in local browser storage when available. These changes are in development and are separate from the Preview 6 downloads.
+Cloud, the mobile companion and offline Web have a color mode and accent picker. System mode follows your device. The picker saves only the mode and accent in local browser storage when available.
 
 ### Windows setup and updates
 
-The first per-user Windows x64 setup prototype is under test. It uses Inno Setup 6, installs under LocalAppData by default and offers a desktop shortcut. Its test builds from the pinned, checksum-verified Preview 6 archive. It checks the app version and source commit, protects unrelated folders, installs, reinstalls, launches and uninstalls in a disposable Windows environment. Setup is still in development and is excluded from the Preview 6 downloads.
+Run the unsigned x64 user setup to install under %LOCALAPPDATA%\Programs\Codenith or choose an empty directory. Use a separate folder from a portable copy. Verify the release asset against SHA256SUMS.txt before installing. Setup registers a Start menu entry and offers a desktop shortcut. Uninstall through Windows Installed apps. Profiles and projects are kept separately.
 
-From this source tree, run `node build/codenith/check-updates.mjs 1.0.0-preview.6 preview` with Node 24 to look for a newer Windows portable release on GitHub. Replace the version with your installed version. Omit `preview` to see stable releases only. A null update means no eligible newer package was found. A failed check exits with an error. The checker requires an exact versioned asset, GitHub download URL, size and SHA-256 digest. It only displays metadata. Download and installation remain manual.
+The installed app checks the public GitHub releases feed 30 seconds after startup and every six hours. Preview installations follow newer previews and stable releases. Stable installations follow stable releases. The updater accepts an exact setup name from this repository, checks byte count and GitHub's SHA-256 asset digest, rechecks staged bytes on quit and starts per-user setup. Finish work, quit normally and let setup finish before reopening. Interrupted transfers are retried at the next check. This relies on GitHub and the release publisher, without an Authenticode signature.
+
+Use **Settings → Windows updates** or **Codenith: Check for Updates** in the Command Palette to check and stage a newer version now, or enable or disable automatic checks. Disabling cancels a pending automatic installation. Portable builds open GitHub Releases instead. Use the CLI with Node 24 to check the portable archive manually, for example `node build/codenith/check-updates.mjs 1.0.0-preview.7 preview`.
 
 ## 1.0.0 Preview 6
 
