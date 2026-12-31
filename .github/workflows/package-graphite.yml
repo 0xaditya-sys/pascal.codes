@@ -1,0 +1,273 @@
+name: Codenith Graphite preview
+on:
+  push:
+    branches: [package-graphite-preview-4]
+    paths: [.github/workflows/package-graphite.yml]
+permissions: {}
+env:
+  SOURCE: 3bb5d2379d4dede0d83263f320dc572901e01849
+  VERSION: 1.1.0-preview.4
+  CLIENT: 91f9181f41e0146808c68d7e932efb0476b79dd1
+jobs:
+  package:
+    if: github.repository == '0xaditya-sys/pascal.codes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3bb5d2379d4dede0d83263f320dc572901e01849
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: build/codenith
+      - name: Verify the successful Windows run and its client digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$CLIENT"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf 'README.md\nproduct.json')"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52909451766" --jq '.head_sha + ":" + .conclusion')" = "$CLIENT:success"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18306802000/zip" > desktop-out.zip
+          echo '163cac1c3bbaf067dba71a1f5a57962e80b12be48b25d11831d0493f93993df4  desktop-out.zip' | sha256sum -c -
+          unzip -q desktop-out.zip
+      - name: Package the tested client with the pinned Windows runtime
+        run: |
+          set -euo pipefail
+          archive="Codenith-$VERSION-windows-x64.zip"
+          curl -fsSL --retry 3 --retry-all-errors https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-windows-x64.zip -o previous.zip
+          echo 'dc3f48688d7de1f94ec2f06eaf5fdf16c2430c2f52cedc13aebb8b1c59798b0d  previous.zip' | sha256sum -c -
+          unzip -q previous.zip -x 'Codenith/resources/app/out/*'
+          app=Codenith/resources/app
+          mkdir -p "$app/out"
+          tar xzf desktop-out.tar.gz -C "$app/out"
+          grep -Fq 'id="newConversation"' "$app/out/vs/workbench/contrib/codenith/electron-browser/media/agent.html"
+          python3 -m pip install --target "$RUNNER_TEMP/pe" pefile==2024.8.26
+          PYTHONPATH="$RUNNER_TEMP/pe" python3 - <<'PY'
+          from pathlib import Path
+          import json, subprocess, datetime
+          root = Path('Codenith')
+          app = root/'resources/app'
+          path = app/'product.json'
+          base = json.loads(path.read_text())
+          src = json.loads(Path('product.json').read_text())
+          assert src['codenithVersion'] == '1.1.0-preview.4'
+          commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
+          for file in (root/'bin').glob('codenith*'):
+              file.write_bytes(file.read_bytes().replace(base['commit'].encode(),commit.encode()))
+          base.update(src)
+          base.update(commit=commit, date=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'))
+          assert not base.get('updateUrl')
+          path.write_text(json.dumps(base, indent=2)+'\n')
+          import pefile
+          exe = root/'Codenith.exe'
+          pe = pefile.PE(str(exe), fast_load=True)
+          pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
+          version = pe.VS_FIXEDFILEINFO[0]
+          version.FileVersionMS = version.ProductVersionMS = 65537
+          version.FileVersionLS = version.ProductVersionLS = 4
+          for group in pe.FileInfo:
+              for item in group:
+                  if item.Key == b'StringFileInfo':
+                      for table in item.StringTable:
+                          table.entries[b'FileVersion'] = table.entries[b'ProductVersion'] = b'1.1.0.4'
+          updated = pe.write()
+          pe.close()
+          assert '1.1.0.4'.encode('utf-16le') in updated
+          exe.write_bytes(updated)
+          notice = app/'COMPONENTS.txt'
+          notice.write_text(notice.read_text().replace('1.1.0-preview.3',src['codenithVersion']))
+          PY
+          node build/codenith/verify-windows.cjs Codenith 1.1.0-preview.4 "$(git rev-parse HEAD)"
+          zip -4qr "$archive" Codenith
+          sha256sum "$archive" | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-4
+          path: |
+            Codenith-1.1.0-preview.4-windows-x64.zip
+            SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+  setup:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      VERSION: 1.1.0-preview.4
+      PRIOR: 1.1.0-preview.3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 3bb5d2379d4dede0d83263f320dc572901e01849
+          sparse-checkout: |
+            build/codenith
+            test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-4
+      - name: Verify both payloads and build per-user setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = "Codenith-$env:VERSION-windows-x64.zip"
+          if ((Get-FileHash $archive).Hash -ne (Get-Content SHA256SUMS.txt).Split(' ')[0]) { throw 'Windows archive checksum mismatch' }
+          curl.exe --retry 3 -fsSL https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-windows-x64.zip -o prior.zip
+          if ($LASTEXITCODE -or (Get-FileHash prior.zip).Hash -ne 'dc3f48688d7de1f94ec2f06eaf5fdf16c2430c2f52cedc13aebb8b1c59798b0d') { throw 'Prior package mismatch' }
+          $iscc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
+          foreach ($version in @($env:PRIOR,$env:VERSION)) {
+            $file = if ($version -eq $env:PRIOR) { 'prior.zip' } else { $archive }
+            $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP $version)
+            tar.exe -xf $file -C $dir.FullName
+            if ($LASTEXITCODE) { throw 'Package extraction failed' }
+            $source = Join-Path $dir.FullName 'Codenith'
+            $product = Get-Content "$source\resources\app\product.json" -Raw | ConvertFrom-Json
+            if ($product.codenithVersion -ne $version) { throw 'Product version mismatch' }
+            if ($version -eq $env:VERSION -and $product.commit -ne '3bb5d2379d4dede0d83263f320dc572901e01849') { throw 'Unexpected source revision' }
+            if ($version -eq $env:PRIOR) {
+              $old = Join-Path $env:RUNNER_TEMP "Codenith-$version-user-setup-x64.exe"
+              curl.exe --retry 3 -fsSL https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-user-setup-x64.exe -o "$old"
+              if ($LASTEXITCODE -or (Get-FileHash $old).Hash -ne '7be11080168a0a140f00d4ae232263d3f6d1242d68b45761ce9b9cb1efd06784') { throw 'Prior setup mismatch' }
+              continue
+            }
+            & $iscc /Qp "/DPayload=$source" "/DReleaseVersion=$version" "/O$env:RUNNER_TEMP" build\codenith\codenith-user.iss
+            if ($LASTEXITCODE) { throw 'Windows setup compilation failed' }
+          }
+      - name: Exercise real setup, automatic upgrade, reinstall, installed UI and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP "Codenith-$env:VERSION-user-setup-x64.exe"
+          $root = Join-Path $env:RUNNER_TEMP 'Installed Preview'
+          $profilePath = Join-Path $env:RUNNER_TEMP 'User Profile'
+          $binary = Join-Path $root 'Codenith.exe'
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{23C578D7-BF31-53DB-A78A-106650429038}_is1'
+          function Invoke-PreviewSetup([string]$setupFile, [string]$folder) {
+            $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $folder + '"'))
+            return (Start-Process -FilePath $setupFile -ArgumentList $params -Wait -PassThru).ExitCode
+          }
+          function Assert-Installed([string]$expected) {
+            $state = Get-ItemProperty -Path $registry
+            $product = Get-Content "$root\resources\app\product.json" -Raw | ConvertFrom-Json
+            if ($state.DisplayVersion -ne $expected -or $product.codenithVersion -ne $expected) { throw "Wrong version, expected $expected" }
+            if ((Get-FileHash $binary).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\$expected\Codenith\Codenith.exe").Hash) { throw 'Unexpected binary' }
+            if (!(Test-Path "$root\resources\app\windows-updates.mjs")) { throw 'Missing update service' }
+          }
+          New-Item -ItemType Directory -Path $profilePath | Out-Null
+          Set-Content -Path "$profilePath\sentinel.txt" -Value 'preserve'
+          if ((Invoke-PreviewSetup $installer $profilePath) -eq 0 -or (Test-Path "$profilePath\Codenith.exe")) { throw 'Nonempty destination accepted' }
+          $old = Join-Path $env:RUNNER_TEMP "Codenith-$env:PRIOR-user-setup-x64.exe"
+          if ((Invoke-PreviewSetup $old $root) -ne 0) { throw 'Prior installation failed' }
+          Assert-Installed $env:PRIOR
+          node test/codenith/upgrade-windows.mjs $installer $root $env:VERSION $env:PRIOR
+          if ($LASTEXITCODE) { throw 'Update staging failed' }
+          $upgrade = Get-Process -Id ([int](Get-Content upgrade.pid)) -ErrorAction SilentlyContinue
+          if ($upgrade -and !$upgrade.WaitForExit(180000)) { throw 'Setup did not finish' }
+          Assert-Installed $env:VERSION
+          Write-Host 'PASS - automatic upgrade of the published Preview 3 installer to 1.1.0-preview.4'
+          if ((Invoke-PreviewSetup $installer $root) -ne 0) { throw 'Reinstall failed' }
+          Assert-Installed $env:VERSION
+          npm install --prefix "$env:RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          if ($LASTEXITCODE) { throw 'Cannot install test driver' }
+          $env:NODE_PATH = "$env:RUNNER_TEMP/browser/node_modules"
+          $env:CODENITH_TEST_BINARY = $binary
+          node test/codenith/workspace-windows.cjs
+          if ($LASTEXITCODE) { throw 'Installed app test failed' }
+          Start-Sleep -Seconds 3
+          $uninstaller = Join-Path $root 'unins000.exe'
+          $result = Start-Process $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($result.ExitCode -ne 0 -or (Test-Path $binary) -or (Test-Path $registry)) { throw 'Uninstall failed' }
+          if ((Get-Content "$profilePath\sentinel.txt") -ne 'preserve') { throw 'Profile was damaged' }
+          if ((Invoke-PreviewSetup $installer $root) -ne 0) { throw 'Clean install failed' }
+          Assert-Installed $env:VERSION
+          $result = Start-Process $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($result.ExitCode -ne 0 -or (Test-Path $binary)) { throw 'Final uninstall failed' }
+          Write-Host 'PASS - fresh install, reinstall, folder protection, profile preservation, uninstall'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-ui-4
+          path: workspace-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-4
+          path: ${{ runner.temp }}/Codenith-1.1.0-preview.4-user-setup-x64.exe
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+
+  publish:
+    needs: [package, setup]
+    if: github.repository == '0xaditya-sys/pascal.codes' && github.ref == 'refs/heads/package-graphite-preview-4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-4
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-4
+      - name: Publish the Windows prerelease and verify both public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export GH_REPO="$GITHUB_REPOSITORY"
+          tag="v$VERSION"
+          setup="Codenith-$VERSION-user-setup-x64.exe"
+          archive="Codenith-$VERSION-windows-x64.zip"
+          sha256sum -c SHA256SUMS.txt
+          sha256sum "$setup" "$archive" | tee SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## Graphite and the redesigned Agent workspace
+
+          The new default uses neutral charcoal for the menu bar, Explorer and terminal, with a slightly lighter editor and Agent canvas. Split, Settings and the chat dock follow the same palette. Existing colour overrides are preserved.
+
+          - Start a conversation from the project sidebar and choose your project above the centred composer.
+          - See the current branch in trusted Git projects when available. Choose **New Worktree** to review the assignment before starting it.
+          - Keep the active chat tab visible in narrow editor layouts.
+
+          ### Windows x64
+
+          Download **Codenith-1.1.0-preview.4-user-setup-x64.exe** to install or upgrade. For a portable copy, extract the full ZIP to a fresh folder. The Windows app and setup are unsigned. Verify the SHA-256 digest against SHA256SUMS.txt before running. Back up your profile and close Codenith before upgrading.
+
+          This is a desktop UI preview. Stable 1.0.0 remains on its own update channel. [Web, Cloud and Review](https://github.com/0xaditya-sys/pascal.codes/releases/tag/v1.1.0-preview.3) are unchanged.
+
+          [Source](https://github.com/0xaditya-sys/pascal.codes/commit/3bb5d2379d4dede0d83263f320dc572901e01849) · [Desktop and browser checks](https://github.com/0xaditya-sys/pascal.codes/actions/runs/52909451766) · [Preview 3 upgrade and installed app checks](https://github.com/0xaditya-sys/pascal.codes/actions/runs/${{ github.run_id }})
+          NOTES
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE"
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$setup" "$archive" SHA256SUMS.txt --verify-tag --prerelease --latest=false --title "Codenith $VERSION · Graphite and the redesigned Agent workspace" --notes-file notes.md
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > published.json
+          jq -e --arg tag "$tag" '.prerelease and (.draft|not) and .tag_name==$tag and (.assets|length)==3' published.json
+          jq -r '.html_url, (.assets[] | [.browser_download_url, .digest, .size] | @tsv)' published.json
+          mkdir fetched
+          for file in "$setup" "$archive" SHA256SUMS.txt; do
+            digest=$(sha256sum "$file" | cut -d' ' -f1)
+            jq -e --arg n "$file" --arg d "sha256:$digest" '.assets[] | select(.name==$n and .state=="uploaded" and .digest==$d)' published.json >/dev/null
+            curl --retry 5 --retry-all-errors -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$file" -o "fetched/$file"
+            cmp "$file" "fetched/$file"
+          done
+          cd fetched
+          sha256sum -c SHA256SUMS.txt
