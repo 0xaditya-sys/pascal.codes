@@ -8,6 +8,16 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## Preview 5 development · Model controls
+
+These features are in the desktop source build. The published Preview 4 installers contain the Graphite release described below.
+
+1. Open **Settings → Model Settings** and choose a provider. **Installed Ollama models** lists models from the local Ollama server on port 11434. You can still enter the model ID manually.
+2. For a compatible server, choose **Custom chat endpoint** and enter a full URL such as `http://127.0.0.1:1234/v1/chat/completions`. Use HTTPS and a key for a remote server. Review the destination before confirming. Keep secrets out of URLs. Codenith stores the key separately for that endpoint and removes its previous custom key when you switch endpoints. Custom servers must accept Chat Completions requests with JSON output. They remain outside Auto.
+3. Open **Model Controls** to adjust one model at a time. Enable reasoning effort only for OpenAI or custom models that accept `reasoning_effort`. Fast Tab omits effort. **Text only** excludes image requests. A context window of 2,048 to 2,000,000 tokens enables a conservative check using serialized UTF-8 bytes plus framing overhead. This can reject prompts that would fit a provider tokenizer, particularly images. The app preserves the prompt and leaves room for 128 to 2,048 output tokens, with a 192-token maximum for Fast Tab. Clear the field to use the previous behavior.
+4. Configure each built-in cloud model, then open **Auto Routing**. Approve the providers for this window. Adaptive routing favours speed on short text and quality on images or long prompts. You can prioritise either explicitly. A model's speed or quality preference changes its rank. Auto skips models that cannot fit the request and only retries temporary failures before a response. Each attempt counts. Picking a provider pins it again. Tab stays on the selected provider.
+5. Use **Cloud Budget → Set model prices** for per-million input and output prices in USD. This leaves the spending limit unchanged. The chat and worker turn meters update during generation and use provider token counts when available. Otherwise they show an estimate based on roughly three bytes per token. An unpriced attempt makes the total price unavailable. Failed attempts and missing usage can make estimates differ from the shared budget, which retains uncertain reservations. These figures are estimates of model costs only. Ollama shows zero API cost.
+
 ## 1.1.0-preview.4
 
 [Windows x64 installer](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.4/Codenith-1.1.0-preview.4-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.4/Codenith-1.1.0-preview.4-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.4/SHA256SUMS.txt)

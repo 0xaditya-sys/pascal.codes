@@ -92,7 +92,7 @@ for (const [surface, width] of [['full', 1250], ['dock', 340]]) {
 			queueToken: 'turn', followUps: [], cloudPlan: 'Shared plan', turns: [
 				{ prompt: 'Plan it', mode: 'plan', steps: [], edits: [], answer: 'Start with a test' },
 				{ prompt: 'Check it', steps: [], edits: [], check: { command: 'node --test', exitCode: 0, output: 'All passed' } },
-				{ prompt: 'Update it', steps: ['Reading'], edits: [{ path: 'server.js', state: 'applied', added: 2, removed: 1 }] }
+				{ prompt: 'Update it', steps: ['Reading'], usage: '1/3', edits: [{ path: 'server.js', state: 'applied', added: 2, removed: 1 }] }
 			]
 		};
 		const receive = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })), data);
@@ -115,6 +115,9 @@ for (const [surface, width] of [['full', 1250], ['dock', 340]]) {
 		await receive(state);
 		assert.equal(await page.locator('.check-output[open]').count(), 1);
 		await receive({ type: 'draft', id: 'one', text: 'Streaming' });
+		await receive({ type: 'meter', id: 'one', text: '12 in · 6 out' });
+		await receive({ type: 'meter', id: 'other', text: 'wrong thread' });
+		assert.equal(await page.locator('.turn .usage').innerText(), '12 in · 6 out');
 		assert.equal(await page.locator('.turn .draft').innerText(), 'Streaming');
 		const prompt = page.locator('#prompt');
 		await prompt.fill('Summarize');

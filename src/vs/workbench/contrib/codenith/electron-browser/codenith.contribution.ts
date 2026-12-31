@@ -1021,6 +1021,13 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		});
 	}
 
+	/** Update only the live count. Rebuilding the transcript mid-stream interrupts text selection and scrolling. */
+	private publishMeter(session: Session, turn: Turn): void {
+		if (!this.trust.isWorkspaceTrusted() || this.current !== session) { return; }
+		const text = this.usageLabel(turn);
+		this.surfaces.forEach(surface => void surface.postMessage({ type: 'meter', id: session.id, text }));
+	}
+
 	private usageLabel(turn: Turn): string | undefined {
 		if (!turn.usage) { return; }
 		const calls = t("Model requests · {0}/{1}", turn.usage.used, turn.usage.limit);
@@ -2300,6 +2307,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		if (model.provider === 'local') { return t("Select a model first."); }
 		const settings = this.tuning(model);
 		const parts = [model.provider + ' / ' + model.name];
+		if (model.provider === 'custom' && chatEndpoint(model.endpoint)) { parts.push(new URL(model.endpoint!).host); }
 		if (settings.context) { parts.push(t("{0} tokens", settings.context)); }
 		if (settings.effort) { parts.push(t("Reasoning · {0}", settings.effort)); }
 		if (settings.specialty) { parts.push(settings.specialty); }
@@ -2938,7 +2946,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const requestId = session.id;
 		const progress = this.channel.listen<AgentProgress>('progress', requestId)(update => {
 			if (controller.token.isCancellationRequested) { return; }
-			if (update.meter) { turn.meter = update.meter; this.publish(); return; }
+			if (update.meter) {
+				turn.meter = update.meter;
+				this.publishMeter(session, turn);
+				return;
+			}
 			if (update.usage) { turn.usage = update.usage; this.publish(); return; }
 			turn.draft = update.draft;
 			if (update.step) { turn.steps.push(update.step); this.publish(); }
@@ -3028,7 +3040,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			if (controller.token.isCancellationRequested) { return; }
 			if (update.journal && turn.journal) { turn.journal = update.journal; this.saveHistory(); return; }
 			if (update.call) { void this.answerTool(update.call, catalog[update.call.index], session, controller); return; }
-			if (update.meter) { turn.meter = update.meter; this.publish(); return; }
+			if (update.meter) {
+				turn.meter = update.meter;
+				this.publishMeter(session, turn);
+				return;
+			}
 			if (update.usage) { turn.usage = update.usage; this.publish(); return; }
 			turn.draft = update.draft;
 			if (update.step) { turn.steps.push(update.step); if (turn.journal) { this.saveHistory(); } }

@@ -2079,6 +2079,10 @@
 			prompt.value = '';
 			resize();
 		}
+		if (event.data?.type === 'meter' && state?.trusted && state.busy && state.id === event.data.id && state.running === state.id) {
+			const usage = $('conversation').querySelector('.turn:last-of-type > .usage');
+			if (usage) { usage.textContent = event.data.text; }
+		}
 		if (event.data?.type === 'draft' && state?.id === event.data.id && state.running === state.id && state.busy) {
 			const section = $('conversation').querySelector('.turn:last-of-type');
 			if (section) {
