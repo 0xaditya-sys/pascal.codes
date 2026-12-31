@@ -357,7 +357,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		const limit = storage.getNumber(limitKey, StorageScope.WORKSPACE, 12);
 		if (validRequestLimit(limit)) { this.maxCalls = limit; }
 		this.model = storage.getObject<Model>(modelKey, StorageScope.PROFILE, local());
-		this.tabName = storage.get('codenith.tab.' + this.model.provider, StorageScope.WORKSPACE);
+		this.tabName = storage.get(this.tabKey(), StorageScope.WORKSPACE);
 		this.automatic = storage.get(autoKey, StorageScope.WORKSPACE) === JSON.stringify(this.tabModel());
 		this._register(this.textModels.registerTextModelContentProvider(scheme, {
 			provideTextContent: async uri => {
@@ -2451,7 +2451,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 				prompt: t("Use a low-latency JSON model on this provider. Clear to restore standard completions.") }))?.trim();
 			if (name === undefined) { return; }
 			this.tabName = name || undefined;
-			this.storage.store('codenith.tab.' + this.model.provider, this.tabName, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			this.storage.store(this.tabKey(), this.tabName, StorageScope.WORKSPACE, StorageTarget.MACHINE);
 			this.automatic = false;
 			this.storage.remove(autoKey, StorageScope.WORKSPACE);
 			this.completion?.cancel();
@@ -2522,7 +2522,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		this.automaticTools = false;
 		this.skill = undefined;
 		this.autoRoutes = undefined;
-		this.tabName = this.storage.get('codenith.tab.' + this.model.provider, StorageScope.WORKSPACE);
+		this.tabName = this.storage.get(this.tabKey(), StorageScope.WORKSPACE);
 		this.storage.store(modelKey, this.model, StorageScope.PROFILE, StorageTarget.MACHINE);
 		this.automatic = false;
 		this.storage.remove(autoKey, StorageScope.WORKSPACE);
@@ -2965,6 +2965,10 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			this.saveHistory();
 			this.publish();
 		}
+	}
+
+	private tabKey(): string {
+		return 'codenith.tab.' + this.model.provider + (this.model.provider === 'custom' ? '.' + this.model.endpoint : '');
 	}
 
 	private tabModel(): Model {

@@ -246,6 +246,56 @@ async function run(start) {
 		await capture('export-markdown');
 		console.log('PASS - native chat history, message jump, fork, rename and unsaved Markdown export');
 		console.log('PASS - native three-column workspace, file editing surface, theme changes, dock and drafts');
+		if (process.env.CODENITH_TEST_MODELS) {
+			await mode('agent');
+			await agent.locator('#newConversation').click();
+			const received = [];
+			const server = require('node:http').createServer(async (req, res) => {
+				let raw = '';
+				for await (const part of req) { raw += part; }
+				received.push({ path: req.url, body: JSON.parse(raw), auth: req.headers.authorization });
+				res.writeHead(200, { 'Content-Type': 'application/json' });
+				const content = JSON.stringify({ action: 'finish', message: 'Local fixture completed' });
+				res.end(JSON.stringify({ usage: { prompt_tokens: 42, completion_tokens: 6 }, choices: [{ message: { content } }] }));
+			});
+			await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+			try {
+				const row = text => page.locator('.quick-input-widget:visible .monaco-list-row').filter({ hasText: text }).first();
+				const input = page.locator('.quick-input-widget:visible input:visible').first();
+				const setting = async key => {
+					await agent.locator('#preferences:visible,#quickSettings:visible').first().click();
+					await agent.locator('[data-setting=' + key + ']').click();
+				};
+				await setting('custom');
+				await until(async () => (await input.inputValue({ timeout: 500 })).includes('/chat/completions'), 'custom address');
+				await input.fill('http://127.0.0.1:' + server.address().port + '/v1/chat/completions');
+				await input.press('Enter');
+				await until(async () => (await input.inputValue({ timeout: 500 })) === '', 'custom model prompt');
+				await input.fill('fixture-local');
+				await input.press('Enter');
+				await page.locator('.quick-input-widget:visible input[type=password]').press('Enter');
+				await page.locator('.monaco-dialog-box .monaco-button').first().click();
+				await agent.locator('#provider').filter({ hasText: 'fixture-local' }).waitFor();
+				await setting('controls');
+				await row('Reasoning effort').click();
+				await row('Medium').click();
+				await setting('controls');
+				await row('Context window').click();
+				await input.fill('32768');
+				await input.press('Enter');
+				await agent.locator('#prompt').fill('Describe the project.');
+				await agent.locator('#submit').click();
+				await agent.locator('.answer').filter({ hasText: 'Local fixture completed' }).waitFor();
+				await agent.locator('.usage').filter({ hasText: '42 in · 6 out' }).waitFor();
+				assert.equal(received.length, 1);
+				assert.equal(received[0].auth, undefined);
+				assert.equal(received[0].path, '/v1/chat/completions');
+				assert.equal(received[0].body.reasoning_effort, 'medium');
+				assert.equal(received[0].body.max_tokens, 2048);
+				await capture('model-controls');
+				console.log('PASS - confirmed loopback endpoint, effort, context and final usage in the desktop UI');
+			} finally { server.close(); }
+		}
 	} catch(error) {
 		if(page){
 			console.error('Frames',page.frames().map(frame=>frame.url().split('?')[0].slice(0,105)));

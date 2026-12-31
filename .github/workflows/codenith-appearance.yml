@@ -97,6 +97,7 @@ jobs:
           npm install --prefix "$env:RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           if ($LASTEXITCODE) { throw 'Cannot install test driver' }
           $env:NODE_PATH = "$env:RUNNER_TEMP/browser/node_modules"
+          $env:CODENITH_TEST_MODELS = '1'
           node test/codenith/workspace-windows.cjs
       - uses: actions/upload-artifact@v4
         if: always()
