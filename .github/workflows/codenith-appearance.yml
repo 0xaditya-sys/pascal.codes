@@ -5,6 +5,7 @@ on:
     paths:
       - src/vs/workbench/contrib/codenith/**
       - test/codenith/agent-sidebar.cjs
+      - test/codenith/workspace-windows.cjs
       - test/codenith/workbenchPalette.test.cjs
       - .github/workflows/codenith-appearance.yml
   workflow_dispatch:
@@ -51,3 +52,54 @@ jobs:
           done
           npm run gulp compile-client
           node --test test/codenith/workbenchPalette.test.cjs
+      - name: Bundle desktop for visual testing
+        run: |
+          mv out out-build
+          echo '[]' > out-build/nls.messages.json
+          echo '[]' > out-build/nls.keys.json
+          npm run gulp bundle-vscode
+          test -s out-vscode/main.js
+          find out-vscode -type f -name '*.map' -delete
+          tar -czf desktop-out.tar.gz -C out-vscode .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-out
+          path: desktop-out.tar.gz
+          compression-level: 0
+          retention-days: 1
+  windows:
+    needs: client
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-out
+      - name: Check the current client inside the verified Preview 3 Windows runtime
+        shell: pwsh
+        run: |
+          curl.exe --retry 3 -fsSL https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-windows-x64.zip -o runtime.zip
+          if ($LASTEXITCODE -or (Get-FileHash runtime.zip).Hash -ne 'dc3f48688d7de1f94ec2f06eaf5fdf16c2430c2f52cedc13aebb8b1c59798b0d') { throw 'Runtime checksum mismatch' }
+          tar.exe -xf runtime.zip --exclude 'Codenith/resources/app/out/*'
+          if ($LASTEXITCODE) { throw 'Cannot unpack runtime' }
+          $out = 'Codenith/resources/app/out'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          tar.exe -xzf desktop-out.tar.gz -C $out
+          if ($LASTEXITCODE) { throw 'Cannot unpack client' }
+          npm install --prefix "$env:RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          if ($LASTEXITCODE) { throw 'Cannot install test driver' }
+          $env:NODE_PATH = "$env:RUNNER_TEMP/browser/node_modules"
+          node test/codenith/workspace-windows.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-appearance
+          path: workspace-shots/*.png
+          retention-days: 7

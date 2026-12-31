@@ -47,7 +47,7 @@ async function run(start) {
 		browser = await until(()=>chromium.connectOverCDP('http://127.0.0.1:'+(start?9333:9331),{timeout:800}),'desktop');
 		page = await until(async()=>browser.contexts()[0].pages().find(p=>p.url().includes('workbench.html')),'workbench');
 		page.setDefaultTimeout(14000);
-		await page.setViewportSize({width:1440,height:940});
+		await page.setViewportSize({width:1366,height:720});
 		const mode = name=>page.locator('.codenith-modes [data-mode="'+name+'"]').click();
 		const surface = name=>until(async()=>{
 			for(const frame of page.frames()){
@@ -122,6 +122,21 @@ async function run(start) {
 			await page.locator('.monaco-workbench[data-codenith-theme='+palette+']').waitFor();
 			await page.locator(palette==='paper'?'.monaco-workbench.vs':'.monaco-workbench.vs-dark').first().waitFor();
 		};
+		const checkGraphite = async frame => {
+			await until(async () => frame.locator('main').evaluate(el => getComputedStyle(el).backgroundColor === 'rgb(24, 24, 24)'), 'graphite canvas');
+			assert.deepEqual(await page.locator('.monaco-workbench').first().evaluate(el => {
+				const style = getComputedStyle(el);
+				const probe = document.createElement('span');
+				el.append(probe);
+				try {
+					return ['titleBar-activeBackground','sideBar-background','menu-background','panel-background','terminal-background','statusBar-background','editor-background'].map(key => {
+						probe.style.backgroundColor = style.getPropertyValue('--vscode-' + key);
+						return getComputedStyle(probe).backgroundColor;
+					});
+				} finally { probe.remove(); }
+			}), [...Array(6).fill('rgb(20, 20, 20)'), 'rgb(24, 24, 24)']);
+		};
+		await checkGraphite(agent);
 		await capture('agent-dark');
 		await theme('paper','white');
 		await capture('agent-light');
@@ -160,7 +175,7 @@ async function run(start) {
 		await agent.locator('#prompt').fill('Find TODOs');
 		await agent.locator('#submit').click();
 		await agent.locator('.answer').first().waitFor();
-		await agent.locator('.wordmark [data-action=new]').click();
+		await agent.locator('#newConversation').click();
 		await agent.locator('body.home').waitFor();
 		await agent.locator('#prompt').fill('Explore project');
 		await agent.locator('#submit').click();
@@ -181,6 +196,7 @@ async function run(start) {
 		await recent.locator('.task-entry').filter({hasText:'Find TODOs'}).first().waitFor();
 		await capture('workspace-light');
 		await theme('graphite','white');
+		await checkGraphite(agent);
 		await capture('workspace-dark');
 		const bounds=await page.locator('.codenith-agent-workspace').boundingBox();
 		assert.ok(Math.abs(bounds.x)<2 && Math.abs(bounds.width-left.width)<2,JSON.stringify({left,bounds}));
@@ -188,6 +204,7 @@ async function run(start) {
 		const dock=await surface('dock');
 		await dock.locator('body[data-accent=white]').waitFor();
 		await until(async()=>await dock.locator('#prompt').inputValue()==='Add a filter for recent changes.','unsent draft');
+		await checkGraphite(dock);
 		await capture('editor-dark');
 		await dock.locator('#dockNew').click();
 		await dock.locator('#pastChats').waitFor();
