@@ -178,6 +178,7 @@ body.dock { font-size: 13px; grid-template-columns: minmax(0,1fr); }
 body.dock aside { position: absolute; z-index: 4; width: min(252px,90%); box-shadow: 12px 0 30px #0006; }
 body.dock header { padding-inline: 7px; height: 37px; border-bottom: 1px solid #ffffff0e; }
 body.dock #title { margin: 0; font-size: 13px; }
+body.full .only-dock, body.dock #previewToggle, body.dock [data-action=editor] { display:none; }
 body.dock #empty { padding: 0 14px; align-items: stretch; }
 body.dock #tools { width: min(300px,100%); margin: auto; display: flex; flex-direction: column; }
 body.dock h2 { margin: 0 8px 14px; font-size: 17px; letter-spacing: -.025em; font-weight: 530; }
@@ -350,7 +351,7 @@ aside nav > [data-action=new] { background: var(--tint); color: var(--accent); f
 .thread:hover time,.thread:focus-within time { display: none; }
 .thread .delete { background: var(--surface); right: 2px; top: auto; padding: 6px; }
 .thread { align-items: center; }
-body.full header { min-height: 48px; border-bottom: 1px solid var(--edge); }
+body.full header { min-height: 36px; border-bottom: 1px solid var(--edge); }
 #newBeside { gap: 1px; }
 #empty { min-height: 0; overflow: auto; }
 #composer { border-color: #ffffff24; box-shadow: 0 4px 22px #0002; }
@@ -727,7 +728,7 @@ body.coding #tools kbd { margin-left:auto; font-size:.8rem; color:var(--muted); 
 body.coding #tools h2 { display:none; }
 body.coding #lower,body.dock #lower { width:calc(100% - 20px); padding:6px 0; }
 body.coding #conversation,body.dock #conversation { width:calc(100% - 28px); }
-body #projectPanel { flex:none; max-height:34vh; overflow:auto; border-bottom:1px solid var(--edge); background:var(--nav); }
+body #projectPanel { flex:none; max-height:40vh; overflow:auto; border-bottom:1px solid var(--edge); background:var(--nav); }
 .project-line,.project-links { display:flex; align-items:center; gap:5px; padding:8px 10px 0; }
 .project-links { padding:3px 10px 10px; flex-wrap:wrap; }
 .project-links button { font-size:.85rem; padding:5px 7px; gap:5px; border:1px solid var(--edge); background:var(--surface); }
@@ -806,7 +807,18 @@ body.dock header>:not(#chatTabs,#dockNew,#collapse,#quickSettings,#moreChat,#par
 body.dock header :is(#dockNew,#collapse,#quickSettings,#moreChat) { display:flex; flex:none; justify-content:center; width:25px; padding:4px; color:var(--muted); }
 body.dock #chatTabs { display:flex; align-items:center; min-width:0; flex:1; overflow:auto; gap:0; scrollbar-width:none; }
 body.dock #chatTabs .chat-tab { display:block; padding:6px 9px; color:var(--muted); background:none; font-size:.87rem; max-width:124px; flex:0 0 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-body.dock #chatTabs .chat-tab[aria-pressed=true] { color:var(--ink); font-weight:600; }
+body.dock #chatTabs .chat-tab[aria-pressed=true] {
+	color:var(--ink);
+	background:var(--canvas);
+	font-weight:500;
+	border-inline:1px solid var(--edge);
+	border-radius:0;
+	height:34px;
+}
+body.dock #chatTabs .chat-tab[aria-pressed=false] { flex:1 1 70px; min-width:0; }
+@media (max-width:360px) {
+	body.dock #chatTabs .chat-tab[aria-pressed=false]:not(:focus-visible) { width:0; flex:none; padding:0; }
+}
 body.dock #chatTabs .chat-tab:hover { background:var(--hover); }
 body.dock #lower { order:-2; flex:none; width:calc(100% - 28px); padding:0; margin:11px auto 0; }
 body.dock #lower #composer { padding:7px 8px; border-radius:10px; box-shadow:none; }
@@ -944,18 +956,35 @@ body[data-theme] #utilities button {
 }
 .section-label { padding:19px 7px 6px; }
 #sidebar #heading { padding-left:7px; margin:14px 0 0; }
-#sidebar #queues { background:none; padding:0; margin:1px 0 4px; }
-#sidebar #queues button { font-size:.81rem; padding:4px; border-radius:4px; }
+#sidebar #queues { margin:0 0 0 auto; padding:0; background:none; gap:1px; flex-wrap:nowrap; }
+#sidebar #queues button, body[data-theme] #sidebar #heading #open {
+	width:auto;
+	min-width:21px;
+	min-height:22px;
+	margin:0;
+	border-radius:4px;
+	color:var(--muted);
+	padding:4px;
+	font-size:.76rem;
+	gap:3px;
+}
+#sidebar #heading #section { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#sidebar #heading #queues svg { width:13px; height:13px; }
+#sidebar #heading #open { margin-left:4px; }
 #sidebar #threads .folder { margin-top:2px; }
 #sidebar #threads .thread { margin-left:16px; border:0; border-radius:5px; }
 #sidebar #threads .thread .row { align-items:center; padding:6px 7px; gap:5px; }
 #sidebar #threads .thread .flag { order:2; margin:0; }
+#sidebar #threads .thread .flag.pending + .info + time { display:none; }
 #sidebar #threads .thread .flag:not(.pending):not(.busy) { display:none; }
 #sidebar #threads .thread.active { background:var(--hover); box-shadow:none; }
 #sidebar #threads .thread .info span { color:var(--ink); }
 #sidebar #threads .thread:hover time { visibility:hidden; }
 body.home.full:not(.paired):not(.split) header { background:var(--canvas); border:0; }
 body.home.full:not(.paired):not(.split) #title { visibility:hidden; }
+body.home.full:not(.paired):not(.split) :is(#skills,#parallel) span { display:none; }
+body.home.full:not(.paired):not(.split) #skills { margin-left:auto; }
+body.home.full:not(.paired):not(.split) #mcp { color:var(--muted); font-size:.8rem; }
 body.home.full:not(.paired):not(.split) #workspacePicker {
 	display:flex;
 	justify-content:start;
@@ -976,6 +1005,7 @@ body.home.full:not(.paired):not(.split) #composer {
 body.home.full:not(.paired):not(.split) #composer:focus-within { border-color:var(--field-edge); }
 body.home #composer #prompt { font-size:1rem; padding:1px 2px; }
 body.home #composer #bar { margin-top:4px; gap:2px; }
+body.home #composer #bar :is(#provider,#mode) { font-size:.9rem; }
 body.home #composer #bar :is(#attach,#checks,#voiceToggle,#submit) {
 	width:27px;
 	min-width:27px;
@@ -987,7 +1017,7 @@ body.home #bar #provider { max-width:44%; }
 body.home.full:not(.paired):not(.split) #workContext {
 	display:flex;
 	align-items:center;
-	background:var(--hover);
+	background:color-mix(in srgb,var(--ink) 3%,var(--canvas));
 	border-radius:0 0 10px 10px;
 	margin:-11px 1px 0;
 	padding:14px 7px 3px;
@@ -999,6 +1029,7 @@ body.home.full:not(.paired):not(.split) #workContext {
 #workLocation { anchor-name:--work-location; flex:none; }
 #workLocations {
 	position:fixed;
+	width:max-content;
 	position-anchor:--work-location;
 	inset:auto;
 	top:anchor(bottom);

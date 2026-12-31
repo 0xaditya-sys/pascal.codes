@@ -9,7 +9,7 @@
 	<title>Codenith</title>
 </head>
 <body class="{{surface}}">
-	<div id="labels" hidden data-too-long="[[The combined draft would exceed 16,000 characters.]]" data-new="[[New thread]]" data-chat="[[New Chat]]" data-chat-prompt="[[Plan, @ for context, / for commands]]" data-now="[[now]]" data-threads="[[Projects]]" data-review="[[Ready for review]]"
+	<div id="labels" hidden data-too-long="[[The combined draft would exceed 16,000 characters.]]" data-new="[[New thread]]" data-chat="[[New Agent]]" data-chat-prompt="[[Plan, @ for context, / for commands]]" data-now="[[now]]" data-threads="[[Projects]]" data-review="[[Ready for review]]"
 		data-invalid-palette="[[Use six-digit hex colors with at least 4.5 to 1 contrast for text and accent against the background.]]"
 		data-invalid-import="[[Choose a valid JSON theme up to 1 MB with background, foreground and accent colors.]]"
 		data-invalid-size="[[Choose a settings file smaller than 1 MB.]]" data-progress="[[In progress]]" data-ready-task="[[Ready]]" data-recent-task="[[Recent]]"
@@ -74,7 +74,7 @@
 	<aside id="sidebar" aria-label="[[Threads]]">
 		<nav>
 			<button id="newConversation" data-action="new"><svg><use href="#plus"/></svg>[[New Conversation]]</button>
-			<details id="connections"><summary><svg><use href="#clockIcon"/></svg>[[Automations and cloud]]<svg class="tiny"><use href="#down"/></svg></summary>
+			<details id="connections"><summary><svg><use href="#clockIcon"/></svg>[[Automations]]<svg class="tiny"><use href="#down"/></svg></summary>
 			<button id="ssh" data-action="ssh"><svg><use href="#local"/></svg>[[SSH Projects]]</button>
 			<button id="threadSync" data-action="threadSync"><svg><use href="#local"/></svg>[[Thread Sync]]</button>
 			<button id="runCloudAgent" data-action="runCloudAgent"><svg><use href="#local"/></svg>[[Run Autonomous Cloud Agent]]</button>
@@ -88,14 +88,16 @@
 			<button id="plugins"><svg><use href="#skillsIcon"/></svg>[[Plugins]]</button>
 		</nav>
 		<input id="filter" placeholder="[[Filter threads…]]" aria-label="[[Filter threads]]" hidden>
-		<div id="heading"><span id="section">[[Threads]]</span><button data-action="openFolder" title="[[Open Folder]]" aria-label="[[Open Folder]]"><svg><use href="#plus"/></svg></button></div>
-		<div id="queues" role="group" aria-label="[[Filter threads]]">
-			<button data-queue="all" aria-pressed="true" aria-controls="threads">[[All]]</button>
-			<button data-queue="review" aria-pressed="false" aria-controls="threads" title="[[Ready for review]]">[[Review]] <span id="reviewCount">0</span></button>
-			<button data-queue="running" aria-pressed="false" aria-controls="threads">[[Running]] <span id="runningCount">0</span></button>
+		<div id="heading">
+			<span id="section">[[Projects]]</span>
+			<div id="queues" role="group" aria-label="[[Filter threads]]">
+				<button data-queue="all" aria-pressed="true" aria-controls="threads" aria-label="[[All]]" title="[[All]]"><svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M9 18h6"/></svg></button>
+				<button data-queue="review" aria-pressed="false" aria-controls="threads" aria-label="[[Review]]" title="[[Ready for review]]"><svg><use href="#done"/></svg><span id="reviewCount">0</span></button>
+				<button data-queue="running" aria-pressed="false" aria-controls="threads" aria-label="[[Running]]" title="[[Running]]"><svg><use href="#clockIcon"/></svg><span id="runningCount">0</span></button>
+			</div>
+			<button id="open" data-action="openFolder" title="[[Open Folder]]" aria-label="[[Open Folder]]"><svg><use href="#plus"/></svg></button>
 		</div>
 		<div id="threads"></div>
-		<button id="open" data-action="openFolder"><svg><use href="#folder"/></svg>[[Open Folder]]</button>
 		<div class="section-label">[[Conversations]]</div>
 		<button id="find"><svg><use href="#search"/></svg>[[Search threads]]</button>
 		<button id="inbox"><svg><use href="#done"/></svg>[[Inbox]]<span id="pendingTotal"></span></button>
@@ -104,8 +106,8 @@
 			<button id="codeSearch" data-action="codeSearch" title="[[Search code]]" aria-label="[[Search code]]"><svg><use href="#code"/></svg></button>
 			<button id="skillsButton" title="[[Shortcuts]]" aria-label="[[Shortcuts]]"><svg><use href="#skillsIcon"/></svg></button>
 			<button id="firstSteps" aria-haspopup="dialog" title="[[Getting started]]" aria-label="[[Getting started]]"><svg><use href="#guideIcon"/></svg></button>
-		<button id="appearance" aria-haspopup="dialog" aria-controls="appearancePanel" title="[[Appearance]]" aria-label="[[Appearance]]"><svg><use href="#skillsIcon"/></svg></button>
-		<button id="settings" data-action="configure" title="[[Model Settings]]" aria-label="[[Model Settings]]"><svg><use href="#model"/></svg></button>
+			<button id="appearance" aria-haspopup="dialog" aria-controls="appearancePanel" title="[[Appearance]]" aria-label="[[Appearance]]"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg></button>
+			<button id="settings" data-action="configure" title="[[Model Settings]]" aria-label="[[Model Settings]]"><svg><use href="#model"/></svg></button>
 		</div>
 		<button id="preferences" aria-haspopup="dialog" aria-controls="settingsHub"><svg><use href="#settingsIcon"/></svg>[[Settings]]<kbd>Ctrl ,</kbd></button>
 	</aside>

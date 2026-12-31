@@ -75,8 +75,8 @@
 			if (narrow()) { document.body.classList.add('collapsed'); }
 		});
 		const dot = split ? icon('done') : node('span', 'flag');
-		dot.classList.toggle('pending', thread.pending || thread.busy);
-		dot.classList.toggle('busy', thread.busy);
+		dot.classList.toggle('pending', !!(thread.pending || thread.busy));
+		dot.classList.toggle('busy', !!thread.busy);
 		const info = node('div', 'info');
 		info.append(node('span', '', thread.title), node('small', '', thread.busy ? label('working') : thread.last));
 		open.append(dot, info, node('time', '', since(thread.when)));
@@ -118,14 +118,12 @@
 			prompt.focus();
 		};
 		const current = { id:state.id, title:state.title || label('chat') };
-		const recent = others.slice(0, 3);
-		recent.splice(Math.min(1, recent.length), 0, current);
+		const recent = [current, ...others.slice(0, 3)];
 		for (const thread of recent) {
 			const tab = button(thread.title, 'chat-tab', () => activate(thread));
 			tab.textContent = thread.title;
 			tab.setAttribute('aria-pressed', String(thread.id === state.id));
 			tabs.append(tab);
-			if (thread.id === state.id) { tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - 40; }
 		}
 		for (const thread of others.slice(0, 4)) {
 			const row = button(thread.title, 'past-chat', () => activate(thread));
@@ -305,7 +303,14 @@
 		$('pendingTotal').textContent = pending ? String(pending) : '';
 		$('inbox').setAttribute('aria-pressed', String(queue === 'review'));
 		$('runningCount').textContent = String(matches.filter(thread => thread.busy).length);
-		for (const button of queues) { button.setAttribute('aria-pressed', String(button.dataset.queue === queue)); }
+		for (const button of queues) {
+			button.setAttribute('aria-pressed', String(button.dataset.queue === queue));
+			const count = button.querySelector('span');
+			if (count) {
+				count.hidden = count.textContent === '0';
+				button.setAttribute('aria-label', button.title + ' ' + count.textContent);
+			}
+		}
 		$('section').textContent = queue === 'review' ? label('review') : label('threads');
 		$('threads').replaceChildren();
 		const filtered = !!query || queue !== 'all';
@@ -1022,7 +1027,7 @@
 		$('ssh').classList.toggle('enabled', !!state.sshStatus);
 		$('ssh').title = state.sshStatus || $('ssh').textContent;
 		$('plugins').disabled = $('skills').disabled = !state.trusted || !state.root || state.busy;
-		$('mcp').classList.toggle('enabled', state.automaticTools);
+		$('mcp').classList.toggle('enabled', !!state.automaticTools);
 		$('mcp').hidden = state.mode !== 'agent';
 		$('mcp').disabled = !state.toolRunning && (!state.trusted || !state.root || state.busy);
 		$('mcp').textContent = state.toolRunning ? label('stop') : 'MCP';

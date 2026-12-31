@@ -722,6 +722,8 @@ test('Project composer follows branch changes and opens worktree review without 
 	const data = { ...sampleState, nativeModes: true, branch: 'main' };
 	await publishState(page, data);
 	await capture('agent');
+	assert.equal(await page.locator('.only-dock:visible').count(), 0);
+	assert.equal(await page.locator('#threads .flag:visible').count(), 1);
 	assert.equal(await page.innerText('#workspacePicker'), 'Atlas');
 	assert.equal(await page.innerText('#projectBranch'), 'main');
 	const box = id => page.locator(id).boundingBox();
@@ -763,6 +765,11 @@ test('All three layouts inherit the workbench colors and keep appearance preview
 		const paint = selector => page.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor);
 		assert.equal(await paint('main'), 'rgb(24, 24, 24)');
 		assert.equal(await paint('#sidebar'), 'rgb(20, 20, 20)');
+		if (surface === 'dock') {
+			const active = await page.locator('.chat-tab[aria-pressed=true]').boundingBox();
+			const tabs = await page.locator('#chatTabs').boundingBox();
+			assert.ok(active.x >= tabs.x && active.x + active.width <= tabs.x + tabs.width);
+		}
 		if (process.env.CODENITH_SCREENSHOTS && surface === 'dock') {
 			await page.screenshot({ path: 'design-check/dock.png', animations: 'disabled' });
 		}
