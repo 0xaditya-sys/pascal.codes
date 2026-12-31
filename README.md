@@ -8,6 +8,18 @@ Codenith is a standalone desktop AI editor built on this Code - OSS fork. Its **
 
 Verify the checksum and extract the entire archive before launching Codenith.exe or opening index.html. The Windows portable build is unsigned and updates manually. Start in a trusted project with Local Tools. Connect a model from Agent when you want model-backed tasks. For cloud sync, use your own private deployment.
 
+## 1.1.0-preview.4
+
+[Windows x64 installer](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.4/Codenith-1.1.0-preview.4-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.4/Codenith-1.1.0-preview.4-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.4/SHA256SUMS.txt)
+
+### Graphite and the redesigned Agent workspace
+
+- Agent, Split and Editor share a neutral dark palette across the menu bar, Explorer, editor, terminal, chat and settings. Existing colour overrides are preserved.
+- Start a conversation from the project sidebar. The centred composer shows the project above the prompt and the work location below it. Trusted Git projects also show the current branch when available.
+- Choose **New Worktree** to review the assignment before starting work. The compact Editor chat keeps the active tab visible.
+
+This Windows preview is unsigned. Check the SHA-256 digest before running setup. Back up your profile and close Codenith before upgrading. Portable users should extract the entire archive into a fresh folder. Stable 1.0.0 stays on its own update channel. Web, Cloud and Review are unchanged from Preview 3.
+
 ## 1.1.0-preview.3
 
 [Windows x64 installer](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-user-setup-x64.exe) · [Portable Windows x64](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/SHA256SUMS.txt)
