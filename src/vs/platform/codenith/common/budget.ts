@@ -8,6 +8,7 @@ import type { Model } from './codenith.js';
 export interface Tariff {
 	provider: Model['provider'];
 	name: string;
+	endpoint?: string;
 	input: number;
 	output: number;
 }
@@ -18,7 +19,7 @@ export interface Budget {
 	spent: number;
 	rates: Tariff[];
 }
-export type BudgetChange = { budget: 'read' | 'disable' | 'reset' } | { budget: 'set'; limit: number; rate?: Tariff };
+export type BudgetChange = { budget: 'read' | 'disable' | 'reset' } | { budget: 'rate'; rate: Tariff } | { budget: 'set'; limit: number; rate?: Tariff };
 
 export function micros(value: string): number | undefined {
 	const match = /^(\d{1,6})(?:\.(\d{1,6}))?$/.exec(value.trim());
@@ -27,4 +28,8 @@ export function micros(value: string): number | undefined {
 
 export function dollars(value: number): string {
 	return (value / 1000000).toFixed(6).replace(/(\.\d\d\d*?)0+$/, '$1');
+}
+
+export function sameRate(rate: Tariff, model: Model): boolean {
+	return rate.provider === model.provider && rate.name === model.name && (model.provider !== 'custom' || rate.endpoint === model.endpoint);
 }

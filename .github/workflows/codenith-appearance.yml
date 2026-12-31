@@ -1,12 +1,13 @@
 name: Codenith appearance
 on:
   push:
-    branches: [unified-codenith-ui]
+    branches: [unified-codenith-ui, preview-5-models]
     paths:
+      - src/vs/platform/codenith/**
+      - test/codenith/*.test.cjs
       - src/vs/workbench/contrib/codenith/**
       - test/codenith/agent-sidebar.cjs
       - test/codenith/workspace-windows.cjs
-      - test/codenith/workbenchPalette.test.cjs
       - .github/workflows/codenith-appearance.yml
   workflow_dispatch:
 permissions:
@@ -45,13 +46,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      - name: Compile the desktop client and verify the palette
+      - name: Compile the desktop client and verify desktop behavior
         run: |
           for root in . build build/vite; do
             npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
           done
           npm run gulp compile-client
-          node --test test/codenith/workbenchPalette.test.cjs
+          node --test test/codenith/*.test.cjs
       - name: Bundle desktop for visual testing
         run: |
           mv out out-build
@@ -82,11 +83,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: desktop-out
-      - name: Check the current client inside the verified Preview 3 Windows runtime
+      - name: Check the current client inside the verified Preview 4 Windows runtime
         shell: pwsh
         run: |
-          curl.exe --retry 3 -fsSL https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.3/Codenith-1.1.0-preview.3-windows-x64.zip -o runtime.zip
-          if ($LASTEXITCODE -or (Get-FileHash runtime.zip).Hash -ne 'dc3f48688d7de1f94ec2f06eaf5fdf16c2430c2f52cedc13aebb8b1c59798b0d') { throw 'Runtime checksum mismatch' }
+          curl.exe --retry 3 -fsSL https://github.com/0xaditya-sys/pascal.codes/releases/download/v1.1.0-preview.4/Codenith-1.1.0-preview.4-windows-x64.zip -o runtime.zip
+          if ($LASTEXITCODE -or (Get-FileHash runtime.zip).Hash -ne '4f15748c3e915815a67c31940312e5eff433e59c67d1da36251f8a7fb0eeb768') { throw 'Runtime checksum mismatch' }
           tar.exe -xf runtime.zip --exclude 'Codenith/resources/app/out/*'
           if ($LASTEXITCODE) { throw 'Cannot unpack runtime' }
           $out = 'Codenith/resources/app/out'

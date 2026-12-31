@@ -65,7 +65,7 @@ export function saveSessions(history: History, reviews: WeakMap<Edit, EditReview
 			return {
 				interrupted: recoverable || turn.interrupted || undefined,
 				sources: turn.sources?.filter(s => allowed(s.path)).slice(0, 80).map(s => ({ path: s.path, line: s.line })),
-				checkpoint: turn.checkpoint, workerOutcome: turn.workerOutcome, comparison: turn.comparison, usage: turn.usage, mode: turn.mode, prompt: turn.prompt.slice(0, 16000), answer: unfinished ? '' : turn.answer.slice(0, 12000),
+				checkpoint: turn.checkpoint, workerOutcome: turn.workerOutcome, comparison: turn.comparison, usage: turn.usage, meter: turn.meter, mode: turn.mode, prompt: turn.prompt.slice(0, 16000), answer: unfinished ? '' : turn.answer.slice(0, 12000),
 				steps: unfinished ? [...(recoverable ? turn.steps.slice(-12).map(s => s.slice(0, 240)) : []), interrupted] : turn.steps.slice(-24).map(step => step.slice(0, 512)),
 				edits: entries.flatMap(edit => edits.get(edit) ?? []),
 				expired: turn.expired || entries.some(edit => (edit.state === 'applied' || edit.state === 'pending') && !edits.has(edit))
@@ -131,6 +131,9 @@ export function loadSessions(raw: string | undefined, roots: string[], reviews: 
 				workerOutcome: turn.workerOutcome === 'completed' || turn.workerOutcome === 'failed' || turn.workerOutcome === 'stopped' ? turn.workerOutcome : undefined,
 				comparison: Array.isArray(turn.comparison) && turn.comparison.length === 2 &&
 					turn.comparison.every((id: string) => typeof id === 'string' && id.length <= 100) ? turn.comparison : undefined,
+				meter: turn.meter && Number.isSafeInteger(turn.meter.input) && turn.meter.input >= 0 && Number.isSafeInteger(turn.meter.output) && turn.meter.output >= 0
+					? { input: turn.meter.input, output: turn.meter.output, estimated: turn.meter.estimated !== false,
+						micros: Number.isSafeInteger(turn.meter.micros) && turn.meter.micros! >= 0 ? turn.meter.micros : undefined } : undefined,
 				usage: turn.usage && validRequestLimit(turn.usage.limit) && Number.isInteger(turn.usage.used) && turn.usage.used >= 0 && turn.usage.used <= turn.usage.limit
 					? { used: turn.usage.used, limit: turn.usage.limit } : undefined,
 				prompt: turn.prompt, answer: turn.answer, steps: turn.steps.filter(step => typeof step === 'string'),

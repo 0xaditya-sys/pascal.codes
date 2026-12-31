@@ -16,7 +16,7 @@ import { IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import { t } from '../common/labels.js';
 import { byRelevance, Destination, destinations, Rename, rewritePrefix } from '../common/nextEdit.js';
 import { tabPrediction } from '../common/tabPrediction.js';
-import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, ToolReply, Turn, validRequestLimit } from '../common/codenith.js';
+import { AgentProgress, AgentRequest, Edit, InlineRequest, PlanningRequest, TokenMeter, ToolReply, Turn, validRequestLimit } from '../common/codenith.js';
 import { ThreadRelay } from './threadRelay.js';
 import { SyncRequest } from '../common/threadSync.js';
 import { SshRequest } from '../common/sshProject.js';
@@ -75,6 +75,21 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		};
 	}
 
+	/** Each stream replaces its own provisional estimate. Only final values join the running total. */
+	private tokenMeter(turn: Turn, requestId: string) {
+		let total: TokenMeter = { input: 0, output: 0, micros: 0, estimated: false };
+		return (snapshot: TokenMeter, final: boolean) => {
+			const meter: TokenMeter = {
+				input: total.input + snapshot.input, output: total.output + snapshot.output,
+				estimated: total.estimated || snapshot.estimated,
+				micros: total.micros === undefined || snapshot.micros === undefined ? undefined : total.micros + snapshot.micros
+			};
+			if (final) { total = meter; }
+			turn.meter = meter;
+			this.progress.fire({ requestId, step: '', meter });
+		};
+	}
+
 	private readonly pendingTools = new Map<string, { owner: string; finish: (text?: string) => void }>();
 	private readonly delegates = new Map<string, number>();
 	private readonly steering = new Map<string, (context: string, note: string) => boolean>();
@@ -94,6 +109,16 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 		try {
 			if (token.isCancellationRequested) { controller.abort(); }
 			signal.throwIfAborted();
+			if (command === 'ollamaModels') {
+				const response = await fetch('http://127.0.0.1:11434/api/tags', {
+					redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(3000)])
+				});
+				if (!response.ok) { throw Error(t("Ollama is unavailable.")); }
+				const body = await response.json() as { models?: { name?: string }[] };
+				const names = Array.isArray(body.models) ? body.models.map(item => item?.name)
+					.filter((name): name is string => typeof name === 'string' && /^[a-zA-Z0-9_.:/-]{1,200}$/.test(name)) : [];
+				return [...new Set(names)].slice(0, 200) as T;
+			}
 			if (command === 'windowsUpdate' && 'action' in data && typeof data.action === 'string' && ['status', 'check', 'enable', 'disable'].includes(data.action)) {
 				return (this.updates ? await (await this.updates)(data.action) : '') as T;
 			}
@@ -208,7 +233,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 						const progress = () => this.progress.fire({ requestId, step: turn.steps.at(-1) ?? '' });
 						const complete = model.provider === 'local' ? undefined : connect(model, signal, t, draft => {
 							this.progress.fire({ requestId, step: '', draft });
-						}, this.meter(turn, data), this.ledger);
+						}, this.meter(turn, data), this.ledger, false, undefined, this.tokenMeter(turn, requestId));
 						await runTask({ root, turn, skill: data.skill, history: [], attachments, selection: '', plan: false, ask: data.ask === true, signal, progress, complete, t });
 						return turn;
 					}) as T;
@@ -222,6 +247,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 				const turn: Turn = { prompt, steps: [], answer: '', edits: [] };
 				const progress = () => this.progress.fire({ requestId, step: turn.steps[turn.steps.length - 1] });
 				const charge = model.provider === 'local' ? undefined : this.meter(turn, data);
+				const meter = this.tokenMeter(turn, requestId);
 				let redirects = 0;
 				// Redirect only an active provider request. Preserve prior evidence and the turn's permissions.
 				const complete: Completion | undefined = model.provider === 'local' ? undefined : async messages => {
@@ -243,7 +269,7 @@ export class CodenithChannel extends Disposable implements IServerChannel {
 							}, charge, this.ledger, false, name => {
 								turn.steps.push(t("Auto · {0}", name));
 								progress();
-							})(messages);
+							}, meter)(messages);
 							if (!guidance) { return response; }
 						} catch (error) {
 							if (!guidance || signal.aborted) { throw error; }

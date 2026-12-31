@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { providerInfo } from '../common/providers.js';
+import { chatEndpoint, modelOptions, providerInfo } from '../common/providers.js';
 import { toolArguments } from '../common/toolContext.js';
 import { cite, collectContext } from './context.js';
 import { CodeLookup } from './codeLookup.js';
@@ -13,7 +13,7 @@ import { readStream } from './stream.js';
 import { ruleMatcher } from './matchedRules.js';
 import { ProjectRules } from './projectRules.js';
 import { listFiles, maxBytes, source } from './workspaceFiles.js';
-import { AgentRequest, allowed, CheckResult, checks, ContextItem, Edit, Model, Translate, Turn } from '../common/codenith.js';
+import { AgentRequest, allowed, CheckResult, checks, ContextItem, Edit, Model, TokenMeter, Translate, Turn } from '../common/codenith.js';
 
 export { listFiles, resolveFile, source } from './workspaceFiles.js';
 
@@ -22,18 +22,47 @@ export type Completion = (messages: Message[]) => Promise<string>;
 
 class TemporaryFailure extends Error { }
 
-export function connect(model: Model, signal: AbortSignal, t: Translate, publish?: (text: string) => void, charge?: () => void, ledger?: BudgetLedger, fast = false, serving?: (name: string) => void): Completion {
+type MeterUpdate = (value: TokenMeter, final: boolean) => void;
+
+function payloadFor(messages: Message[]) {
+	return messages.map(({ role, content, images }) => images?.length ? {
+		role, content: [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))]
+	} : { role, content });
+}
+
+// Leave the protocol, project rules and tool results intact. Reject oversized requests before charging.
+function capacity(model: Model, bytes: number, count: number, images: boolean, fast: boolean): number | undefined {
+	const { context, textOnly } = modelOptions(model.options);
+	if (images && textOnly) { return 0; }
+	if (!context) { return; }
+	const remaining = context - bytes - 16 * count - 32;
+	return remaining < 128 ? 0 : Math.min(remaining, fast ? 192 : 2048);
+}
+
+export function connect(model: Model, signal: AbortSignal, t: Translate, publish?: (text: string) => void, charge?: () => void, ledger?: BudgetLedger, fast = false, serving?: (name: string) => void, meter?: MeterUpdate): Completion {
 	// Only explicit Auto sessions can cross providers. Never replay a partial stream.
-	if (model.routes?.length && providerInfo(model.provider)?.secret) {
-		const candidates = model.routes.filter(route => providerInfo(route.provider)?.secret && route.key && !route.routes).slice(0, 3);
+	if (model.routes && providerInfo(model.provider)?.secret && model.provider !== 'custom') {
+		const candidates = model.routes.filter(route => route.provider !== 'custom' && providerInfo(route.provider)?.secret && route.key && !route.routes).slice(0, 3);
 		return async messages => {
-			const large = messages.some(m => m.images?.length) || messages.reduce((n, m) => n + m.content.length, 0) > 12000;
-			const order = large ? ['anthropic', 'openai', 'gemini'] : ['gemini', 'openai', 'anthropic'];
-			const sorted = candidates.slice().sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider));
+			signal.throwIfAborted();
+			if (!candidates.length) { throw Error(t("No connected Auto models. Select a provider again.")); }
+			const images = messages.some(m => m.images?.length);
+			const bytes = Buffer.byteLength(JSON.stringify(payloadFor(messages)));
+			const large = images || messages.reduce((n, m) => n + m.content.length, 0) > 12000;
+			const quality = model.strategy ? model.strategy === 'quality' : large;
+			const order = quality ? ['anthropic', 'openai', 'gemini'] : ['gemini', 'openai', 'anthropic'];
+			const rank = (route: Model) => {
+				const specialty = modelOptions(route.options).specialty;
+				const group = !specialty ? 1 : specialty === (quality ? 'quality' : 'speed') ? 0 : 2;
+				return group * order.length + order.indexOf(route.provider);
+			};
+			const sorted = candidates.filter(route => capacity(route, bytes, messages.length, images, fast) !== 0)
+				.sort((a, b) => rank(a) - rank(b));
+			if (!sorted.length) { throw Error(t("No approved model fits this context or image. Check Model Controls.")); }
 			for (const route of sorted) {
 				signal.throwIfAborted();
 				try {
-					const result = await connect(route, signal, t, publish, charge, ledger, fast)(messages);
+					const result = await connect(route, signal, t, publish, charge, ledger, fast, undefined, meter)(messages);
 					serving?.(route.provider + ' / ' + route.name);
 					return result;
 				} catch (error) {
@@ -45,29 +74,47 @@ export function connect(model: Model, signal: AbortSignal, t: Translate, publish
 	}
 	return async messages => {
 		const provider = providerInfo(model.provider);
-		if (!provider || (provider.secret && !model.key?.trim())) {
+		const url = model.provider === 'custom' ? chatEndpoint(model.endpoint) : provider?.url;
+		if (!provider || !url || (provider.secret && !model.key?.trim() && !(model.provider === 'custom' && url.startsWith('http://')))) {
 			throw Error(t("Choose a model and configure its credentials first."));
 		}
 		const cloud = !!provider.secret;
 		signal.throwIfAborted();
-		const payload = messages.map(({ role, content, images }) => images?.length ? {
-			role, content: [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))]
-		} : { role, content });
-		const reserve = cloud ? ledger?.reserve(model, Buffer.byteLength(JSON.stringify(payload)), messages.length, messages.some(m => !!m.images?.length)) : undefined;
+		const payload = payloadFor(messages);
+		const bytes = Buffer.byteLength(JSON.stringify(payload));
+		const images = messages.some(m => !!m.images?.length);
+		const available = capacity(model, bytes, messages.length, images, fast);
+		if (available === 0) { throw Error(t("This request exceeds the model context or image setting. Check Model Controls.")); }
+		const reserve = cloud ? ledger?.reserve(model, bytes, messages.length, images) : undefined;
 		let dispatched = false;
 		let usage: TokenUsage | undefined;
+		let generated = 0;
+		let last = 0;
+		const report = (final: boolean) => {
+			if (!meter || !dispatched || (!final && Date.now() - last < 250)) { return; }
+			last = Date.now();
+			const known = !!usage && Number.isSafeInteger(usage.prompt_tokens) && usage.prompt_tokens! > 0 &&
+				Number.isSafeInteger(usage.completion_tokens) && usage.completion_tokens! >= 0;
+			const input = known ? usage!.prompt_tokens! : Math.ceil(bytes / 3);
+			const output = known ? usage!.completion_tokens! : Math.ceil(generated / 3);
+			const micros = ledger?.estimate(model, input, output);
+			meter({ input, output, estimated: !known, micros: Number.isSafeInteger(micros) ? micros : undefined }, final);
+		};
 		try {
 			charge?.();
 			dispatched = true;
-			const output = fast ? 192 : reserve?.output;
-			const response = await fetch(provider.url, {
+			report(false);
+			const output = available ?? (fast ? 192 : reserve?.output);
+			const effort = !fast && (provider.id === 'openai' || provider.id === 'custom') ? modelOptions(model.options).effort : undefined;
+			const response = await fetch(url, {
 				method: 'POST', redirect: 'error',
-				headers: { 'Content-Type': 'application/json', ...(cloud ? { Authorization: 'Bearer ' + model.key } : {}) },
+				headers: { 'Content-Type': 'application/json', ...(cloud && model.key ? { Authorization: 'Bearer ' + model.key } : {}) },
 				body: JSON.stringify({
 					model: model.name, messages: payload, stream: !!publish,
 					max_completion_tokens: provider.id === 'openai' ? output : undefined,
 					max_tokens: provider.id !== 'openai' ? output : undefined,
-					stream_options: reserve && publish && provider.id === 'openai' ? { include_usage: true } : undefined,
+					reasoning_effort: effort,
+					stream_options: (reserve || meter) && publish && provider.id === 'openai' ? { include_usage: true } : undefined,
 					// Claude's compatibility endpoint rejects json_object. The tool parser validates each response.
 					response_format: provider.id === 'anthropic' ? undefined : { type: 'json_object' },
 					store: provider.id === 'openai' ? false : undefined,
@@ -86,17 +133,19 @@ export function connect(model: Model, signal: AbortSignal, t: Translate, publish
 			if (!response.ok) { throw Error(t("Model request failed (HTTP {0}). Check your credentials and model ID.", response.status)); }
 			let text: string | undefined;
 			if (publish && response.headers.get('content-type')?.includes('text/event-stream')) {
-				text = await readStream(response, signal, publish, t, tokens => usage = tokens);
+				text = await readStream(response, signal, publish, t, tokens => usage = tokens, bytes => { generated = bytes; report(false); });
 			} else {
 				const json = await response.json() as { usage?: TokenUsage; choices?: { message?: { content?: string } }[] };
 				usage = json.usage;
 				text = json.choices?.[0]?.message?.content;
 			}
+			if (typeof text === 'string') { generated = Buffer.byteLength(text); }
 			reserve?.settle(usage);
 			if (!text) { throw Error(t("The model returned an empty response.")); }
 			return text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
 		} finally {
 			reserve?.settle(undefined, !dispatched);
+			report(true);
 		}
 	};
 }

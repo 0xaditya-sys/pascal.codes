@@ -3,9 +3,29 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-export type Provider = 'local' | 'openai' | 'ollama' | 'anthropic' | 'gemini';
+export type Provider = 'local' | 'openai' | 'ollama' | 'anthropic' | 'gemini' | 'custom';
 export type Translate = (text: string, ...values: (string | number)[]) => string;
-export interface Model { provider: Provider; name: string; key?: string; routes?: Model[] }
+export interface ModelOptions {
+	context?: number;
+	effort?: 'low' | 'medium' | 'high';
+	specialty?: 'speed' | 'quality';
+	textOnly?: boolean;
+}
+export interface Model {
+	provider: Provider;
+	name: string;
+	key?: string;
+	endpoint?: string;
+	options?: ModelOptions;
+	routes?: Model[];
+	strategy?: 'speed' | 'quality';
+}
+export interface TokenMeter {
+	input: number;
+	output: number;
+	estimated: boolean;
+	micros?: number;
+}
 export interface Assignment { prompt: string; readOnly: boolean }
 export interface PlanningRequest { goal: string; files: string[]; researchOnly: boolean; model: Model; root: string }
 export interface Edit {
@@ -64,6 +84,7 @@ export interface Turn {
 	limitReached?: boolean;
 	comparison?: string[];
 	usage?: RequestUsage;
+	meter?: TokenMeter;
 	expired?: boolean;
 	sources?: Reference[];
 	context?: string[];
@@ -116,6 +137,7 @@ export interface AgentRequest {
 export interface AgentProgress {
 	journal?: Edit[];
 	usage?: RequestUsage;
+	meter?: TokenMeter;
 	call?: ToolCall;
 	requestId: string;
 	step: string;

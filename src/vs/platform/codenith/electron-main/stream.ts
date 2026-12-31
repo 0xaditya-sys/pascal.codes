@@ -25,11 +25,12 @@ function preview(buffer: string): string {
 	catch { return ''; }
 }
 
-export async function readStream(response: Response, signal: AbortSignal, publish: (text: string) => void, t: Translate, usage?: (tokens: TokenUsage) => void): Promise<string> {
+export async function readStream(response: Response, signal: AbortSignal, publish: (text: string) => void, t: Translate, usage?: (tokens: TokenUsage) => void, progress?: (bytes: number) => void): Promise<string> {
 	const reader = response.body?.getReader();
 	const incomplete = () => Error(t("The stream ended early. No changes were applied."));
 	if (!reader) { throw incomplete(); }
 	const decoder = new TextDecoder();
+	let bytes = 0;
 	let pending = '', result = '', last = 0, finished = false, previous = '';
 	const report = (force: boolean) => {
 		if (!force && Date.now() - last < 55) { return; }
@@ -59,6 +60,8 @@ export async function readStream(response: Response, signal: AbortSignal, publis
 				const choice = event.choices?.[0];
 				if (typeof choice?.delta?.content === 'string') {
 					result += choice.delta.content;
+					bytes += Buffer.byteLength(choice.delta.content);
+					progress?.(bytes);
 					if (result.length > 1_100_000) { throw incomplete(); }
 					report(false);
 				}

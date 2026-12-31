@@ -1013,6 +1013,7 @@
 		state = next;
 		const look = next.appearance || appearanceDefaults;
 		$('currentModel').textContent = next.model;
+		$('modelSummary').textContent = next.modelSummary || next.model;
 		$('guideFolder').textContent = next.root || label('open');
 		$('guideModel').textContent = next.model;
 		$('guideTrust').hidden = !!next.trusted;
