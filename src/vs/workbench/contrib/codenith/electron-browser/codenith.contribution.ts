@@ -4,6 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './codenith.css';
+import { workbenchColors } from './workbenchPalette.js';
+import { autorun } from '../../../../base/common/observable.js';
+import { ISCMService, ISCMRepository } from '../../scm/common/scm.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import * as dom from '../../../../base/browser/dom.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
@@ -53,7 +56,7 @@ import { chatMatches, chatMarkdown, chatTitle, forkChat } from '../../../../plat
 import { checkpointBranch, loadSessions, saveSessions } from '../../../../platform/codenith/common/sessionHistory.js';
 import { t } from '../../../../platform/codenith/common/labels.js';
 import { ICommandService, CommandsRegistry } from '../../../../platform/commands/common/commands.js';
-import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
+import { Extensions as ConfigurationExtensions, IConfigurationDefaults, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
@@ -88,29 +91,23 @@ import { IWebviewElement, IWebviewService } from '../../webview/browser/webview.
 // Codenith supplies the desktop AI surface. Users can still opt into upstream chat in settings.
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerDefaultConfigurations([{
 	overrides: { 'chat.disableAIFeatures': true, 'chat.commandCenter.enabled': false, 'workbench.startupEditor': 'none',
-		'window.restoreWindows': 'none', 'window.menuBarVisibility': 'compact', 'workbench.activityBar.location': 'top',
+		'window.restoreWindows': 'none', 'window.menuBarVisibility': 'visible', 'workbench.activityBar.location': 'top',
 		'workbench.editor.empty.hint': 'hidden', 'workbench.layoutControl.enabled': true, 'window.commandCenter': true,
 		'editor.fontSize': 14, 'editor.lineHeight': 1.55, 'editor.minimap.enabled': false,
 		'workbench.tree.indent': 14, 'workbench.editor.tabSizing': 'shrink',
 		'workbench.colorCustomizations': {
+			'[Default Dark Modern]': workbenchColors(false),
+			'[Default Light Modern]': workbenchColors(true)
+		},
+		'editor.tokenColorCustomizations': {
 			'[Default Dark Modern]': {
-				'editor.foreground': '#dedbd1', 'foreground': '#d5d2c7', 'descriptionForeground': '#999789',
-				'input.background': '#222117', 'input.border': '#353327', 'editorGroup.border': '#2b2a21',
-				'sideBar.border': '#29281f', 'sideBarSectionHeader.background': '#181810', 'sideBar.foreground': '#c9c6b9',
-				'titleBar.inactiveBackground': '#181810', 'titleBar.border': '#29281f', 'panel.border': '#2b2b20',
-				'terminal.background': '#14140e', 'tab.inactiveBackground': '#181810', 'tab.border': '#2b2a20',
-				'editor.lineHighlightBackground': '#1c1b13', 'editor.background': '#14140e', 'sideBar.background': '#181810', 'activityBar.background': '#181810',
-				'titleBar.activeBackground': '#181810', 'editorGroupHeader.tabsBackground': '#181810',
-				'tab.activeBackground': '#14140e', 'tab.activeBorderTop': '#ffffff',
-				'focusBorder': '#ffffff', 'list.activeSelectionBackground': '#304131',
-				'statusBar.background': '#181810', 'panel.background': '#14140e'
-			},
-			'[Default Light Modern]': {
-				'editor.background': '#fafbf8', 'sideBar.background': '#eff1ed', 'activityBar.background': '#eff1ed',
-				'titleBar.activeBackground': '#eff1ed', 'editorGroupHeader.tabsBackground': '#eff1ed',
-				'tab.activeBackground': '#fafbf8', 'tab.activeBorderTop': '#202020',
-				'focusBorder': '#202020', 'list.activeSelectionBackground': '#dce9d6',
-				'statusBar.background': '#eff1ed', 'panel.background': '#fafbf8'
+				textMateRules: [
+					{ scope: ['keyword.control', 'storage.type', 'storage.modifier'], settings: { foreground: '#ff9580', fontStyle: 'italic' } },
+					{ scope: ['entity.name.function', 'support.function'], settings: { foreground: '#efa36a' } },
+					{ scope: ['string', 'string.quoted'], settings: { foreground: '#a99cff' } },
+					{ scope: ['constant.numeric', 'constant.language'], settings: { foreground: '#ed9dae' } },
+					{ scope: ['comment'], settings: { foreground: '#89958b' } }
+				]
 			}
 		} }
 }]);
@@ -303,6 +300,11 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 	private autoRoutes?: Model[];
 	private tabName?: string;
 	private template?: Promise<string>;
+	private paletteDefaults?: IConfigurationDefaults;
+	private paletteKey = '';
+	private repository?: ISCMRepository;
+	private readonly watchBranch = this._register(new MutableDisposable<IDisposable>());
+	private readonly refreshBranch = this._register(new RunOnceScheduler(() => this.publish(), 50));
 
 	constructor(
 		@IContextKeyService contextKeys: IContextKeyService,
@@ -334,6 +336,7 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 		@IWorkbenchThemeService private readonly themes: IWorkbenchThemeService,
 		@IConfigurationService private readonly configuration: IConfigurationService,
 		@ICommandService private readonly commands: ICommandService,
+		@ISCMService private readonly scm: ISCMService,
 		@IMcpService private readonly mcp: IMcpService,
 		@ILanguageFeaturesService languages: ILanguageFeaturesService
 	) {
@@ -447,6 +450,9 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			} else { void this.validateRecovery(); }
 			this.publish();
 		}));
+		this._register(this.scm.onDidAddRepository(() => this.refreshBranch.schedule()));
+		this._register(this.scm.onDidRemoveRepository(() => this.refreshBranch.schedule()));
+		this._register(this.storage.onDidChangeValue(StorageScope.PROFILE, appearanceKey, this._store)(() => this.publish()));
 		this._register(this.themes.onDidColorThemeChange(() => this.publish()));
 		this._register(this.editors.onDidActiveEditorChange(() => {
 			this.completion?.cancel();
@@ -982,6 +988,38 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			!session.turns.some(turn => turn.edits.some(edit => edit.state === 'pending'));
 	}
 
+	private projectBranch(trusted: boolean): string | undefined {
+		const repository = trusted && this.root ? Array.from(this.scm.repositories).find(
+			repo => repo.provider.rootUri?.fsPath === this.root
+		) : undefined;
+		if (repository !== this.repository) {
+			this.repository = repository;
+			this.watchBranch.value = repository && autorun(reader => {
+				repository.provider.historyProvider.read(reader)?.historyItemRef.read(reader);
+				this.refreshBranch.schedule();
+			});
+		}
+		return repository?.provider.historyProvider.get()?.historyItemRef.get()?.name;
+	}
+
+	/** Change defaults only. Explicit editor and workspace color customizations keep precedence. */
+	private syncPalette(appearance: Appearance): void {
+		const palette = appearance.separateEditor ? undefined : appearance.theme === 'custom' ? appearance.colors :
+			appearance.theme === 'midnight' ? { background: '#0f1629', foreground: '#f0f3ff', accent: accentColors[appearance.accent ?? 'white'].dark } : undefined;
+		const key = palette ? JSON.stringify(palette) : '';
+		if (key === this.paletteKey) { return; }
+		this.paletteKey = key;
+		const previous = this.paletteDefaults;
+		const light = lightAppearance(appearance);
+		this.paletteDefaults = palette && { overrides: { 'workbench.colorCustomizations': {
+			[light ? '[Default Light Modern]' : '[Default Dark Modern]']: workbenchColors(light, palette)
+		} } };
+		Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).deltaConfiguration({
+			removedDefaults: previous ? [previous] : [],
+			addedDefaults: this.paletteDefaults ? [this.paletteDefaults] : []
+		});
+	}
+
 	private publish(): void {
 		if (this.cloudLink && (this.current !== this.cloudLink.session || this.root !== this.cloudLink.session.root || !this.trust.isWorkspaceTrusted())) { this.stopCloud(); }
 		if (this.sync && this.sync.root !== this.root) { this.stopSync(); }
@@ -1027,16 +1065,19 @@ class CodenithWorkbench extends Disposable implements IWorkbenchContribution {
 			})
 		})) : [];
 		const appearance = normalizeAppearance(this.storage.getObject<Appearance>(appearanceKey, StorageScope.PROFILE));
+		this.syncPalette(appearance);
 		const container = this.layout.mainContainer;
 		container.dataset.codenithTheme = appearance.theme;
+		container.classList.toggle('codenith-separate', !!appearance.separateEditor);
 		const colors = accentColors[appearance.accent ?? 'white'];
 		const nativeLight = this.themes.getColorTheme().type === 'light' || this.themes.getColorTheme().type === 'hcLight';
-		container.style.setProperty('--codenith-accent', nativeLight ? colors.light : colors.dark);
+		const customAccent = !appearance.separateEditor && appearance.theme === 'custom' && lightAppearance(appearance) === nativeLight;
+		container.style.setProperty('--codenith-accent', customAccent ? appearance.colors!.accent : nativeLight ? colors.light : colors.dark);
 		container.style.setProperty('--codenith-agent-accent', appearance.theme === 'custom' ? appearance.colors!.accent : lightAppearance(appearance) ? colors.light : colors.dark);
 		this.layout.mainContainer.style.setProperty('--codenith-chrome', appearance.colors?.background ?? '');
 		this.layout.mainContainer.style.setProperty('--codenith-text', appearance.colors?.foreground ?? '');
 		const state = {
-			type: 'state', nativeModes: this.switcher.isConnected && this.layout.mainContainerOffset.top > 0, coding: this.coding, appearance, folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
+			type: 'state', branch: this.projectBranch(trusted), nativeModes: this.switcher.isConnected && this.layout.mainContainerOffset.top > 0, coding: this.coding, appearance, folders, panels, previewSizes, cloudRev: this.cloudLink?.rev, cloudPlan: this.cloudLink?.plan, cloudDraft: trusted ? (this.current ? this.cloudDrafts.get(this.current.id) : this.newDrafts.get(this.root)) : undefined, sshStatus: this.sync?.status, root: this.roots.find(f => f.uri.fsPath === this.root)?.name,
 			id: this.current?.id, title: this.current?.title, turns, busy: !!this.activeTask, running: this.activeTask?.id, steerable: !!this.activeAgentId && this.current === this.running,
 			followUps: this.current && this.trust.isWorkspaceTrusted() ? this.followUps.list(this.current) : [],
 			queueToken: this.current && this.current === this.running && this.canContinue(this.current) ? this.followUps.token(this.current) : undefined,

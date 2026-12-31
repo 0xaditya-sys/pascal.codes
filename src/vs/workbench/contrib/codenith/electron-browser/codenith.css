@@ -7,7 +7,7 @@
 	position: absolute;
 	inset: 0;
 	z-index: 25;
-	background: #222;
+	background: var(--vscode-editor-background);
 }
 
 .codenith-agent-workspace[hidden] { display: none; }
@@ -40,8 +40,8 @@
 	font-weight: 600;
 }
 .monaco-workbench.codenith-in-agent .part.titlebar > .titlebar-container {
-	background: var(--codenith-bar, #101215);
-	color: var(--codenith-ink, #dce2eb);
+	background: var(--codenith-bar, var(--vscode-titleBar-activeBackground));
+	color: var(--codenith-ink, var(--vscode-titleBar-activeForeground));
 }
 .monaco-workbench.codenith-in-agent .titlebar-container > .titlebar-center > .window-title { display: none !important; }
 .monaco-workbench.codenith-in-agent .titlebar-container.has-center > .titlebar-center::before {
@@ -58,10 +58,10 @@
 .monaco-workbench .titlebar-right > .codenith-modes { margin-left: auto; margin-right: 12px; flex: none; }
 .monaco-workbench .titlebar-right > .codenith-modes + * { margin-left: 0; }
 
-.monaco-workbench[data-codenith-theme=paper] { --codenith-bar: #f5f5f5; --codenith-ink: #1b1b1b; }
-.monaco-workbench[data-codenith-theme=midnight] { --codenith-bar: #0a1020; --codenith-ink: #f0f3ff; }
-.monaco-workbench[data-codenith-theme=contrast] { --codenith-bar: #000; --codenith-ink: #fff; }
-.monaco-workbench[data-codenith-theme=custom] { --codenith-bar: var(--codenith-chrome); --codenith-ink: var(--codenith-text); }
+.monaco-workbench.codenith-separate[data-codenith-theme=paper] { --codenith-bar: #f5f5f5; --codenith-ink: #1b1b1b; }
+.monaco-workbench.codenith-separate[data-codenith-theme=midnight] { --codenith-bar: #0a1020; --codenith-ink: #f0f3ff; }
+.monaco-workbench.codenith-separate[data-codenith-theme=contrast] { --codenith-bar: #000; --codenith-ink: #fff; }
+.monaco-workbench.codenith-separate[data-codenith-theme=custom] { --codenith-bar: var(--codenith-chrome); --codenith-ink: var(--codenith-text); }
 .codenith-modes { border-color: color-mix(in srgb, currentColor 22%, transparent); border-radius: 9px; }
 .codenith-modes button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 
@@ -106,22 +106,14 @@
 	color:var(--codenith-accent);
 	box-shadow:0 1px 3px #0001;
 }
-.codenith-in-agent .codenith-modes button[aria-pressed=true] { background:var(--codenith-bar,#202020); color:var(--codenith-agent-accent); }
-.monaco-workbench.codenith-in-agent[data-codenith-theme=graphite] { --codenith-bar:#202020; --codenith-ink:#f5f5f5; }
-.monaco-workbench.codenith-in-agent[data-codenith-theme=paper] { --codenith-bar:#f5f5f5; --codenith-ink:#202020; }
+
 .monaco-workbench.codenith-in-agent .titlebar-container.has-center>.titlebar-center::before { letter-spacing:-.3px; font-size:13px; }
 .monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) > .monaco-grid-view {
 	--vscode-focusBorder:var(--codenith-accent);
-	--vscode-tab-activeBorderTop:var(--codenith-accent);
 	--vscode-textLink-foreground:var(--codenith-accent);
 	--vscode-list-highlightForeground:var(--codenith-accent);
-	--vscode-list-activeSelectionBackground:color-mix(in srgb,var(--codenith-accent) 20%,var(--vscode-sideBar-background));
-	--vscode-list-activeSelectionForeground:var(--vscode-foreground);
-	--vscode-list-inactiveSelectionBackground:color-mix(in srgb,var(--codenith-accent) 12%,var(--vscode-sideBar-background));
 	--vscode-list-focusOutline:var(--codenith-accent);
-	--vscode-editor-selectionBackground:color-mix(in srgb,var(--codenith-accent) 24%,transparent);
 	--vscode-activityBar-activeBorder:var(--codenith-accent);
-	--vscode-panelTitle-activeBorder:var(--codenith-accent);
 	--vscode-terminalCursor-foreground:var(--codenith-accent);
 	--vscode-button-background:var(--codenith-accent);
 	--vscode-button-hoverBackground:color-mix(in srgb,var(--codenith-accent) 92%,var(--vscode-editor-background));
@@ -129,9 +121,7 @@
 	--vscode-inputOption-activeBorder:var(--codenith-accent);
 }
 .monaco-workbench[data-codenith-theme] .part.sidebar>.content .monaco-list-row { border-radius:5px; }
-.monaco-workbench[data-codenith-theme] .part.sidebar>.title>.title-label h2 { font-size:12px; text-transform:none; font-weight:550; }
-.monaco-workbench[data-codenith-theme] .part.editor>.content .editor-group-container>.title .tabs-container>.tab.active { box-shadow:inset 0 2px var(--codenith-accent); }
-.monaco-workbench[data-codenith-theme] .quick-input-widget { border-radius:14px; }
+.monaco-workbench[data-codenith-theme] .quick-input-widget { border-radius:8px; }
 .monaco-workbench[data-codenith-theme] .monaco-inputbox,.monaco-workbench[data-codenith-theme] .monaco-button { border-radius:7px; }
 @media(max-width:959px) {
 	.monaco-workbench.codenith-split::before { display:none; }
@@ -186,8 +176,7 @@
 .monaco-workbench .titlebar-right>.codenith-modes { margin:0 5px 0 auto; background:none; border:none; gap:2px; }
 .monaco-workbench .codenith-modes button.codicon { font-size:0; padding:0; height:25px; width:26px; display:grid; place-items:center; overflow:hidden; border-radius:5px; }
 .monaco-workbench .codenith-modes button.codicon::before { font-size:15px; font-weight:400; margin:0; width:auto; height:auto; background:none; }
-.monaco-workbench .codenith-modes button[data-mode][aria-pressed=true] { background:color-mix(in srgb,var(--codenith-accent) 11%,transparent); }
-.monaco-workbench.codenith-in-agent[data-codenith-theme=graphite] { --codenith-bar:#191919; --codenith-ink:#e5e5e5; }
+.monaco-workbench .codenith-modes button[data-mode][aria-pressed=true] { background:var(--vscode-list-activeSelectionBackground); }
 /* An editor divider must never capture clicks inside the overlaid welcome
    or Agent UI. Split leaves native resizing available beside the agent. */
 .monaco-workbench:is(.codenith-starting,.codenith-in-agent) > .monaco-grid-view .monaco-sash {
@@ -208,7 +197,7 @@
 	white-space:nowrap; font:500 12px/1.2 var(--vscode-font-family,system-ui); border-radius:5px;
 }
 .monaco-workbench .codenith-modes button[data-mode] .codicon { font-size:14px; }
-.monaco-workbench .codenith-modes button[data-mode][aria-pressed=true] { box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 13%,transparent); }
+.monaco-workbench .codenith-modes button[data-mode][aria-pressed=true] { box-shadow:none; }
 @media (max-width:1150px) {
 	.monaco-workbench .codenith-modes button[data-mode] .codicon { display:none; }
 	.monaco-workbench .codenith-modes button[data-mode] { padding:0 5px; }
@@ -228,3 +217,17 @@
 	color:var(--vscode-quickInputList-focusForeground) !important;
 }
 .monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) .part.titlebar .window-appicon { filter:grayscale(1); }
+
+
+.monaco-workbench[data-codenith-theme] .part.panel > .title .action-item .action-label {
+	text-transform:none;
+	font-weight:500;
+	border-radius:4px;
+}
+.monaco-workbench[data-codenith-theme]:not(.hc-black):not(.hc-light) .part.panel > .title .action-item.checked .action-label {
+	background:var(--vscode-list-activeSelectionBackground);
+}
+.monaco-workbench.codenith-separate.codenith-in-agent .codenith-modes button[aria-pressed=true] {
+	color:var(--codenith-agent-accent);
+	background:color-mix(in srgb,currentColor 12%,transparent);
+}

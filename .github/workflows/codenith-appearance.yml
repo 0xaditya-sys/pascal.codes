@@ -1,0 +1,53 @@
+name: Codenith appearance
+on:
+  push:
+    branches: [unified-codenith-ui]
+    paths:
+      - src/vs/workbench/contrib/codenith/**
+      - test/codenith/agent-sidebar.cjs
+      - test/codenith/workbenchPalette.test.cjs
+      - .github/workflows/codenith-appearance.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  interface:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            src/vs/workbench/contrib/codenith
+            test/codenith
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Test Agent, Split, Editor and Settings
+        run: |
+          npm install --prefix "$RUNNER_TEMP/side" --ignore-scripts --no-fund --no-audit playwright-core@1.56.1
+          CHROME_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/side/node_modules" CODENITH_SCREENSHOTS=1 node --test test/codenith/agent-sidebar.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codenith-appearance
+          path: design-check/*.png
+          retention-days: 7
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compile the desktop client and verify the palette
+        run: |
+          for root in . build build/vite; do
+            npm ci --prefix "$root" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          done
+          npm run gulp compile-client
+          node --test test/codenith/workbenchPalette.test.cjs

@@ -637,7 +637,22 @@
 		if (split) { switchPreview(false); }
 		send('beside', { id: state.id });
 	};
-	$('startParallel').onclick = () => $('parallel').click();
+	$('plugins').onclick = () => $('skills').click();
+	$('stayLocal').onclick = () => {
+		$('workLocations').hidePopover();
+		prompt.focus();
+	};
+	$('startParallel').onclick = () => {
+		$('workLocations').hidePopover();
+		if (!$('assign').hidden || $('parallel').disabled || $('parallel').hidden) { return; }
+		if (!assignments.children.length) {
+			const task = addAssignment();
+			if (prompt.value.length <= task.maxLength) { task.value = prompt.value; }
+			updateAssignments();
+		}
+		$('parallel').click();
+		chooseAssignmentMode(false);
+	};
 	$('stopGroup').onclick = () => send('stopGroup', { id: state.id });
 	$('monitorToggle').onclick = () => {
 		$('workers').hidden = !$('workers').hidden;
@@ -823,13 +838,13 @@
 			hub.querySelector('section button:not([hidden])')?.focus();
 		}
 	};
-	$('setupLink').onclick = $('firstSteps').onclick = $('openGuide').onclick = openGuide;
+	$('firstSteps').onclick = $('openGuide').onclick = openGuide;
 	$('projectPrefs').onclick = $('guideSettings').onclick = $('preferences').onclick = $('quickSettings').onclick = openHub;
 	$('guideExplore').onclick = () => {
 		if (prompt.value || !state?.trusted || !state.root) { return; }
 		guide.close();
 		if (narrow()) { document.body.classList.add('collapsed'); }
-		document.querySelector('.welcome [data-task]').click();
+		document.querySelector('#shortcuts [data-task="Explore project"]').click();
 	};
 	for (const close of document.querySelectorAll('[data-close]')) {
 		close.onclick = () => close.closest('dialog').close();
@@ -879,6 +894,7 @@
 		body.dataset.theme = look.theme === 'custom' && !custom ? 'graphite' : look.theme;
 		body.dataset.accent = look.accent || 'white';
 		body.dataset.font = look.font || 'system';
+		body.classList.toggle('match-editor', !look.separateEditor && !appearancePanel.open);
 		for (const key of colors) { body.style.setProperty('--custom-' + key, custom ? look.colors[key] : ''); }
 		body.classList.toggle('wide-look', !!look.wide);
 		body.classList.toggle('compact-look', look.compact);
@@ -943,6 +959,7 @@
 		hub.close();
 		setLook(savedLook);
 		appearancePanel.showModal();
+		document.body.classList.remove('match-editor');
 		appearancePanel.scrollTop = 0;
 	};
 	appearancePanel.oninput = event => { if (event.target.type !== 'file') { previewLook(); } };
@@ -1004,7 +1021,7 @@
 		$('threadSync').title = state.cloudRev !== undefined ? 'Sync active · r' + state.cloudRev : 'Pair or resume a cloud thread';
 		$('ssh').classList.toggle('enabled', !!state.sshStatus);
 		$('ssh').title = state.sshStatus || $('ssh').textContent;
-		$('skills').disabled = !state.trusted || !state.root || state.busy;
+		$('plugins').disabled = $('skills').disabled = !state.trusted || !state.root || state.busy;
 		$('mcp').classList.toggle('enabled', state.automaticTools);
 		$('mcp').hidden = state.mode !== 'agent';
 		$('mcp').disabled = !state.toolRunning && (!state.trusted || !state.root || state.busy);
@@ -1034,8 +1051,13 @@
 		$('messages').hidden = !active;
 		for (const id of ['workspacePicker', 'projectSwitch']) {
 			$(id).querySelector('strong').textContent = project;
-			$(id).querySelector('.avatar').textContent = state.root ? Array.from(state.root)[0]?.toUpperCase() : '+';
+			$(id).title = project;
 		}
+		$('projectSwitch').querySelector('.avatar').textContent = state.root ? Array.from(state.root)[0]?.toUpperCase() : '+';
+		$('projectBranch').hidden = !state.trusted || !state.branch;
+		$('projectBranch').querySelector('span').textContent = state.trusted ? state.branch || '' : '';
+		$('workLocation').disabled = $('parallel').disabled || $('parallel').hidden;
+		if (changed || active || next.coding || $('workLocation').disabled) { $('workLocations').hidePopover(); }
 		$('switchViews').hidden = !!next.nativeModes && !dock;
 		const coding = !dock && !!next.coding;
 		if (coding !== document.body.classList.contains('coding')) {
@@ -1942,7 +1964,7 @@
 	$('submit').onclick = submit;
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
-			if (actions.matches(':popover-open')) { return; }
+			if (document.querySelector(':popover-open')) { return; }
 			if (document.querySelector('dialog[open]')) { return; }
 			if (!$('voiceBox').hidden) { resetVoice(); prompt.focus(); }
 			else if (!$('webReturn').hidden) { dismissImport(); prompt.focus(); }

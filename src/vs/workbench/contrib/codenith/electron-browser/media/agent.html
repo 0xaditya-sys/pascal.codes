@@ -9,7 +9,7 @@
 	<title>Codenith</title>
 </head>
 <body class="{{surface}}">
-	<div id="labels" hidden data-too-long="[[The combined draft would exceed 16,000 characters.]]" data-new="[[New thread]]" data-chat="[[New Chat]]" data-chat-prompt="[[Plan, @ for context, / for commands]]" data-now="[[now]]" data-threads="[[Threads]]" data-review="[[Ready for review]]"
+	<div id="labels" hidden data-too-long="[[The combined draft would exceed 16,000 characters.]]" data-new="[[New thread]]" data-chat="[[New Chat]]" data-chat-prompt="[[Plan, @ for context, / for commands]]" data-now="[[now]]" data-threads="[[Projects]]" data-review="[[Ready for review]]"
 		data-invalid-palette="[[Use six-digit hex colors with at least 4.5 to 1 contrast for text and accent against the background.]]"
 		data-invalid-import="[[Choose a valid JSON theme up to 1 MB with background, foreground and accent colors.]]"
 		data-invalid-size="[[Choose a settings file smaller than 1 MB.]]" data-progress="[[In progress]]" data-ready-task="[[Ready]]" data-recent-task="[[Recent]]"
@@ -36,7 +36,7 @@
 		data-agent-hint="[[Edit files and run approved checks]]" data-plan-hint="[[Plan a change without editing]]" data-read-hint="[[Explore the code in read-only mode]]"
 		data-edit-plan="[[Edit Plan]]" data-save-plan="[[Save Plan]]" data-use-plan="[[Copy to Agent]]" data-cancel-plan="[[Cancel]]" data-plan-prefix="[[Implement this plan]]"
 		data-debug="[[Debug]]" data-debug-hint="[[Investigate failures and run approved checks without proposing edits]]" data-mode-title="[[Choose Mode]]" data-mention-hint="[[Type @ for files, folders, Git, problems, images or threads]]" data-check-hint="[[Switch to Agent or Debug to run checks.]]" data-rejected="[[Rejected]]" data-agent="[[Agent]]" data-plan="[[Plan]]" data-prompt="[[Plan, search, build anything…]]"
-		data-ask="[[Ask anything]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
+		data-ask="[[Ask anything, @ to mention, / for actions]]" data-send="[[Send]]" data-stop="[[Stop Current Task]]" data-local-only="[[Use a localhost or 127.0.0.1 address.]]"></div>
 	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 		<symbol id="prism" viewBox="0 0 40 44">
 			<g fill="currentColor" stroke="none">
@@ -66,16 +66,15 @@
 		<symbol id="done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
 		<symbol id="file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5"/></symbol>
 		<symbol id="model" viewBox="0 0 24 24"><path d="M12 12C7 4 2 7 2 12s5 8 10 0 10-5 10 0-5 8-10 0Z"/></symbol>
+		<symbol id="clockIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+		<symbol id="branchIcon" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 3v12m0 0c7 0 12-1 12-6"/></symbol>
 		<symbol id="local" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M9 21h6m-3-4v4"/></symbol>
 		<symbol id="settingsIcon" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
 	</svg>
 	<aside id="sidebar" aria-label="[[Threads]]">
-		<div class="wordmark"><svg><use href="#prism"/></svg>Codenith<button data-action="new" title="[[New thread]]" aria-label="[[New thread]]"><svg><use href="#plus"/></svg></button></div>
-		<button id="workspacePicker" data-action="choose"><span class="avatar"></span><strong></strong><svg class="tiny"><use href="#down"/></svg></button>
 		<nav>
-			<button id="inbox"><svg><use href="#done"/></svg>[[Inbox]]<span id="pendingTotal"></span></button>
-			<button id="find"><svg><use href="#search"/></svg>[[Search threads]]</button>
-			<details id="connections"><summary><svg><use href="#local"/></svg>[[Projects and cloud]]<svg class="tiny"><use href="#down"/></svg></summary>
+			<button id="newConversation" data-action="new"><svg><use href="#plus"/></svg>[[New Conversation]]</button>
+			<details id="connections"><summary><svg><use href="#clockIcon"/></svg>[[Automations and cloud]]<svg class="tiny"><use href="#down"/></svg></summary>
 			<button id="ssh" data-action="ssh"><svg><use href="#local"/></svg>[[SSH Projects]]</button>
 			<button id="threadSync" data-action="threadSync"><svg><use href="#local"/></svg>[[Thread Sync]]</button>
 			<button id="runCloudAgent" data-action="runCloudAgent"><svg><use href="#local"/></svg>[[Run Autonomous Cloud Agent]]</button>
@@ -86,8 +85,7 @@
 			<input id="returnFile" type="file" accept=".json,application/json" hidden>
 			<button id="webHandoff" data-action="webHandoff"><svg><use href="#file"/></svg>[[Copy for Web]]</button>
 			</details>
-			<button id="codeSearch" data-action="codeSearch"><svg><use href="#code"/></svg>[[Search code]]</button>
-			<button id="skillsButton"><svg><use href="#skillsIcon"/></svg>[[Shortcuts]]</button>
+			<button id="plugins"><svg><use href="#skillsIcon"/></svg>[[Plugins]]</button>
 		</nav>
 		<input id="filter" placeholder="[[Filter threads…]]" aria-label="[[Filter threads]]" hidden>
 		<div id="heading"><span id="section">[[Threads]]</span><button data-action="openFolder" title="[[Open Folder]]" aria-label="[[Open Folder]]"><svg><use href="#plus"/></svg></button></div>
@@ -98,11 +96,18 @@
 		</div>
 		<div id="threads"></div>
 		<button id="open" data-action="openFolder"><svg><use href="#folder"/></svg>[[Open Folder]]</button>
+		<div class="section-label">[[Conversations]]</div>
+		<button id="find"><svg><use href="#search"/></svg>[[Search threads]]</button>
+		<button id="inbox"><svg><use href="#done"/></svg>[[Inbox]]<span id="pendingTotal"></span></button>
 		<div class="spacer"></div>
-		<button id="firstSteps" aria-haspopup="dialog"><svg><use href="#guideIcon"/></svg>[[Getting started]]</button>
+		<div id="utilities">
+			<button id="codeSearch" data-action="codeSearch" title="[[Search code]]" aria-label="[[Search code]]"><svg><use href="#code"/></svg></button>
+			<button id="skillsButton" title="[[Shortcuts]]" aria-label="[[Shortcuts]]"><svg><use href="#skillsIcon"/></svg></button>
+			<button id="firstSteps" aria-haspopup="dialog" title="[[Getting started]]" aria-label="[[Getting started]]"><svg><use href="#guideIcon"/></svg></button>
+		<button id="appearance" aria-haspopup="dialog" aria-controls="appearancePanel" title="[[Appearance]]" aria-label="[[Appearance]]"><svg><use href="#skillsIcon"/></svg></button>
+		<button id="settings" data-action="configure" title="[[Model Settings]]" aria-label="[[Model Settings]]"><svg><use href="#model"/></svg></button>
+		</div>
 		<button id="preferences" aria-haspopup="dialog" aria-controls="settingsHub"><svg><use href="#settingsIcon"/></svg>[[Settings]]<kbd>Ctrl ,</kbd></button>
-		<button id="appearance" aria-haspopup="dialog" aria-controls="appearancePanel"><svg><use href="#skillsIcon"/></svg>[[Appearance]]</button>
-		<button id="settings" data-action="configure"><svg><use href="#model"/></svg>[[Model Settings]]</button>
 	</aside>
 	<main>
 		<header>
@@ -145,8 +150,6 @@
 			<div id="workers" aria-live="polite"></div>
 		</section>
 		<section id="empty">
-			<svg class="emblem" aria-hidden="true"><use href="#prism"/></svg>
-			<h1><span>[[Welcome back]]</span>[[How can I help?]]</h1>
 			<div class="only-dock" id="tools">
 				<h2><svg><use href="#prism"/></svg>[[Code with Codenith]]</h2>
 				<button id="useFile" data-action="context"><svg><use href="#file"/></svg>[[Add Current File]]<kbd>Ctrl L</kbd></button>
@@ -209,6 +212,7 @@
 				<button data-task='replace "before" with "after"'>[[Replace text in attachments]]</button>
 			</div>
 			<section id="followUps" hidden aria-label="[[Follow-up queue]]"></section>
+			<button id="workspacePicker" data-action="choose"><svg><use href="#folder"/></svg><strong></strong><svg class="tiny"><use href="#down"/></svg></button>
 			<div id="composer">
 				<div id="choices" role="listbox" hidden></div>
 				<button class="only-dock" id="context" data-action="context" hidden><svg><use href="#plus"/></svg><span></span></button>
@@ -229,11 +233,13 @@
 					<button id="submit" aria-label="[[Send]]"><svg><use href="#send"/></svg></button>
 				</div>
 			</div>
-			<div class="welcome">
-				<button data-task="Explore project"><svg><use href="#folder"/></svg>[[Explore project]]</button>
-				<button data-task="Find TODOs"><svg><use href="#search"/></svg>[[Find TODOs]]</button>
-				<button id="startParallel"><svg><use href="#parallelIcon"/></svg>[[Parallel Agents]]</button>
-				<button id="setupLink"><svg><use href="#guideIcon"/></svg>[[Getting started]]</button>
+			<div id="workContext">
+				<button id="workLocation" popovertarget="workLocations" aria-controls="workLocations"><svg><use href="#local"/></svg>[[Local]]<svg class="tiny"><use href="#down"/></svg></button>
+				<div id="workLocations" popover>
+					<button id="stayLocal"><svg><use href="#local"/></svg>[[Local]]</button>
+					<button id="startParallel" title="[[Configure a task in a temporary Git worktree]]"><svg><use href="#parallelIcon"/></svg>[[New Worktree]]</button>
+				</div>
+				<button id="projectBranch" data-action="reviewGit" title="[[Open Source Control]]" hidden><svg><use href="#branchIcon"/></svg><span></span></button>
 			</div>
 			<footer><span><svg><use href="#local"/></svg>[[Local]]</span><button class="only-dock" id="automatic" data-action="automatic" aria-pressed="false" title="[[Toggle Automatic Tab Suggestions]]">[[Tab]]</button><button id="trust" data-action="trust" hidden>[[Manage Trust]]</button><button id="folderName" data-action="choose"></button></footer>
 		</div>
@@ -447,7 +453,7 @@
 			<label class="accent-amber"><input type="radio" name="accentChoice" value="amber"><span></span>[[Amber]]</label>
 		</fieldset>
 		<small id="accentHint" hidden>[[This theme uses its own accent to preserve contrast.]]</small>
-		<label class="appearance-row">[[Match editor light and dark mode]]<input id="matchEditor" type="checkbox"></label>
+		<label class="appearance-row">[[Match editor and Agent colours]]<input id="matchEditor" type="checkbox"></label>
 		<div class="appearance-row">
 			<button id="importTheme">[[Import theme JSON]]</button>
 			<input id="themeFile" type="file" accept=".json,application/json" hidden>

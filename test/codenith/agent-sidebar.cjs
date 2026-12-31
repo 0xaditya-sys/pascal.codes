@@ -710,3 +710,77 @@ test('nested slash commands insert context and preserve concurrent typing',async
 	assert.equal(await page.inputValue('#prompt'),'Something else');
 	assert.deepEqual(errors,[]);
 });
+
+test('Project composer follows branch changes and opens worktree review without dispatching a task', async ctx => {
+	const { page, errors } = await openAgent(ctx, 'full', 1366);
+	await page.setViewportSize({ width: 1366, height: 685 });
+	const capture = async name => {
+		if (process.env.CODENITH_SCREENSHOTS) {
+			await page.screenshot({ path: 'design-check/' + name + '.png', animations: 'disabled' });
+		}
+	};
+	const data = { ...sampleState, nativeModes: true, branch: 'main' };
+	await publishState(page, data);
+	await capture('agent');
+	assert.equal(await page.innerText('#workspacePicker'), 'Atlas');
+	assert.equal(await page.innerText('#projectBranch'), 'main');
+	const box = id => page.locator(id).boundingBox();
+	const project = await box('#workspacePicker');
+	const composer = await box('#composer');
+	const location = await box('#workLocation');
+	assert.ok(project.y + project.height <= composer.y);
+	assert.ok(location.y >= composer.y + composer.height);
+	await page.click('#workLocation');
+	await capture('worktree');
+	await page.keyboard.press('Escape');
+	assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'editor')), false);
+	await page.fill('#prompt', 'Improve error messages');
+	await page.click('#workLocation');
+	await page.click('#startParallel');
+	assert.equal(await page.inputValue('#assignments textarea'), 'Improve error messages');
+	assert.equal(await page.evaluate(() => window.sent.some(m => ['delegate', 'send'].includes(m.type))), false);
+	await page.click('#dismiss');
+	await publishState(page, { ...data, branch: 'fix/messages' });
+	assert.equal(await page.innerText('#projectBranch'), 'fix/messages');
+	assert.equal(await page.inputValue('#prompt'), 'Improve error messages');
+	await page.click('#preferences');
+	await capture('settings');
+	await page.keyboard.press('Escape');
+	await page.setViewportSize({ width: 436, height: 685 });
+	await publishState(page, { ...data, coding: true });
+	await capture('split');
+	assert.ok(await page.isHidden('#workContext'));
+	await publishState(page, { ...data, trusted: false });
+	assert.ok(await page.isHidden('#projectBranch'));
+	assert.ok(await page.isDisabled('#workLocation'));
+	assert.deepEqual(errors, []);
+});
+
+test('All three layouts inherit the workbench colors and keep appearance previews independent', async ctx => {
+	for (const [surface, width, coding] of [['full', 1366, false], ['full', 436, true], ['dock', 305, false]]) {
+		const { page, errors } = await openAgent(ctx, surface, width);
+		await publishState(page, { ...sampleState, nativeModes: true, coding });
+		const paint = selector => page.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor);
+		assert.equal(await paint('main'), 'rgb(24, 24, 24)');
+		assert.equal(await paint('#sidebar'), 'rgb(20, 20, 20)');
+		if (process.env.CODENITH_SCREENSHOTS && surface === 'dock') {
+			await page.screenshot({ path: 'design-check/dock.png', animations: 'disabled' });
+		}
+		await page.evaluate(() => {
+			document.body.classList.add('vscode-dark');
+			document.documentElement.style.setProperty('--vscode-editor-background', '#101122');
+			document.documentElement.style.setProperty('--vscode-sideBar-background', '#090912');
+		});
+		assert.equal(await paint('main'), 'rgb(16, 17, 34)');
+		assert.equal(await paint('#sidebar'), 'rgb(9, 9, 18)');
+		await page.keyboard.press('Control+,');
+		assert.equal(await paint('#settingsHub'), 'rgb(16, 17, 34)');
+		await page.click('#openLook');
+		await page.check('[value=paper]');
+		assert.equal(await paint('main'), 'rgb(255, 255, 255)');
+		await page.keyboard.press('Escape');
+		await page.waitForFunction(() => document.body.classList.contains('match-editor'));
+		assert.equal(await paint('main'), 'rgb(16, 17, 34)');
+		assert.deepEqual(errors, []);
+	}
+});
